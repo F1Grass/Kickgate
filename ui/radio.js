@@ -7,6 +7,25 @@
 // Rust (kickgate-core/src/radio.rs) scores and orders them. Spotify is only used
 // to find each chosen song in its catalog so it can be played.
 const Radio = (() => {
+  const tagCache = new Map();
+  // MusicBrainz style tags, cached, with one retry (it answers 503 when busy).
+  async function styleTags(artist) {
+    if (tagCache.has(artist)) return tagCache.get(artist);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const tags = await window.__TAURI__.core.invoke("mb_artist_tags", { artist });
+        tagCache.set(artist, tags);
+        return tags;
+      } catch (e) {
+        const msg = String(e);
+        console.warn("[Kickgate] radio: MusicBrainz:", msg);
+        if (!msg.includes("503") || attempt) { if (msg.includes("does not know")) tagCache.set(artist, []); return []; }
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+    return [];
+  }
+
   const norm = (s) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
   async function search(q, limit = 10) {
@@ -91,7 +110,7 @@ const Radio = (() => {
         if (lbSongs.length) { lbVia = `${name} (${mode})`; break; }
       }
       if (!lbSongs.length) {
-        const tags = await window.__TAURI__.core.invoke("mb_artist_tags", { artist: main.name }).catch((e) => { console.warn("[Kickgate] radio: MusicBrainz:", String(e)); return []; });
+        const tags = await styleTags(main.name);
         for (const tag of tags) {
           lbSongs = await tryLb(tag, "tag", "easy");
           if (lbSongs.length) { lbVia = `style "${tag}"`; break; }
@@ -112,6 +131,13 @@ const Radio = (() => {
 
     // 3. a few more by the seed artist (the radio caps these)
     (await search(`artist:"${main.name}"`)).filter(isSeedArtist).forEach((raw) => add(ctx.toTrack(raw), { same_artist: true }));
+
+    // 4. Still little to go on: fill up from your own Liked Songs (your taste, not Spotify's).
+    if (cands.size < 15 && ctx.liked) {
+      if (!ctx.liked.loaded) await Promise.race([ctx.loadPlaylist(ctx.liked).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+      const pool = [...ctx.liked.tracks].sort(() => Math.random() - 0.5).slice(0, 20);
+      pool.forEach((t) => add(t, isSeedArtist(t) ? { same_artist: true } : {}));
+    }
 
     const candidates = [...cands.values()];
     const fromLb = candidates.filter((c) => c.signals.lb_rank !== null).length;

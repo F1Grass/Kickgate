@@ -708,6 +708,7 @@ function playTrack(t, upcoming = []) {
 const radioCtx = (limit) => ({
   toTrack: spotifyTrack,
   playlists: real.playlists || [],
+  liked: real.liked,
   loadPlaylist: loadPlaylistTracks,
   exclude: [state.current, ...state.history, ...state.queue].filter(Boolean).map((t) => t.id),
   allowlist: [...state.allowlist],
@@ -724,7 +725,7 @@ async function startRadio(seed) {
     const { songs, fromListenBrainz } = await Radio.build(seed, radioCtx(20));
     if (!state.radio || state.radio.seed !== seed) return; // something else started playing
     state.queue = songs;
-    state.radio.source = fromListenBrainz ? "ListenBrainz + your playlists" : "your playlists";
+    state.radio.source = fromListenBrainz ? "ListenBrainz + your playlists" : "your playlists and Liked Songs (no style data for this artist yet)";
     if (!songs.length) toast("Could not find similar songs");
   } catch (e) {
     console.warn("[Kickgate] radio:", e);
