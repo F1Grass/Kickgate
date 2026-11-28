@@ -117,6 +117,7 @@ fn main() {
             player::set_volume,
             player::web_token,
             player::web_login,
+            player::spotify_radio,
             ui_log,
         ])
         .run(tauri::generate_context!())

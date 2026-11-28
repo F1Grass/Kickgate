@@ -526,13 +526,7 @@ function settingsPlayback() {
     <div class="group">
       ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered to flow, then blended with matched tempo. Same as the Auto DJ button in the player.")}
     </div>
-    <div class="group-title">Quality</div>
-    <div class="group">
-      <div class="setting">
-        <div><div class="s-title">Streaming quality</div><div class="s-desc">Lossless will come later.</div></div>
-        <select style="width:210px"><option>Very high · 320 kbps</option><option>High · 160 kbps</option><option>Normal · 96 kbps</option><option disabled>Lossless · coming later</option></select>
-      </div>
-    </div>`;
+`;
 }
 
 function settingsAi() {
@@ -710,6 +704,13 @@ const radioCtx = (limit) => ({
   playlists: real.playlists || [],
   liked: real.liked,
   loadPlaylist: loadPlaylistTracks,
+  fromRadioSong: (r) => ({
+    id: "sp-" + r.id, uri: r.uri, name: r.name, artists: r.artists, album: r.album,
+    duration_ms: r.duration_ms, coverUrl: r.cover_url, features: null,
+    ai: r.artists.some((a) => real.blocked.has(a.id)) ? "blocked" : null,
+  }),
+  topArtists: real.topArtists,
+  recentIds: real.recentIds,
   exclude: [state.current, ...state.history, ...state.queue].filter(Boolean).map((t) => t.id),
   allowlist: [...state.allowlist],
   limit,
@@ -722,10 +723,11 @@ async function startRadio(seed) {
   state.queue = [];
   renderStage();
   try {
-    const { songs, fromListenBrainz } = await Radio.build(seed, radioCtx(20));
+    await loadTaste();
+    const { songs, sources } = await Radio.build(seed, radioCtx(20));
     if (!state.radio || state.radio.seed !== seed) return; // something else started playing
     state.queue = songs;
-    state.radio.source = fromListenBrainz ? "ListenBrainz + your playlists" : "your playlists and Liked Songs (no style data for this artist yet)";
+    state.radio.source = sources.length ? sources.join(" + ") : "your Liked Songs (no style data for this artist yet)";
     if (!songs.length) toast("Could not find similar songs");
   } catch (e) {
     console.warn("[Kickgate] radio:", e);
@@ -733,6 +735,22 @@ async function startRadio(seed) {
   }
   if (state.radio && state.radio.seed === seed) state.radio.loading = false;
   renderStage();
+}
+
+// Your Spotify listening stats, used by the radio: most played artists and
+// recently played songs. Loaded once; needs the newer web player permissions.
+async function loadTaste() {
+  if (real.tasteLoaded) return;
+  real.tasteLoaded = true;
+  real.topArtists = new Set();
+  real.recentIds = [];
+  const [top, recent] = await Promise.all([
+    WebPlayer.get("/me/top/artists?limit=50&time_range=medium_term").catch((e) => { console.warn("[Kickgate] top artists:", e.message); return null; }),
+    WebPlayer.get("/me/player/recently-played?limit=50").catch((e) => { console.warn("[Kickgate] recently played:", e.message); return null; }),
+  ]);
+  if (top) (top.items || []).forEach((a) => real.topArtists.add(a.id));
+  if (recent) real.recentIds = (recent.items || []).filter((i) => i.track).map((i) => "sp-" + i.track.id);
+  if (!top && !recent && !loadTaste.warned) { loadTaste.warned = true; toast("For a better radio, reconnect the web player in Settings (new permission)"); }
 }
 
 // When the radio queue runs low, add more songs like the one playing now.
@@ -960,7 +978,7 @@ function listenToPlayer() {
 }
 
 async function webLogin() {
-  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.playlists = null; real.needsReconnect = false; if (WebPlayer.ready) { WebPlayer.resetToken(); loadLibrary(); } else { real.web = "off"; startWebPlayer(); } }
+  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.tasteLoaded = false; real.playlists = null; real.needsReconnect = false; if (WebPlayer.ready) { WebPlayer.resetToken(); loadLibrary(); } else { real.web = "off"; startWebPlayer(); } }
   catch (_) { /* toast already shown */ }
 }
 

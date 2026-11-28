@@ -1,11 +1,13 @@
-// Kickgate radio: "keep playing songs like this one".
-// Spotify does NOT decide what plays next. Kickgate decides from:
-//   1. ListenBrainz (open data from the MetaBrainz Foundation): which artists and
-//      songs people listen to together. This is the main source.
-//   2. Your own playlists: songs that sit next to the seed artist in them.
-//   3. A couple of other songs by the seed artist.
-// Rust (kickgate-core/src/radio.rs) scores and orders them. Spotify is only used
-// to find each chosen song in its catalog so it can be played.
+// Kickgate radio: "keep playing songs like this one". The "Frankenstein" mix:
+// every source below votes, and Kickgate's own scoring (kickgate-core/src/radio.rs)
+// decides the final order. A song several sources agree on wins.
+//   1. ListenBrainz (open data): what listeners play together
+//   2. Spotify's own song radio (what the official app would play next)
+//   3. Your playlists: songs that sit next to the seed artist in them
+//   4. Artists the seed artist made songs with, and a few songs by the seed artist
+//   5. Your most played artists on Spotify get a small boost
+//   6. Not enough? Fill up from your Liked Songs
+// Songs you played recently are left out.
 const Radio = (() => {
   const tagCache = new Map();
   // MusicBrainz style tags, cached, with one retry (it answers 503 when busy).
@@ -71,9 +73,9 @@ const Radio = (() => {
     const add = (track, sig) => {
       if (!track || !track.uri) return;
       let c = cands.get(track.id);
-      if (!c) cands.set(track.id, (c = { track, signals: { lb_rank: null, shared_playlists: 0, shared_genres: 0, collaborator: false, same_artist: false } }));
+      if (!c) cands.set(track.id, (c = { track, signals: { lb_rank: null, spotify_rank: null, top_artist: false, shared_playlists: 0, shared_genres: 0, collaborator: false, same_artist: false } }));
       for (const [k, v] of Object.entries(sig)) {
-        if (k === "lb_rank") c.signals.lb_rank = c.signals.lb_rank === null ? v : Math.min(c.signals.lb_rank, v);
+        if (k === "lb_rank" || k === "spotify_rank") c.signals[k] = c.signals[k] === null ? v : Math.min(c.signals[k], v);
         else c.signals[k] = typeof v === "boolean" ? c.signals[k] || v : c.signals[k] + v;
       }
     };
@@ -84,6 +86,10 @@ const Radio = (() => {
       Promise.all(lists.filter((p) => !p.loaded).map((p) => ctx.loadPlaylist(p).catch(() => {}))),
       new Promise((r) => setTimeout(r, 5000)),
     ]);
+
+    // 2. Spotify's own radio runs at the same time as ListenBrainz
+    const spotifyRun = window.__TAURI__.core.invoke("spotify_radio", { input: seed.uri, count: 40 })
+      .catch((e) => { console.warn("[Kickgate] radio: Spotify radio:", String(e)); return []; });
 
     // 1. ListenBrainz. Smaller artists may have no data there, so try, in order:
     //    the main artist, the other artists on the song, a wider search, then the
@@ -122,36 +128,52 @@ const Radio = (() => {
     const matched = await pool(wanted, 5, findOnSpotify);
     matched.forEach((raw, rank) => { if (raw) add(ctx.toTrack(raw), { lb_rank: rank, same_artist: raw.artists.some((a) => seedIds.has(a.id)) }); });
 
-    // 2. your playlists
+    const spotifySongs = await spotifyRun;
+    spotifySongs.forEach((song, rank) => add(ctx.fromRadioSong(song), { spotify_rank: rank, same_artist: song.artists.some((a) => seedIds.has(a.id)) }));
+
+    // 3. your playlists
     await loading;
     const shared = new Map();
     const withSeed = lists.filter((p) => p.loaded && p.tracks.some(isSeedArtist));
     for (const p of withSeed) new Set(p.tracks.flatMap((t) => t.artists.map((a) => a.id))).forEach((id) => shared.set(id, (shared.get(id) || 0) + 1));
     for (const p of withSeed) for (const t of p.tracks) if (!isSeedArtist(t)) add(t, { shared_playlists: Math.max(...t.artists.map((a) => shared.get(a.id) || 0)) });
 
-    // 3. a few more by the seed artist (the radio caps these)
-    (await search(`artist:"${main.name}"`)).filter(isSeedArtist).forEach((raw) => add(ctx.toTrack(raw), { same_artist: true }));
+    // 4. a few more by the seed artist (the radio caps these) and their collaborators
+    const own = (await search(`artist:"${main.name}"`)).filter((raw) => raw.artists.some((a) => seedIds.has(a.id)));
+    const collaborators = new Map();
+    own.forEach((raw) => {
+      add(ctx.toTrack(raw), { same_artist: true });
+      raw.artists.forEach((a) => { if (!seedIds.has(a.id)) collaborators.set(a.id, a.name); });
+    });
+    const collabRes = await Promise.all([...collaborators.values()].slice(0, 2).map((n) => search(`artist:"${n}"`)));
+    collabRes.flat().forEach((raw) => add(ctx.toTrack(raw), { collaborator: raw.artists.some((a) => collaborators.has(a.id)) }));
 
-    // 4. Still little to go on: fill up from your own Liked Songs (your taste, not Spotify's).
+    // 6. Still little to go on: fill up from your own Liked Songs (your taste, not Spotify's).
     if (cands.size < 15 && ctx.liked) {
       if (!ctx.liked.loaded) await Promise.race([ctx.loadPlaylist(ctx.liked).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
       const pool = [...ctx.liked.tracks].sort(() => Math.random() - 0.5).slice(0, 20);
       pool.forEach((t) => add(t, isSeedArtist(t) ? { same_artist: true } : {}));
     }
 
+    // 5. your most played artists get a boost
+    const top = ctx.topArtists || new Set();
+    for (const c of cands.values()) if (c.track.artists.some((a) => top.has(a.id))) c.signals.top_artist = true;
+
     const candidates = [...cands.values()];
+    const fromSpotify = candidates.filter((c) => c.signals.spotify_rank !== null).length;
     const fromLb = candidates.filter((c) => c.signals.lb_rank !== null).length;
-    console.info(`[Kickgate] radio for "${seed.name}": ListenBrainz ${lbSongs.length} songs via ${lbVia || "nothing"} (${fromLb} found on Spotify), ${withSeed.length} of your playlists, ${candidates.length} candidates`);
+    console.info(`[Kickgate] radio for "${seed.name}": ListenBrainz ${lbSongs.length} songs via ${lbVia || "nothing"} (${fromLb} found on Spotify), Spotify radio ${spotifySongs.length}, ${collaborators.size} collaborators, ${withSeed.length} of your playlists, ${top.size} top artists, ${candidates.length} candidates`);
     const ids = await window.__TAURI__.core.invoke("radio_plan", {
       candidates: candidates.map((c) => ({
         track: { id: c.track.id, name: c.track.name, artists: c.track.artists, duration_ms: c.track.duration_ms, features: null },
         signals: c.signals,
       })),
-      exclude: ctx.exclude,
+      exclude: [...ctx.exclude, ...(ctx.recentIds || [])],
       allowlist: ctx.allowlist,
       limit: ctx.limit || 20,
     });
-    return { songs: ids.map((id) => cands.get(id).track), fromListenBrainz: fromLb > 0 };
+    const sources = [fromLb && "ListenBrainz", fromSpotify && "Spotify", withSeed.length && "your playlists"].filter(Boolean);
+    return { songs: ids.map((id) => cands.get(id).track), fromListenBrainz: fromLb > 0, sources };
   }
 
   return { build };

@@ -467,11 +467,119 @@ const WEB_LOGIN_SCOPES: &[&str] = &[
     "playlist-read-private",
     "playlist-read-collaborative",
     "user-library-read",
+    "user-top-read",
+    "user-read-recently-played",
 ];
 
 #[tauri::command]
 pub async fn web_token(app: AppHandle) -> Result<WebToken, String> {
     oauth_web_token(&app).await
+}
+
+
+// ---------------- Spotify's own radio (via the librespot session) ----------------
+
+/// A song suggested by Spotify's radio, with what the UI needs to show and play it.
+#[derive(Serialize)]
+pub struct RadioSong {
+    uri: String,
+    id: String,
+    name: String,
+    artists: Vec<RadioArtist>,
+    album: String,
+    duration_ms: u32,
+    cover_url: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct RadioArtist {
+    id: String,
+    name: String,
+}
+
+fn collect_track_uris(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) if s.starts_with("spotify:track:") => {
+            if !out.contains(s) {
+                out.push(s.clone());
+            }
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_track_uris(x, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| collect_track_uris(x, out)),
+        _ => {}
+    }
+}
+
+/// Spotify's own song radio for a track (what the official app plays after it),
+/// in Spotify's order. Used as one signal among others by Kickgate's radio.
+#[tauri::command]
+pub async fn spotify_radio(
+    input: String,
+    count: Option<usize>,
+    state: State<'_, PlayerState>,
+) -> Result<Vec<RadioSong>, String> {
+    let uri = parse_track(&input).ok_or("That is not a Spotify track link.")?;
+    let session = with_engine(&state, |e| e.session.clone()).await?;
+    let seed = uri.to_uri().map_err(|e| e.to_string())?;
+    let count = count.unwrap_or(40).min(50);
+    let body = match session
+        .spclient()
+        .get_apollo_station("stations", &seed, Some(count), vec![], false)
+        .await
+    {
+        Ok(b) => b,
+        Err(first) => session
+            .spclient()
+            .get_radio_for_track(&uri)
+            .await
+            .map_err(|second| format!("Spotify radio is not available: {first}; {second}"))?,
+    };
+    let json: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|e| format!("Unexpected Spotify radio answer: {e}"))?;
+    let mut uris = Vec::new();
+    collect_track_uris(&json, &mut uris);
+    uris.retain(|u| u != &seed);
+    uris.truncate(count);
+
+    let mut songs = Vec::new();
+    for u in uris {
+        let Some(track_uri) = parse_track(&u) else { continue };
+        let Ok(t) = SpotifyTrack::get(&session, &track_uri).await else { continue };
+        let id = match &track_uri {
+            SpotifyUri::Track { id } => id.to_base62().unwrap_or_default(),
+            _ => continue,
+        };
+        let artists = t
+            .artists
+            .iter()
+            .filter_map(|a| match &a.id {
+                SpotifyUri::Artist { id } => Some(RadioArtist {
+                    id: id.to_base62().ok()?,
+                    name: a.name.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let cover_url = t
+            .album
+            .covers
+            .iter()
+            .filter(|c| c.width <= 320)
+            .max_by_key(|c| c.width)
+            .or_else(|| t.album.covers.first())
+            .and_then(|c| c.id.to_base16().ok())
+            .map(|hex| format!("https://i.scdn.co/image/{hex}"));
+        songs.push(RadioSong {
+            uri: u,
+            id,
+            name: t.name,
+            artists,
+            album: t.album.name,
+            duration_ms: t.duration.max(0) as u32,
+            cover_url,
+        });
+    }
+    Ok(songs)
 }
 
 #[cfg(test)]

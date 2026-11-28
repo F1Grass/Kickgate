@@ -9,6 +9,9 @@
 //! Signals, strongest first:
 //! - `lb_rank`: position in ListenBrainz's radio for the seed artist (open data
 //!   from what listeners play together; 0 = closest match). Not from Spotify.
+//! - `spotify_rank`: position in Spotify's own song radio (what the official app
+//!   would play next). A song both Spotify and ListenBrainz suggest scores highest.
+//! - `top_artist`: the artist is one of your most played (from your Spotify stats)
 //! - `shared_playlists`: how many of your own playlists hold both this song's
 //!   artist and the seed's artist (people put songs of the same style together)
 //! - `shared_genres`: genres this artist shares with the seed artist
@@ -27,6 +30,12 @@ pub struct Signals {
     /// Position in the ListenBrainz radio (0 = best), if the song came from there.
     #[serde(default)]
     pub lb_rank: Option<u32>,
+    /// Position in Spotify's own radio (0 = best), if Spotify suggested it.
+    #[serde(default)]
+    pub spotify_rank: Option<u32>,
+    /// The artist is among your most played artists on Spotify.
+    #[serde(default)]
+    pub top_artist: bool,
     #[serde(default)]
     pub shared_playlists: u32,
     #[serde(default)]
@@ -49,6 +58,12 @@ pub fn score(s: &Signals) -> f32 {
     let mut v = 0.0;
     if let Some(rank) = s.lb_rank {
         v += 6.0 - (rank as f32 * 0.08).min(3.0);
+    }
+    if let Some(rank) = s.spotify_rank {
+        v += 5.5 - (rank as f32 * 0.08).min(3.0);
+    }
+    if s.top_artist {
+        v += 1.5;
     }
     v += 2.0 * (1.0 + s.shared_playlists as f32).ln() * 2.0;
     v += 1.5 * s.shared_genres.min(4) as f32;
@@ -187,6 +202,17 @@ mod tests {
         ];
         let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
         assert_eq!(out, vec!["first", "late", "pl"]);
+    }
+
+    #[test]
+    fn songs_both_spotify_and_listenbrainz_suggest_win() {
+        let list = vec![
+            c("lb", "A", "a", Signals { lb_rank: Some(0), ..Default::default() }),
+            c("both", "B", "b", Signals { lb_rank: Some(5), spotify_rank: Some(5), ..Default::default() }),
+            c("sp", "C", "c", Signals { spotify_rank: Some(0), ..Default::default() }),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        assert_eq!(out, vec!["both", "lb", "sp"]);
     }
 
     #[test]
