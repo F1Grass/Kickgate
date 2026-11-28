@@ -57,7 +57,7 @@ const state = {
 // Settings you choose are remembered on this computer.
 const SETTINGS_KEY = "kickgate-settings";
 const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos"];
-try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
+try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(Store.get(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
 // What was playing (song, place in it, what comes next and where it came from)
 // is remembered, so Kickgate opens ready to carry on where you stopped.
 const SESSION_KEY = "kickgate-session";
@@ -69,11 +69,11 @@ function saveSession() {
     context: state.context, from: state.from || "",
     radio: state.radio ? { label: state.radio.label || "", source: state.radio.source || "", seed: slimSong(state.radio.seed) } : null,
   };
-  try { localStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch (_) { /* storage off */ }
+  try { Store.set(SESSION_KEY, JSON.stringify(data)); } catch (_) { /* storage off */ }
 }
 function restoreSession() {
   try {
-    const d = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    const d = JSON.parse(Store.get(SESSION_KEY) || "null");
     if (!d || !d.current || !d.current.uri) return;
     state.current = d.current;
     state.position = Math.min(d.position || 0, Math.max(0, (d.current.duration_ms || 0) - 2000));
@@ -87,7 +87,7 @@ function restoreSession() {
 }
 
 function saveSettings() {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, state[k]])))); } catch (_) { /* storage off */ }
+  try { Store.set(SETTINGS_KEY, JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, state[k]])))); } catch (_) { /* storage off */ }
 }
 
 restoreSession();
@@ -132,6 +132,7 @@ const ICONS = {
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
+  ban: '<circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   dock: '<path d="M6 9l6 6 6-6"/>',
@@ -266,7 +267,7 @@ function trackTable(list, contextId = "") {
             <td class="col-dim col-album">${esc(t.album)}</td>
             ${feat ? `<td class="col-num">${t.features ? Math.round(t.features.bpm) : "–"}</td>
             <td class="col-num col-hide-sm">${t.features ? keyName(t.features.key) : "–"}</td>` : ""}
-            <td class="row-actions">${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add ${esc(t.name)} to a playlist">${icon("plus")}</button>` : ""}${editable ? `<button class="icon-btn" data-action="remove-from" data-id="${t.id}" data-context="${contextId}" title="Remove from this playlist" aria-label="Remove ${esc(t.name)} from this playlist">${icon("minus")}</button>` : ""}<button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
+            <td class="row-actions">${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add ${esc(t.name)} to a playlist">${icon("plus")}</button>` : ""}${contextId.startsWith("mix-") ? `<button class="icon-btn" data-action="not-for-mix" data-id="${t.id}" data-scope="${esc(contextId.slice(4))}" title="Not for this mix" aria-label="Remove ${esc(t.name)} from this mix">${icon("ban")}</button>` : ""}${editable ? `<button class="icon-btn" data-action="remove-from" data-id="${t.id}" data-context="${contextId}" title="Remove from this playlist" aria-label="Remove ${esc(t.name)} from this playlist">${icon("minus")}</button>` : ""}<button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
             <td class="col-num" style="width:64px">${fmt(t.duration_ms)}</td>
           </tr>`;
       }).join("")}</tbody>
@@ -353,7 +354,7 @@ async function loadHome() {
       ? await tauri.invoke("home_mixes", { topArtists: topIds, pool, recent: h.recent.map((t) => t.id), allowlist: [...state.allowlist] })
       : simpleMixes(topIds, pool);
     h.mixes = raw.map((m) => ({
-      id: "mix-" + m.artist_id, isMix: true, loaded: true, name: `${m.artist_name} Mix`, artistName: m.artist_name, owner: "Kickgate",
+      id: "mix-" + m.artist_id, artistId: m.artist_id, isMix: true, loaded: true, name: `${m.artist_name} Mix`, artistName: m.artist_name, owner: "Kickgate",
       description: "Made by Kickgate from what you play: songs by " + m.artist_name + " mixed with others that fit. Similar songs keep playing after the last one.",
       tracks: m.tracks.map((id) => homeTracks.get(id)).filter(Boolean),
     })).filter((m) => m.tracks.length >= 4);
@@ -384,7 +385,8 @@ function playMix(m, start = 0) {
   if (!list.length) return;
   start = Math.max(0, start);
   playTrack(list[start], list.slice(start + 1));
-  state.radio = { seed: list[list.length - 1], label: m.name, loading: false, source: "Kickgate, from what you play" };
+  state.radio = { seed: list[list.length - 1], label: m.name, mixArtist: m.artistId, isMix: true, loading: false, source: "Kickgate, from what you play" };
+  listen.source = "mix";
   renderStage();
 }
 function songChip(t) {
@@ -451,12 +453,12 @@ const HISTORY_KEY = "kickgate-search-history";
 const HISTORY_MAX = 12;
 const searchHistory = (() => {
   try {
-    const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "{}");
+    const h = JSON.parse(Store.get(HISTORY_KEY) || "{}");
     return { queries: Array.isArray(h.queries) ? h.queries : [], songs: Array.isArray(h.songs) ? h.songs : [] };
   } catch { return { queries: [], songs: [] }; }
 })();
 function saveHistory() {
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(searchHistory)); } catch { /* storage off: history lasts until restart */ }
+  try { Store.set(HISTORY_KEY, JSON.stringify(searchHistory)); } catch { /* storage off: history lasts until restart */ }
 }
 function rememberQuery(q) {
   q = (q || "").trim();
@@ -834,7 +836,7 @@ function onContextState(s) {
 // playlist page fills up the more you listen. Kept on this computer only.
 const SEEN_KEY = "kickgate-seen-playlist-songs";
 let seenSongs = {};
-try { seenSongs = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}") || {}; } catch (_) { seenSongs = {}; }
+try { seenSongs = JSON.parse(Store.get(SEEN_KEY) || "{}") || {}; } catch (_) { seenSongs = {}; }
 const slimTrack = (t) => ({ id: t.id, uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, coverUrl: t.coverUrl, features: null, ai: null });
 function learnSongs(ctx, tracks) {
   const p = ctx && playlistById(ctx.id);
@@ -848,7 +850,7 @@ function learnSongs(ctx, tracks) {
     list.push(slimTrack(t)); known.add(t.uri); added++;
   }
   if (!added) return;
-  try { localStorage.setItem(SEEN_KEY, JSON.stringify(seenSongs)); } catch (_) { /* storage full: still shown this session */ }
+  try { Store.set(SEEN_KEY, JSON.stringify(seenSongs)); } catch (_) { /* storage full: still shown this session */ }
   showSeenSongs(p);
   if (route().name === "playlist") render();
 }
@@ -1014,7 +1016,20 @@ function settingsAccount() {
 }
 
 function settingsPlayback() {
+  const learned = real.learned;
+  if (tauri && !settingsPlayback.asked) {
+    settingsPlayback.asked = true;
+    tauri.invoke("rec_summary").then((r) => { real.learned = r; render(); }).catch(() => {});
+  }
   return `
+    <div class="group-title">Your taste</div>
+    <div class="group">
+      <div class="setting">
+        <div><div class="s-title">What Kickgate learned from you</div>
+          <div class="s-desc">${learned ? `${learned.listens} songs listened · ${learned.disliked} removed from mixes. ` : ""}Kickgate notices which songs you finish, skip and like, and uses it for your radio and mixes. Kept on this computer only.</div></div>
+        <button class="btn" data-action="rec-forget" ${learned && !learned.listens && !learned.disliked ? "disabled" : ""}>Start over</button>
+      </div>
+    </div>
     <div class="group-title">Radio</div>
     <div class="group">
       <div class="setting" style="display:block">
@@ -1105,6 +1120,7 @@ function renderStage() {
     <div class="stage-meta">
       <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
       ${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add to playlist">${icon("plus")}</button>` : ""}
+      ${mixScope() && t.uri ? `<button class="icon-btn" data-action="not-for-mix" data-id="${t.id}" title="Not for this mix: skip it and never play it here again" aria-label="Not for this mix">${icon("ban")}</button>` : ""}
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
     </div>
     <div class="viz-wrap"><canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas></div>
@@ -1125,7 +1141,7 @@ function renderStage() {
       <ol>${queue.length ? queue.map((q, i) => {
         const prev = i === 0 ? t : queue[i - 1];
         return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
-          <li class="q-row" data-action="jump" data-index="${i}">${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div></li>`;
+          <li class="q-row" data-action="jump" data-index="${i}">${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "bars");
@@ -1296,6 +1312,7 @@ function rgbToHsl(r, g, b) {
 }
 
 function syncPlayer() {
+  trackListen();
   clearTimeout(syncPlayer.save); syncPlayer.save = setTimeout(saveSession, 1500);
   document.body.classList.toggle("playing", state.playing);
   document.body.classList.toggle("player-bottom", state.playerPos === "bottom");
@@ -1364,6 +1381,58 @@ function playTrack(t, upcoming = []) {
   syncPlayer();
   render();
 }
+// ---------- learning from how you listen ----------
+// Every song you hear is reported to Rust (src-tauri/src/storage.rs): how long you
+// listened, whether you skipped it, finished it or like it, and (for radio songs)
+// why it was picked. kickgate-core/src/taste.rs learns your taste from that.
+const listen = { t: null, played: 0, lastPos: 0, ended: "other", source: "", why: null };
+real.why = {}; // track id -> why the radio picked it
+real.disliked = new Set(); // "artistId|trackId": songs removed from a mix or radio
+const mixScope = () => (state.radio && !state.context ? state.radio.mixArtist || null : null);
+function trackListen() {
+  const cur = state.current;
+  if (listen.t && listen.t !== cur) finishListen();
+  if (cur && !listen.t) {
+    Object.assign(listen, { t: cur, played: 0, lastPos: 0, ended: "other", why: real.why[cur.id] || null,
+      source: state.context ? "playlist" : state.radio ? (state.radio.isMix ? "mix" : "radio") : "other" });
+  }
+  if (listen.t === cur) listen.lastPos = Math.max(listen.lastPos, state.position || 0);
+}
+function finishListen() {
+  const t = listen.t;
+  listen.t = null;
+  if (!t || !t.uri || !tauri || real.resume) return;
+  const dur = t.duration_ms || 0;
+  // Spotify playlists don't tell us why a song changed; reaching the end means it finished
+  const ended = listen.ended === "other" && dur && listen.lastPos >= dur - 4000 ? "end" : listen.ended;
+  const event = {
+    track_id: t.id, artists: (t.artists || []).map((a) => a.id).filter(Boolean),
+    played_ms: Math.min(listen.played, dur || listen.played), duration_ms: dur, ended,
+    liked: state.liked.has(t.id), at: 0, source: listen.source, signals: listen.why,
+  };
+  tauri.invoke("rec_event", { event }).catch((e) => console.warn("[Kickgate] learn:", e));
+}
+window.addEventListener("beforeunload", () => finishListen());
+
+// "Not for this mix": the song leaves the mix or radio you're in (also for the
+// next time), and everywhere else it simply comes up less often.
+function notForMix(id, scope) {
+  if (!scope) return;
+  const t = findTrack(id) || state.queue.find((q) => q.id === id) || (state.current && state.current.id === id ? state.current : null);
+  if (!t) return;
+  real.disliked.add(scope + "|" + id);
+  if (tauri) tauri.invoke("rec_dislike", { trackId: id, artists: t.artists.map((a) => a.id), mixArtist: scope, on: true })
+    .then((gone) => { if (gone) toast(`“${t.name}” is hidden everywhere for 30 days (removed 3 times)`); })
+    .catch((e) => console.warn(e));
+  const mix = ((real.home && real.home.mixes) || []).find((m) => m.artistId === scope);
+  if (mix) mix.tracks = mix.tracks.filter((x) => x.id !== id);
+  const here = mixScope() === scope;
+  if (here) state.queue = state.queue.filter((q) => q.id !== id);
+  toast(`Removed from ${mix ? `“${mix.name}”` : "this radio"}. It will come up less elsewhere too`);
+  if (here && state.current && state.current.id === id) next();
+  else { renderStage(); render(); }
+}
+
 // ---------- song radio ----------
 // Plays songs in the same style after a song (see radio.js and kickgate-core/src/radio.rs).
 const radioCtx = (limit) => ({
@@ -1380,18 +1449,20 @@ const radioCtx = (limit) => ({
   recentIds: real.recentIds,
   exclude: [state.current, ...state.history, ...state.queue].filter(Boolean).map((t) => t.id),
   allowlist: [...state.allowlist],
+  seedArtist: mixScope(),
   limit,
   onNeedToken: () => { if (!radioCtx.warned) { radioCtx.warned = true; toast("For better radio, add your free ListenBrainz token in Settings → Playback"); } },
 });
 
 async function startRadio(seed) {
   if (!realSearch() || !seed || !seed.uri) return;
-  state.radio = { seed, loading: true };
+  state.radio = { seed, mixArtist: seed.artists[0] && seed.artists[0].id, loading: true };
   state.queue = [];
   renderStage();
   try {
     await loadTaste();
-    const { songs, sources } = await Radio.build(seed, radioCtx(20));
+    const { songs, sources, why } = await Radio.build(seed, radioCtx(20));
+    Object.assign(real.why, why);
     if (!state.radio || state.radio.seed !== seed) return; // something else started playing
     state.queue = songs;
     state.radio.source = sources.length ? sources.join(" + ") : "your Liked Songs (no style data for this artist yet)";
@@ -1426,7 +1497,8 @@ async function topUpRadio() {
   if (!r || r.loading || state.queue.length > 3 || !state.current || !state.current.uri) return;
   r.loading = true;
   try {
-    const { songs } = await Radio.build(state.current, radioCtx(15));
+    const { songs, why } = await Radio.build(state.current, radioCtx(15));
+    Object.assign(real.why, why);
     if (state.radio === r) state.queue.push(...songs);
   } catch (e) { console.warn("[Kickgate] radio top-up:", e); }
   r.loading = false;
@@ -1447,6 +1519,7 @@ async function playList(list, startIndex = 0, forceDj = false) {
 }
 function next(auto = false) {
   if (!state.current) return;
+  if (listen.t === state.current) listen.ended = auto ? "end" : "next";
   if (state.context) { if (!auto) WebPlayer.nextTrack(); return; } // Spotify plays the playlist
   if (auto && state.repeat) { state.position = 0; if (state.current.uri) engine.play(state.current.uri); updateProgress(); return; }
   if (!state.queue.length) {
@@ -1501,7 +1574,9 @@ function togglePlay() {
 }
 
 setInterval(() => {
+  trackListen();
   if (!state.playing || !state.current) return;
+  if (listen.t === state.current) listen.played += 1000;
   state.position += 1000;
   if (state.position % 5000 < 1000) saveSession();
   if (state.position >= state.current.duration_ms) {
@@ -1603,6 +1678,7 @@ document.addEventListener("click", (e) => {
     case "replan": replan(); break;
     case "home-filter": state.homeFilter = id; render(); break;
     case "like": toggleLike(id); break;
+    case "not-for-mix": e.stopPropagation(); notForMix(id, el.dataset.scope || mixScope()); break;
     case "new-playlist": openNewPlaylist(el.dataset.add || ""); break;
     case "create-playlist": createPlaylist(); break;
     case "edit-playlist": openEditPlaylist(id); break;
@@ -1646,6 +1722,12 @@ document.addEventListener("click", (e) => {
     case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
     case "login": login(); break;
     case "web-login": webLogin(); break;
+    case "rec-forget": {
+      if (!tauri) break;
+      if (el.dataset.sure !== "1") { el.dataset.sure = "1"; el.textContent = "Sure? Click again"; break; }
+      tauri.invoke("rec_forget").then(() => { real.learned = { listens: 0, disliked: 0 }; real.disliked.clear(); toast("Kickgate forgot what it learned. It starts learning again from now"); render(); }).catch((err) => toast(String(err)));
+      break;
+    }
     case "lb-save": {
       const v = $("#lb-token").value.trim();
       call("lb_set_token", { token: v }).then(() => { real.lbToken = !!v; toast(v ? "ListenBrainz token saved" : "ListenBrainz token removed"); render(); }).catch(() => {});
@@ -1814,6 +1896,7 @@ async function start() {
     tauri.invoke("get_normalize").then((on) => { state.normalize = on; }).catch(() => {});
     tauri.invoke("lb_has_token").then((has) => { real.lbToken = has; }).catch(() => {});
     tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
+    tauri.invoke("rec_disliked").then((list) => list.forEach((d) => real.disliked.add(d.mix_artist + "|" + d.track_id))).catch(() => {});
     listenToPlayer();
     if (state.viz) listenToSpeakers(true);
     // log in silently if this computer logged in before

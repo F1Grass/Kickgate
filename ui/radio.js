@@ -63,14 +63,14 @@ const Radio = (() => {
   // song never costs a search twice (null = not on Spotify).
   const MATCH_KEY = "kickgate-lb-matches";
   let matches = {};
-  try { matches = JSON.parse(localStorage.getItem(MATCH_KEY) || "{}"); } catch { matches = {}; }
+  try { matches = JSON.parse(Store.get(MATCH_KEY) || "{}"); } catch { matches = {}; }
   const slim = (t) => t && { id: t.id, uri: t.uri, name: t.name, duration_ms: t.duration_ms,
     artists: t.artists.map((a) => ({ id: a.id, name: a.name })),
     album: t.album ? { name: t.album.name, images: (t.album.images || []).slice(0, 2) } : null };
   function saveMatches() {
     const keys = Object.keys(matches);
     if (keys.length > 3000) keys.slice(0, keys.length - 3000).forEach((k) => delete matches[k]);
-    try { localStorage.setItem(MATCH_KEY, JSON.stringify(matches)); } catch { /* full or off */ }
+    try { Store.set(MATCH_KEY, JSON.stringify(matches)); } catch { /* full or off */ }
   }
   async function findOnSpotify(song) {
     const key = norm(song.artist) + "|" + norm(song.title);
@@ -214,10 +214,13 @@ const Radio = (() => {
       })),
       exclude: [...ctx.exclude, ...(ctx.recentIds || [])],
       allowlist: ctx.allowlist,
+      seedArtist: ctx.seedArtist || (seed.artists[0] && seed.artists[0].id) || null,
       limit: ctx.limit || 20,
     });
     const sources = [fromLb && "ListenBrainz", fromSpotify && "Spotify", withSeed.length && "your playlists"].filter(Boolean);
-    return { songs: ids.map((id) => cands.get(id).track), fromListenBrainz: fromLb > 0, sources };
+    // why each song was picked, so Kickgate can learn which reasons work for you
+    const why = Object.fromEntries(ids.map((id) => [id, cands.get(id).signals]));
+    return { songs: ids.map((id) => cands.get(id).track), fromListenBrainz: fromLb > 0, sources, why };
   }
 
   return { build };

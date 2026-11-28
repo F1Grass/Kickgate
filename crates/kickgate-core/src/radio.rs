@@ -20,12 +20,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::ai_filter::AiFilter;
 use crate::model::Track;
+use crate::taste::Taste;
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Signals {
     /// Position in the ListenBrainz radio (0 = best), if the song came from there.
     #[serde(default)]
@@ -82,10 +83,14 @@ pub const MAX_SAME_ARTIST: usize = 2;
 /// Returns track IDs in play order: AI songs, already-heard songs and duplicates
 /// removed, best matches first, never the same artist twice in a row.
 /// `jitter` adds a small per-track random value so every radio feels a bit different.
+/// `taste` adds what Kickgate learned from your listening (see [`crate::taste`]);
+/// `seed_artist` is the artist the radio started from.
 pub fn plan(
     candidates: Vec<Candidate>,
     exclude_ids: &HashSet<String>,
     filter: &AiFilter,
+    taste: &Taste,
+    seed_artist: Option<&str>,
     jitter: impl Fn(&str) -> f32,
     limit: usize,
 ) -> Vec<String> {
@@ -94,9 +99,13 @@ pub fn plan(
         .into_iter()
         .filter(|c| !exclude_ids.contains(&c.track.id))
         .filter(|c| !filter.hides(&c.track))
+        .filter(|c| !taste.is_disliked(&c.track.id, seed_artist))
         // the same song often exists several times (single, album, remaster)
         .filter(|c| seen.insert(song_key(&c.track)))
-        .map(|c| (score(&c.signals) + jitter(&c.track.id), c))
+        .map(|c| {
+            let s = score(&c.signals) + taste.learned(&c.signals) + taste.boost(&c.track, seed_artist) + jitter(&c.track.id);
+            (s, c)
+        })
         .collect();
     pool.sort_by(|a, b| b.0.total_cmp(&a.0));
 
@@ -105,10 +114,19 @@ pub fn plan(
     let mut per_artist: HashMap<String, usize> = HashMap::new();
     let mut last_artist: Option<String> = None;
     while out.len() < limit && !pool.is_empty() {
-        // best song whose main artist did not just play
+        // best song whose main artist did not just play; artists already in the
+        // batch count a bit less each time, so the radio stays varied
         let pick = pool
             .iter()
-            .position(|(_, c)| main_artist(&c.track) != last_artist.as_deref())
+            .enumerate()
+            .filter(|(_, (_, c))| main_artist(&c.track) != last_artist.as_deref())
+            .map(|(i, (s, c))| (i, s - 1.0 * *per_artist.get(main_artist(&c.track).unwrap_or_default()).unwrap_or(&0) as f32))
+            // first of equals wins, so ties keep their order
+            .fold(None, |best: Option<(usize, f32)>, x| match best {
+                Some(b) if b.1 >= x.1 => Some(b),
+                _ => Some(x),
+            })
+            .map(|(i, _)| i)
             .unwrap_or(0);
         let (_, c) = pool.remove(pick);
         let artist = main_artist(&c.track).unwrap_or_default().to_string();
@@ -175,7 +193,7 @@ mod tests {
             c("gen", "C", "y", Signals { shared_genres: 2, ..Default::default() }),
             c("ai1", "D", "ai", Signals { shared_playlists: 9, ..Default::default() }),
         ];
-        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        let out = plan(list, &HashSet::new(), &filter(), &Taste::default(), None, |_| 0.0, 10);
         assert_eq!(out, vec!["pl", "gen", "same1"]);
     }
 
@@ -188,7 +206,7 @@ mod tests {
             c("s3", "Three", "seed", s()),
             c("o1", "Other", "o", Signals { shared_genres: 1, ..Default::default() }),
         ];
-        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        let out = plan(list, &HashSet::new(), &filter(), &Taste::default(), None, |_| 0.0, 10);
         assert_eq!(out, vec!["s1", "o1", "s2"]);
     }
 
@@ -200,7 +218,7 @@ mod tests {
             c("pl", "P", "c", Signals { shared_playlists: 1, ..Default::default() }),
             c("first", "F", "a", lb(0)),
         ];
-        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        let out = plan(list, &HashSet::new(), &filter(), &Taste::default(), None, |_| 0.0, 10);
         assert_eq!(out, vec!["first", "late", "pl"]);
     }
 
@@ -211,7 +229,7 @@ mod tests {
             c("both", "B", "b", Signals { lb_rank: Some(5), spotify_rank: Some(5), ..Default::default() }),
             c("sp", "C", "c", Signals { spotify_rank: Some(0), ..Default::default() }),
         ];
-        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        let out = plan(list, &HashSet::new(), &filter(), &Taste::default(), None, |_| 0.0, 10);
         assert_eq!(out, vec!["both", "lb", "sp"]);
     }
 
@@ -224,7 +242,7 @@ mod tests {
             c("seed", "Seed", "z", s()),
         ];
         let exclude: HashSet<String> = ["seed".to_string()].into();
-        let out = plan(list, &exclude, &filter(), |_| 0.0, 10);
+        let out = plan(list, &exclude, &filter(), &Taste::default(), None, |_| 0.0, 10);
         assert_eq!(out, vec!["a"]);
     }
 }
