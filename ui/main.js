@@ -58,9 +58,39 @@ const state = {
 const SETTINGS_KEY = "kickgate-settings";
 const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos"];
 try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
+// What was playing (song, place in it, what comes next and where it came from)
+// is remembered, so Kickgate opens ready to carry on where you stopped.
+const SESSION_KEY = "kickgate-session";
+const slimSong = (t) => t && ({ id: t.id, uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, coverUrl: t.coverUrl, features: t.features || null, ai: null });
+function saveSession() {
+  if (!state.current || !state.current.uri) return;
+  const data = {
+    current: slimSong(state.current), position: state.position, queue: state.queue.slice(0, 100).map(slimSong),
+    context: state.context, from: state.from || "",
+    radio: state.radio ? { label: state.radio.label || "", source: state.radio.source || "", seed: slimSong(state.radio.seed) } : null,
+  };
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch (_) { /* storage off */ }
+}
+function restoreSession() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    if (!d || !d.current || !d.current.uri) return;
+    state.current = d.current;
+    state.position = Math.min(d.position || 0, Math.max(0, (d.current.duration_ms || 0) - 2000));
+    state.queue = d.queue || [];
+    state.context = d.context || null;
+    state.from = d.from || "";
+    state.radio = d.radio && d.radio.seed ? { ...d.radio, loading: false } : null;
+    state.playing = false;
+    real.resume = true; // first Play starts the song at the saved place
+  } catch (_) { /* nothing saved */ }
+}
+
 function saveSettings() {
   try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, state[k]])))); } catch (_) { /* storage off */ }
 }
+
+restoreSession();
 
 // ---------- helpers ----------
 const $ = (sel) => document.querySelector(sel);
@@ -769,6 +799,8 @@ function playContext(p, offset = 0) {
   state.radio = null;
   state.queue = [];
   state.context = { uri: p.uri, name: p.name, id: p.id };
+  state.from = p.name;
+  real.resume = false;
   state.playing = true;
   WebPlayer.play({ context: p.uri, offset }).catch((e) => toast(String(e)));
   toast(`Playing “${p.name}” (Spotify picks the order)`);
@@ -1064,7 +1096,7 @@ function renderStage() {
   const queue = state.queue.slice(0, 30);
   $("#stage").innerHTML = `
     <div class="stage-top">
-      <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
+      <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${state.from || (state.radio && state.radio.label) ? ` · <span style="color:var(--accent)">${esc(state.from || state.radio.label)}</span>` : t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
       <span class="stage-top-actions"><button class="icon-btn dock-btn" data-action="player-pos" data-id="bottom" title="Move the player to the bottom" aria-label="Move the player to the bottom">${icon("dock")}</button></span>
       <button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>
     </div>
@@ -1264,6 +1296,7 @@ function rgbToHsl(r, g, b) {
 }
 
 function syncPlayer() {
+  clearTimeout(syncPlayer.save); syncPlayer.save = setTimeout(saveSession, 1500);
   document.body.classList.toggle("playing", state.playing);
   document.body.classList.toggle("player-bottom", state.playerPos === "bottom");
   Viz.setPlaying(state.playing && state.viz);
@@ -1320,6 +1353,8 @@ function playTrack(t, upcoming = []) {
   if (isHidden(t)) { toast("This song is hidden by the AI filter"); return; }
   state.radio = null;
   state.context = null;
+  state.from = "";
+  real.resume = false;
   if (t.uri) { WebPlayer.unlock(); engine.play(t.uri); }
   if (state.current && state.current !== t) state.history.push(state.current);
   state.current = t;
@@ -1448,6 +1483,17 @@ function prev() {
 
 function togglePlay() {
   if (!state.current) return;
+  if (real.resume && state.current.uri && !state.playing) {
+    // carry on from where the last session stopped
+    if (!WebPlayer.ready) { toast("The web player isn't ready yet"); return; }
+    real.resume = false;
+    WebPlayer.unlock();
+    state.playing = true;
+    if (state.context) WebPlayer.play({ context: state.context.uri, offset: state.current.uri }, state.position).catch((e) => toast(String(e)));
+    else engine.play(state.current.uri, state.position);
+    syncPlayer(); render();
+    return;
+  }
   state.playing = !state.playing;
   if (state.current.uri) state.playing ? engine.resume() : engine.pause();
   syncPlayer();
@@ -1457,6 +1503,7 @@ function togglePlay() {
 setInterval(() => {
   if (!state.playing || !state.current) return;
   state.position += 1000;
+  if (state.position % 5000 < 1000) saveSession();
   if (state.position >= state.current.duration_ms) {
     if (!state.current.uri) next(true);
     else if (state.context) { state.position = state.current.duration_ms; updateProgress(); }
@@ -1542,11 +1589,11 @@ document.addEventListener("click", (e) => {
       if (lp && lp.locked) { playContext(lp, t.uri); break; }
       if (lp && lp.isMix) { playMix(lp, visible(lp.tracks).indexOf(t)); break; }
       const ctx = lp && lp.tracks;
-      if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
+      if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); state.from = lp.name; renderStage(); }
       else playTrack(t);
       break;
     }
-    case "play-list": { const m = playlistById(id); if (m && m.isMix) { playMix(m); toast(`Playing ${m.name}`); break; } withTracks(id, (t) => playList(t)); break; }
+    case "play-list": { const m = playlistById(id); if (m && m.isMix) { playMix(m); toast(`Playing ${m.name}`); break; } withTracks(id, async (t) => { await playList(t); if (m && !state.context) { state.from = m.name; saveSession(); renderStage(); } }); break; }
     case "dj-play": withTracks(id, (t) => playList(t, 0, true)); break;
     case "shuffle-list": state.shuffle = true; withTracks(id, (t) => playList(t)); toast("Shuffle on"); break;
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
