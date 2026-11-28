@@ -283,17 +283,24 @@ function spotifyTrack(t) {
   };
 }
 
+const searchResults = new Map(); // same search again = no new request to Spotify
 async function runSearch(q) {
   const r = real.results;
+  const seen = searchResults.get(q.toLowerCase());
+  if (seen) { Object.assign(r, { q, loading: false, error: "" }, seen); if (route().name === "search") render(); return; }
+  if (Date.now() < (runSearch.pausedUntil || 0)) { Object.assign(r, { q, loading: false, tracks: [], error: "LIMIT" }); render(); return; }
   r.q = q; r.loading = true; r.error = ""; render();
   try {
     // Spotify allows at most 10 results per search for new developer apps.
     const data = await WebPlayer.get(`/search?type=track&limit=10&market=from_token&q=${encodeURIComponent(q)}`);
     if (r.q !== q) return; // a newer search started
     r.tracks = (data.tracks ? data.tracks.items : []).filter(Boolean).map(spotifyTrack);
+    searchResults.set(q.toLowerCase(), { tracks: r.tracks });
   } catch (e) {
     if (r.q !== q) return;
-    r.tracks = []; r.error = String(e.message || e);
+    r.tracks = [];
+    if (e.status === 429) { r.error = "LIMIT"; runSearch.pausedUntil = Date.now() + 30_000; }
+    else r.error = String(e.message || e);
   }
   r.loading = false;
   if (route().name === "search") render();
@@ -358,7 +365,8 @@ function realSearchView() {
   const r = real.results;
   const shown = visible(r.tracks);
   const hiddenCount = r.tracks.length - shown.length;
-  const body = r.error ? `<p class="empty">Search failed: ${esc(r.error)}</p>`
+  const body = r.error === "LIMIT" ? `<p class="empty">Spotify is limiting how often Kickgate may search right now. Wait a minute and try again.</p>`
+    : r.error ? `<p class="empty">Search failed: ${esc(r.error)}</p>`
     : r.loading && !r.tracks.length ? `<p class="empty">Searching Spotify…</p>`
     : shown.length ? trackTable(shown, "search") : `<p class="empty">No songs match “${esc(state.search)}”.</p>`;
   return `
@@ -1066,7 +1074,8 @@ document.addEventListener("input", (e) => {
     if (realSearch()) {
       clearTimeout(runSearch.timer);
       const q = el.value.trim();
-      if (q) runSearch.timer = setTimeout(() => runSearch(q), 350);
+      // wait until typing pauses, and skip 1-letter searches: Spotify limits how many we may do
+      if (q.length >= 2) runSearch.timer = setTimeout(() => runSearch(q), 600);
     }
     if (route().name !== "search") location.hash = "#/search"; else render();
   }
