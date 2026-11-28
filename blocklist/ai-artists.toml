@@ -1,0 +1,14 @@
+# Kickgate community blocklist of AI-generated artists.
+#
+# How to add an artist (see CONTRIBUTING.md):
+#   - `id` is the Spotify artist ID (the part after /artist/ in the share link).
+#   - `evidence` must link to a public source showing the music is AI-generated
+#     (an admission by the creator, a label statement, a credible article).
+#   - Pull requests without evidence will not be merged. Be fair: real artists
+#     can be wrongly accused, and the burden of proof is on the person adding them.
+#
+# Example (not a real entry):
+# [[artist]]
+# id = "0000000000000000000000"
+# name = "Example AI Band"
+# evidence = "https://example.com/article"

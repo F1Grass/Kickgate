@@ -1,0 +1,37 @@
+:root {
+  --bg: #0e0f13;
+  --panel: #171920;
+  --text: #f2f3f5;
+  --muted: #8b90a0;
+  --accent: #7c5cff;
+  --accent-2: #20d3a4;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  height: 100vh;
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  grid-template-rows: 1fr 72px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+.sidebar { grid-row: 1; background: var(--panel); padding: 24px 16px; display: flex; flex-direction: column; gap: 24px; }
+.logo { margin: 0; font-size: 22px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; color: transparent; }
+nav { display: flex; flex-direction: column; gap: 4px; }
+nav a { padding: 8px 12px; border-radius: 8px; color: var(--muted); cursor: pointer; }
+nav a.active, nav a:hover { background: #22252f; color: var(--text); }
+.meta { margin-top: auto; color: var(--muted); font-size: 12px; }
+main { padding: 32px; overflow-y: auto; }
+.hero { background: linear-gradient(135deg, #2a1f5c, #10342c); border-radius: 16px; padding: 28px; }
+.hero h2 { margin: 0 0 8px; font-size: 28px; }
+.hero p { color: #c9cbe0; margin: 0 0 16px; }
+button { background: var(--accent); color: white; border: 0; border-radius: 999px; padding: 10px 18px; font-size: 14px; cursor: pointer; }
+button:disabled { opacity: .4; cursor: default; }
+.tracks { margin-top: 24px; padding-left: 20px; }
+.tracks li { padding: 10px 0; border-bottom: 1px solid #22252f; }
+.tracks small { color: var(--muted); display: block; }
+.player { grid-column: 1 / -1; background: #12131a; border-top: 1px solid #22252f; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; }
+.controls { display: flex; gap: 8px; }
+.hint, .now { color: var(--muted); font-size: 13px; }

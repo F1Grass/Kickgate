@@ -1,0 +1,57 @@
+# Kickgate: първи стъпки (на български)
+
+Това ръководство е за човек без опит в програмирането. Прави стъпките една по една.
+
+## 1. Какво има в проекта
+
+- **Rust** е езикът, на който пишем логиката (филтъра за AI песни, DJ микса, алгоритъма).
+- **Tauri** превръща нашия код в истинско Windows приложение (exe) с прозорец.
+- `crates/kickgate-core/` е "мозъкът": логика без интерфейс, с тестове, които проверяват, че работи.
+- `src-tauri/` е самото Windows приложение.
+- `ui/` е как изглежда приложението (HTML, CSS, JavaScript).
+- `blocklist/ai-artists.toml` е общият списък с AI изпълнители.
+
+## 2. Инсталиране на инструментите (веднъж)
+
+1. **Git**: свали от https://git-scm.com/download/win и инсталирай с настройките по подразбиране.
+2. **Microsoft C++ Build Tools**: свали от https://visualstudio.microsoft.com/visual-cpp-build-tools/ ,
+   при инсталирането избери "Desktop development with C++".
+3. **Rust**: свали `rustup-init.exe` от https://rustup.rs и го пусни, натисни Enter за настройките по подразбиране.
+4. Отвори нов прозорец **PowerShell** и напиши:
+   ```
+   cargo install tauri-cli --version "^2"
+   ```
+   Това отнема няколко минути.
+
+## 3. Пускане на приложението
+
+```
+git clone https://github.com/F1Grass/Kickgate.git
+cd Kickgate
+cargo tauri dev
+```
+
+Първото пускане е бавно (5 до 10 минути), после е бързо. Трябва да се отвори прозорец "Kickgate".
+Натисни бутона **Plan a demo DJ mix**, за да видиш DJ подреждането в действие.
+
+Тестове: `cargo test -p kickgate-core`
+
+## 4. Spotify приложение
+
+Spotify позволява до 5 потребители на едно developer приложение, затова всеки потребител на Kickgate си прави свое (безплатно е, но трябва Premium).
+
+1. Влез в https://developer.spotify.com/dashboard със своя Spotify Premium акаунт.
+2. Натисни **Create app**.
+3. **App name:** `Kickgate (личен)`, **Description:** `My Kickgate client`.
+4. **Redirect URI:** `http://127.0.0.1:8888/callback` и натисни **Add**.
+5. При "Which API/SDKs are you planning to use?" отметни **Web API** (и **Web Playback SDK**).
+6. Приеми условията и натисни **Save**.
+7. Отвори **Settings** и копирай **Client ID**. Това не е тайна парола, но **Client secret** не го споделяй никога и не ни трябва.
+8. Копирай файла `.env.example` като `.env` и сложи Client ID след `KICKGATE_SPOTIFY_CLIENT_ID=`.
+
+## 5. Как работим заедно с Claude
+
+- Казваш с думи какво искаш ("искам бутон за харесване на песен").
+- Claude пише кода и тестовете и отваря pull request (предложение за промяна) в GitHub.
+- Ти пускаш `cargo tauri dev`, пробваш и казваш дали ти харесва.
+- Когато е добре, натискаш **Merge** в GitHub и промяната влиза в проекта.

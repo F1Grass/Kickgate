@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kickgate</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <h1 class="logo">Kickgate</h1>
+    <nav>
+      <a class="active">Home</a>
+      <a>Search</a>
+      <a>Library</a>
+      <a>DJ Mix</a>
+      <a>AI filter</a>
+    </nav>
+    <p class="meta" id="info">Loading…</p>
+  </aside>
+  <main>
+    <section class="hero">
+      <h2>Real music. No AI filler.</h2>
+      <p>Spotify login and playback are coming next. Below is a preview of the DJ mix planner running in Rust.</p>
+      <button id="mix">Plan a demo DJ mix</button>
+    </section>
+    <ol id="order" class="tracks"></ol>
+  </main>
+  <footer class="player">
+    <span class="now">Nothing playing</span>
+    <div class="controls"><button disabled>⏮</button><button disabled>▶</button><button disabled>⏭</button></div>
+    <span class="hint">Premium only · streaming only, no downloads</span>
+  </footer>
+  <script src="main.js"></script>
+</body>
+</html>
