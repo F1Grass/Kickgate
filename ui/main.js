@@ -890,8 +890,14 @@ setInterval(() => {
   if (!state.playing || !state.current) return;
   state.position += 1000;
   if (state.position >= state.current.duration_ms) {
-    if (state.current.uri) { state.position = state.current.duration_ms; updateProgress(); } // real songs: wait for the end-of-track event
-    else next(true);
+    if (!state.current.uri) next(true);
+    else {
+      // Real songs: the web player usually tells us when the song ended. If it
+      // stays quiet for 3 seconds after the end, move on anyway.
+      state.position = state.current.duration_ms; updateProgress();
+      real.overrun = (real.overrun || 0) + 1;
+      if (real.overrun >= 3) { real.overrun = 0; console.info("[Kickgate] song ended (no end event), playing next"); next(true); }
+    }
   } else updateProgress();
 }, 1000);
 
@@ -1080,9 +1086,13 @@ function onWebState(s) {
   const id = cur.uri.split(":").pop();
   const same = (x) => x && (x.uri === cur.uri || x.id === id || (x.linked_from && x.linked_from.uri === cur.uri));
   if (tr && !same(tr)) return;
-  // The song ended: it stops at 0 right after being close to the end.
-  if (s.paused && s.position === 0 && real.lastPos > cur.duration_ms - 4000) { real.lastPos = 0; next(true); return; }
+  // The song ended: it stops at 0 right after being close to the end. The web
+  // player sends few updates, so also trust our own clock for "close to the end".
+  if (real.lastUri !== cur.uri) { real.lastUri = cur.uri; real.lastPos = 0; } // new song
+  const nearEnd = Math.max(real.lastPos, state.position) > cur.duration_ms - 4000;
+  if (s.paused && (s.position === 0 || s.position >= cur.duration_ms - 1500) && nearEnd) { real.lastPos = 0; real.overrun = 0; console.info("[Kickgate] song ended, playing next"); next(true); return; }
   real.lastPos = s.position;
+  real.overrun = 0;
   state.playing = !s.paused;
   state.position = s.position;
   syncPlayer();
