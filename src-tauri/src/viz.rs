@@ -264,7 +264,17 @@ mod meter {
                 }
             }
             let peak = |list: &[IAudioMeterInformation]| list.iter().filter_map(|m| unsafe { m.GetPeakValue() }.ok()).fold(0.0, f32::max);
-            Some((peak(&self.meters), peak(&self.others)))
+            let mine = peak(&self.meters);
+            // Some headsets/sound enhancers (e.g. a USB headset's own audio app) replay
+            // everything through their own session, so it shows exactly Kickgate's level.
+            // That is a copy of Kickgate, not another app: leave it out.
+            let others = self
+                .others
+                .iter()
+                .filter_map(|m| unsafe { m.GetPeakValue() }.ok())
+                .filter(|v| !(mine > 0.01 && (v - mine).abs() < 0.004))
+                .fold(0.0, f32::max);
+            Some((mine, others))
         }
     }
 
