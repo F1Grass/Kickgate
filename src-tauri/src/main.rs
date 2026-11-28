@@ -102,6 +102,8 @@ fn main() {
             blocklist,
             radio_plan,
             listenbrainz::lb_radio,
+            listenbrainz::lb_set_token,
+            listenbrainz::lb_has_token,
             plan_mix,
             player::spotify_login,
             player::spotify_restore,

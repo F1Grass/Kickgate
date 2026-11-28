@@ -61,7 +61,11 @@ const Radio = (() => {
     // 1. ListenBrainz
     let lbSongs = [], lbError = "";
     try { lbSongs = await window.__TAURI__.core.invoke("lb_radio", { artist: main.name, mode: "easy" }); }
-    catch (e) { lbError = String(e); console.warn("[Kickgate] radio: ListenBrainz:", lbError); }
+    catch (e) {
+      lbError = String(e);
+      console.warn("[Kickgate] radio: ListenBrainz:", lbError);
+      if (lbError.includes("NO_TOKEN") && ctx.onNeedToken) ctx.onNeedToken();
+    }
     const wanted = lbSongs.slice(0, 30);
     const matched = await pool(wanted, 5, findOnSpotify);
     matched.forEach((raw, rank) => { if (raw) add(ctx.toTrack(raw), { lb_rank: rank, same_artist: raw.artists.some((a) => seedIds.has(a.id)) }); });

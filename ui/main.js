@@ -6,7 +6,7 @@ const tauri = window.__TAURI__ ? window.__TAURI__.core : null;
 const tauriEvents = window.__TAURI__ ? window.__TAURI__.event : null;
 
 // Real Spotify playback (librespot, in src-tauri/src/player.rs). Only available inside the app.
-const real = { account: null, loggingIn: false, web: "off", lastPos: 0, blocked: new Set(), results: { q: "", tracks: [], loading: false, error: "" }, playlists: null, liked: null, libraryError: "", needsReconnect: false, displayName: "", blocklist: [] };
+const real = { account: null, loggingIn: false, web: "off", lastPos: 0, blocked: new Set(), results: { q: "", tracks: [], loading: false, error: "" }, playlists: null, liked: null, libraryError: "", needsReconnect: false, displayName: "", blocklist: [], lbToken: false };
 // Real Spotify search works once the web player is connected.
 const realSearch = () => !!tauri && !!real.account && real.web === "ready";
 
@@ -510,6 +510,18 @@ function settingsAccount() {
 
 function settingsPlayback() {
   return `
+    <div class="group-title">Radio</div>
+    <div class="group">
+      <div class="setting" style="display:block">
+        <div class="s-title">ListenBrainz token ${real.lbToken ? `<span class="chip accent">${icon("check")}Saved</span>` : ""}</div>
+        <div class="s-desc" style="margin:4px 0 8px">Kickgate's radio picks similar songs from ListenBrainz, an open, non-commercial music database, so Spotify does not decide what plays next.
+          Make a free account at listenbrainz.org, open Settings there and copy your <b>User token</b>.</div>
+        <div style="display:flex;gap:8px">
+          <input class="input" id="lb-token" type="password" placeholder="${real.lbToken ? "Saved. Paste a new one to replace it" : "Paste your ListenBrainz token"}" autocomplete="off">
+          <button class="btn primary" data-action="lb-save">Save</button>
+        </div>
+      </div>
+    </div>
     <div class="group-title">DJ</div>
     <div class="group">
       ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered to flow, then blended with matched tempo. Same as the Auto DJ button in the player.")}
@@ -700,6 +712,7 @@ const radioCtx = (limit) => ({
   exclude: [state.current, ...state.history, ...state.queue].filter(Boolean).map((t) => t.id),
   allowlist: [...state.allowlist],
   limit,
+  onNeedToken: () => { if (!radioCtx.warned) { radioCtx.warned = true; toast("For better radio, add your free ListenBrainz token in Settings → Playback"); } },
 });
 
 async function startRadio(seed) {
@@ -871,6 +884,11 @@ document.addEventListener("click", (e) => {
     case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
     case "login": login(); break;
     case "web-login": webLogin(); break;
+    case "lb-save": {
+      const v = $("#lb-token").value.trim();
+      call("lb_set_token", { token: v }).then(() => { real.lbToken = !!v; toast(v ? "ListenBrainz token saved" : "ListenBrainz token removed"); render(); }).catch(() => {});
+      break;
+    }
     case "logout": call("spotify_logout").then(() => { real.account = null; toast("Logged out"); render(); }).catch(() => {}); break;
   }
 });
@@ -983,6 +1001,7 @@ async function start() {
   document.querySelectorAll("[data-icon]").forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
   if (tauri) {
     try { state.version = (await tauri.invoke("app_info")).version; } catch (err) { console.error(err); }
+    tauri.invoke("lb_has_token").then((has) => { real.lbToken = has; }).catch(() => {});
     tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
     listenToPlayer();
     // log in silently if this computer logged in before
