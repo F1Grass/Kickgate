@@ -6,9 +6,11 @@ into a seamless DJ-style mix.
 
 > 🇧🇬 Проектът е започнат от български разработчик. Инструкции на български: [docs/START-BG.md](docs/START-BG.md).
 
+![Kickgate home screen](docs/screenshots/home.png)
+
 ## Status
 
-Early prototype. Windows desktop comes first, Android and TV later. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Early prototype. The interface works with example data; Spotify login and playback come next. Windows desktop comes first, Android and TV later. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features (planned)
 
@@ -38,6 +40,8 @@ docs/                   roadmap, playback design, guides
 3. In the project folder: `cargo tauri dev`
 
 Run the tests with `cargo test -p kickgate-core`.
+
+Working only on the interface? Open `ui/index.html` straight in Chrome or Edge. It runs with example data and a JavaScript copy of the DJ planner, no build needed.
 
 ## Spotify account setup
 

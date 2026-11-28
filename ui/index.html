@@ -8,29 +8,53 @@
 </head>
 <body>
   <aside class="sidebar">
-    <h1 class="logo">Kickgate</h1>
-    <nav>
-      <a class="active">Home</a>
-      <a>Search</a>
-      <a>Library</a>
-      <a>DJ Mix</a>
-      <a>AI filter</a>
+    <div class="logo"><span class="logo-mark"></span>Kickgate</div>
+    <nav id="nav">
+      <a href="#/home" data-route="home"><span class="ico">⌂</span>Home</a>
+      <a href="#/search" data-route="search"><span class="ico">⌕</span>Search</a>
+      <a href="#/library" data-route="library"><span class="ico">▤</span>Library</a>
+      <a href="#/dj" data-route="dj"><span class="ico">◎</span>DJ Mix</a>
+      <a href="#/filter" data-route="filter"><span class="ico">⛨</span>AI filter</a>
+      <a href="#/settings" data-route="settings"><span class="ico">⚙</span>Settings</a>
     </nav>
-    <p class="meta" id="info">Loading…</p>
+    <div class="side-title">Your playlists</div>
+    <ul id="side-playlists" class="side-playlists"></ul>
+    <div class="shield" id="shield"></div>
   </aside>
-  <main>
-    <section class="hero">
-      <h2>Real music. No AI filler.</h2>
-      <p>Spotify login and playback are coming next. Below is a preview of the DJ mix planner running in Rust.</p>
-      <button id="mix">Plan a demo DJ mix</button>
-    </section>
-    <ol id="order" class="tracks"></ol>
-  </main>
+
+  <main id="view" tabindex="-1"></main>
+
+  <aside id="queue" class="queue" hidden>
+    <div class="queue-head"><h3>Up next</h3><button class="icon-btn" data-action="toggle-queue" title="Close">✕</button></div>
+    <ol id="queue-list"></ol>
+  </aside>
+
   <footer class="player">
-    <span class="now">Nothing playing</span>
-    <div class="controls"><button disabled>⏮</button><button disabled>▶</button><button disabled>⏭</button></div>
-    <span class="hint">Premium only · streaming only, no downloads</span>
+    <div class="now" id="now"></div>
+    <div class="center">
+      <div class="controls">
+        <button class="icon-btn" data-action="shuffle" id="btn-shuffle" title="Shuffle">⤮</button>
+        <button class="icon-btn" data-action="prev" title="Previous">⏮</button>
+        <button class="play-btn" data-action="toggle-play" id="btn-play" title="Play">▶</button>
+        <button class="icon-btn" data-action="next" title="Next">⏭</button>
+        <button class="icon-btn" data-action="dj-mode" id="btn-dj" title="DJ blend">◎</button>
+      </div>
+      <div class="progress">
+        <span id="time-cur">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
+        <span id="time-dur">0:00</span>
+      </div>
+    </div>
+    <div class="right">
+      <button class="icon-btn" data-action="toggle-queue" title="Queue">☰</button>
+      <span class="ico-vol">🔊</span>
+      <input type="range" id="volume" min="0" max="100" value="70" aria-label="Volume">
+    </div>
   </footer>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="mock.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
