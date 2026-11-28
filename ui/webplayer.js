@@ -75,7 +75,7 @@ const WebPlayer = (() => {
     }
     player.addListener("player_state_changed", (s) => s && handlers.state(s));
     const ready = new Promise((resolve, reject) => {
-      player.addListener("ready", ({ device_id }) => { deviceId = device_id; resolve(device_id); });
+      player.addListener("ready", ({ device_id }) => { deviceId = device_id; transferred = false; console.info("[Kickgate] web player ready"); resolve(device_id); });
       player.addListener("not_ready", ({ device_id }) => { console.warn("[Kickgate] not_ready", device_id); deviceId = null; });
       player.addListener("autoplay_failed", () => console.warn("[Kickgate] autoplay_failed"));
       setTimeout(() => reject(new Error("Spotify's web player did not start within 20 seconds")), 20000);
@@ -92,7 +92,34 @@ const WebPlayer = (() => {
       headers: { Authorization: "Bearer " + (await getToken()), "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (!res.ok) throw new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) {
+      const err = new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
+    }
+  }
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Right after "ready", Spotify's servers may not know the new player yet ("Device not found").
+  // Make it the active device first, then retry a few times.
+  let transferred = false;
+  async function play(uri, positionMs = 0) {
+    const body = { uris: [uri], position_ms: positionMs };
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        if (!transferred) {
+          await api("PUT", "/me/player", { device_ids: [deviceId], play: false });
+          transferred = true;
+        }
+        return await api("PUT", `/me/player/play?device_id=${encodeURIComponent(deviceId)}`, body);
+      } catch (e) {
+        if (e.status !== 404 || attempt === 5) throw e;
+        console.warn("[Kickgate] device not known yet, retrying", attempt + 1);
+        transferred = false;
+        await wait(1000 * (attempt + 1));
+      }
+    }
   }
 
   return {
@@ -100,8 +127,7 @@ const WebPlayer = (() => {
     get ready() { return !!deviceId; },
     // Autoplay rules: call from a click so the browser allows sound.
     unlock() { if (player && player.activateElement) player.activateElement(); },
-    play: (uri, positionMs = 0) =>
-      api("PUT", `/me/player/play?device_id=${encodeURIComponent(deviceId)}`, { uris: [uri], position_ms: positionMs }),
+    play,
     pause: () => player.pause(),
     resume: () => player.resume(),
     seek: (ms) => player.seek(ms),
