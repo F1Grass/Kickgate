@@ -4,6 +4,7 @@
 mod listenbrainz;
 mod native;
 mod player;
+mod storage;
 mod viz;
 
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
@@ -53,7 +54,9 @@ fn radio_plan(
     candidates: Vec<kickgate_core::radio::Candidate>,
     exclude: Vec<String>,
     allowlist: Vec<String>,
+    seed_artist: Option<String>,
     limit: usize,
+    storage: tauri::State<storage::Storage>,
 ) -> Vec<String> {
     let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
     filter.user_allowlist = allowlist.into_iter().collect();
@@ -69,7 +72,8 @@ fn radio_plan(
         }
         (h % 1000) as f32 / 1000.0
     };
-    kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, jitter, limit)
+    let taste = storage.taste();
+    kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, &taste, seed_artist.as_deref(), jitter, limit)
 }
 
 /// The home page's "Made for you" mixes (see kickgate-core/src/home.rs).
@@ -79,10 +83,11 @@ fn home_mixes(
     pool: Vec<Track>,
     recent: Vec<String>,
     allowlist: Vec<String>,
+    storage: tauri::State<storage::Storage>,
 ) -> Vec<kickgate_core::home::Mix> {
     let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
     filter.user_allowlist = allowlist.into_iter().collect();
-    kickgate_core::home::mixes(&top_artists, &pool, &recent.into_iter().collect(), &filter, 6, 30)
+    kickgate_core::home::mixes(&top_artists, &pool, &recent.into_iter().collect(), &filter, &storage.taste(), 6, 30)
 }
 
 #[derive(Serialize)]
@@ -113,6 +118,11 @@ fn main() {
     tauri::Builder::default()
         .manage(player::PlayerState::default())
         .setup(|app| {
+            // The window is made here (not from tauri.conf.json) so that everything
+            // Kickgate saved is handed to the page before it starts.
+            let boot = storage::install(app);
+            let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window in tauri.conf.json")?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.initialization_script(&boot).build()?;
             native::setup(app);
             Ok(())
         })
@@ -143,6 +153,12 @@ fn main() {
             player::get_normalize,
             player::set_normalize,
             ui_log,
+            storage::store_set,
+            storage::rec_event,
+            storage::rec_dislike,
+            storage::rec_disliked,
+            storage::rec_summary,
+            storage::rec_forget,
             native::set_fullscreen,
             native::is_fullscreen,
         ])
