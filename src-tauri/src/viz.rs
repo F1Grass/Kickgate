@@ -149,7 +149,9 @@ mod capture {
                         },
                     },
                 };
-                let prop = PROPVARIANT {
+                // ManuallyDrop: PROPVARIANT's Drop calls PropVariantClear, which would try to
+                // free our blob pointer (it points at `params` on the stack) and corrupt the heap.
+                let prop = core::mem::ManuallyDrop::new(PROPVARIANT {
                     Anonymous: PROPVARIANT_0 {
                         Anonymous: core::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
                             vt: VT_BLOB,
@@ -164,13 +166,13 @@ mod capture {
                             },
                         }),
                     },
-                };
+                });
                 let (tx, rx) = mpsc::channel();
                 let handler: IActivateAudioInterfaceCompletionHandler = Done(tx).into();
                 let op = ActivateAudioInterfaceAsync(
                     VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
                     &IAudioClient::IID,
-                    Some(&prop),
+                    Some(&*prop as *const PROPVARIANT),
                     &handler,
                 )?;
                 rx.recv_timeout(Duration::from_secs(5)).map_err(|_| windows::core::Error::from(HRESULT(0x8000_000Au32 as i32)))?;
