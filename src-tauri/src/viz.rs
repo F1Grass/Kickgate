@@ -84,9 +84,25 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
     let mut buf: VecDeque<f32> = VecDeque::from(vec![0.0; FFT_SIZE]);
     let mut samples = vec![0.0f32; FFT_SIZE];
     let mut quiet_since = std::time::Instant::now();
+    let mut last_report = std::time::Instant::now();
+    let (mut frames_since, mut peak_since) = (0usize, 0.0f32);
+    let mut last_emit = std::time::Instant::now();
     while RUNNING.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(33));
+        capture.wait(33); // Windows wakes us when new sound is ready
+        let before = buf.len();
         let got = capture.read(&mut buf).map_err(|e| e.to_string())?;
+        frames_since += got;
+        peak_since = buf.iter().skip(before.min(buf.len())).fold(peak_since, |m, v| m.max(v.abs()));
+        if last_report.elapsed() > Duration::from_secs(5) {
+            eprintln!("[viz] last 5 s: {frames_since} samples from Kickgate, loudest {peak_since:.3}");
+            last_report = std::time::Instant::now();
+            frames_since = 0;
+            peak_since = 0.0;
+        }
+        if last_emit.elapsed() < Duration::from_millis(30) {
+            continue;
+        }
+        last_emit = std::time::Instant::now();
         if got > 0 {
             quiet_since = std::time::Instant::now();
         } else if quiet_since.elapsed() > Duration::from_millis(150) {
@@ -116,6 +132,8 @@ mod capture {
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
     use windows::Win32::System::Com::{CoInitializeEx, BLOB, COINIT_MULTITHREADED};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
     use windows::Win32::System::Variant::VT_BLOB;
 
     pub const RATE: u32 = 48_000;
@@ -134,6 +152,7 @@ mod capture {
     pub struct ProcessLoopback {
         client: IAudioClient,
         capture: IAudioCaptureClient,
+        event: HANDLE,
     }
 
     impl ProcessLoopback {
@@ -194,15 +213,25 @@ mod capture {
                 };
                 client.Initialize(
                     AUDCLNT_SHAREMODE_SHARED,
-                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+                    // event-driven, like Microsoft's ApplicationLoopback sample
+                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
                     2_000_000, // 200 ms buffer (in 100 ns units)
                     0,
                     &format,
                     None,
                 )?;
+                let event = CreateEventW(None, false, false, None)?;
+                client.SetEventHandle(event)?;
                 let capture: IAudioCaptureClient = client.GetService()?;
                 client.Start()?;
-                Ok(Self { client, capture })
+                Ok(Self { client, capture, event })
+            }
+        }
+
+        /// Waits until Windows has new sound (or `ms` milliseconds pass).
+        pub fn wait(&self, ms: u32) {
+            unsafe {
+                let _ = WaitForSingleObject(self.event, ms);
             }
         }
 
@@ -234,6 +263,7 @@ mod capture {
         fn drop(&mut self) {
             unsafe {
                 let _ = self.client.Stop();
+                let _ = CloseHandle(self.event);
             }
         }
     }
