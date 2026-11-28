@@ -1,0 +1,370 @@
+//! Real Spotify playback through librespot.
+//!
+//! Flow: the user clicks "Log in with Spotify" -> the browser opens Spotify's login
+//! page -> we get a token -> connect a librespot session -> check Premium ->
+//! create the audio player. After the first login the session credentials are
+//! remembered, so the next start logs in without the browser.
+//!
+//! Rules (see docs/PLAYBACK.md): audio is only played, never written to disk.
+//! That is why the librespot cache is created WITHOUT an audio folder.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use librespot::core::authentication::Credentials;
+use librespot::core::cache::Cache;
+use librespot::core::config::SessionConfig;
+use librespot::core::session::Session;
+use librespot::core::spotify_id::SpotifyId;
+use librespot::core::SpotifyUri;
+use librespot::metadata::{Metadata, Track as SpotifyTrack};
+use librespot::oauth::OAuthClientBuilder;
+use librespot::playback::audio_backend;
+use librespot::playback::config::{AudioFormat, PlayerConfig};
+use librespot::playback::mixer::{self, Mixer, MixerConfig};
+use librespot::playback::player::{Player, PlayerEvent};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Mutex;
+
+/// Client ID and scopes librespot uses for its login (the same as Spotify's desktop app).
+const LOGIN_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
+const LOGIN_REDIRECT: &str = "http://127.0.0.1:8898/login";
+const LOGIN_SCOPES: &[&str] = &[
+    "streaming",
+    "user-read-private",
+    "user-read-email",
+    "user-library-read",
+    "user-library-modify",
+    "user-read-playback-state",
+    "user-modify-playback-state",
+    "user-read-currently-playing",
+    "user-read-recently-played",
+    "user-top-read",
+    "playlist-read-private",
+    "playlist-read-collaborative",
+];
+
+struct Engine {
+    session: Session,
+    player: Arc<Player>,
+    mixer: Arc<dyn Mixer>,
+}
+
+#[derive(Default)]
+pub struct PlayerState(Mutex<Option<Engine>>);
+
+#[derive(Serialize, Clone)]
+pub struct Account {
+    username: String,
+    country: String,
+    premium: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct TrackInfo {
+    uri: String,
+    id: String,
+    name: String,
+    artists: Vec<String>,
+    album: String,
+    duration_ms: u32,
+    cover_url: Option<String>,
+}
+
+/// Sent to the UI as the "player" event.
+#[derive(Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum UiEvent {
+    Playing { uri: String, position_ms: u32 },
+    Paused { uri: String, position_ms: u32 },
+    Position { uri: String, position_ms: u32 },
+    Loading { uri: String },
+    EndOfTrack { uri: String },
+    Unavailable { uri: String },
+    Stopped,
+}
+
+fn cache(app: &AppHandle) -> Result<Cache, String> {
+    let dir: PathBuf = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("spotify");
+    // credentials folder only: no volume file, no audio cache (no downloads)
+    Cache::new(Some(dir), None, None, None).map_err(|e| e.to_string())
+}
+
+async fn connect(
+    app: &AppHandle,
+    state: &PlayerState,
+    credentials: Credentials,
+) -> Result<Account, String> {
+    let session = Session::new(SessionConfig::default(), Some(cache(app)?));
+    session
+        .connect(credentials, true)
+        .await
+        .map_err(|e| format!("Could not connect to Spotify: {e}"))?;
+
+    // Spotify sends the account type shortly after connecting.
+    let mut account_type = None;
+    for _ in 0..50 {
+        account_type = session.get_user_attribute("type");
+        if account_type.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let premium = account_type.as_deref() == Some("premium");
+    let account = Account {
+        username: session.username(),
+        country: session.country(),
+        premium,
+    };
+    if !premium {
+        session.shutdown();
+        return Err("Kickgate works only with Spotify Premium.".into());
+    }
+
+    let mixer = mixer::find(None).ok_or("no audio mixer")?(MixerConfig::default())
+        .map_err(|e| e.to_string())?;
+    let backend = audio_backend::find(None).ok_or("no audio output found")?;
+    let player = Player::new(
+        PlayerConfig::default(),
+        session.clone(),
+        mixer.get_soft_volume(),
+        move || backend(None, AudioFormat::default()),
+    );
+    mixer.set_volume((0.7 * u16::MAX as f32) as u16);
+
+    forward_events(app.clone(), &player);
+    *state.0.lock().await = Some(Engine {
+        session,
+        player,
+        mixer,
+    });
+    Ok(account)
+}
+
+/// Passes librespot's player events on to the UI.
+fn forward_events(app: AppHandle, player: &Player) {
+    let mut events = player.get_player_event_channel();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = events.recv().await {
+            let uri = |id: &SpotifyUri| id.to_uri().unwrap_or_default();
+            let ui = match event {
+                PlayerEvent::Playing {
+                    track_id,
+                    position_ms,
+                    ..
+                } => UiEvent::Playing {
+                    uri: uri(&track_id),
+                    position_ms,
+                },
+                PlayerEvent::Paused {
+                    track_id,
+                    position_ms,
+                    ..
+                } => UiEvent::Paused {
+                    uri: uri(&track_id),
+                    position_ms,
+                },
+                PlayerEvent::Seeked {
+                    track_id,
+                    position_ms,
+                    ..
+                }
+                | PlayerEvent::PositionCorrection {
+                    track_id,
+                    position_ms,
+                    ..
+                }
+                | PlayerEvent::PositionChanged {
+                    track_id,
+                    position_ms,
+                    ..
+                } => UiEvent::Position {
+                    uri: uri(&track_id),
+                    position_ms,
+                },
+                PlayerEvent::Loading { track_id, .. } => UiEvent::Loading {
+                    uri: uri(&track_id),
+                },
+                PlayerEvent::EndOfTrack { track_id, .. } => UiEvent::EndOfTrack {
+                    uri: uri(&track_id),
+                },
+                PlayerEvent::Unavailable { track_id, .. } => UiEvent::Unavailable {
+                    uri: uri(&track_id),
+                },
+                PlayerEvent::Stopped { .. } => UiEvent::Stopped,
+                _ => continue,
+            };
+            let _ = app.emit("player", ui);
+        }
+    });
+}
+
+/// Accepts "spotify:track:ID", "https://open.spotify.com/track/ID?si=..." or a bare ID.
+pub fn parse_track(input: &str) -> Option<SpotifyUri> {
+    let s = input.trim();
+    let id = if let Some(rest) = s.strip_prefix("spotify:track:") {
+        rest
+    } else if let Some(pos) = s.find("/track/") {
+        s[pos + 7..].split(['?', '/', '#']).next().unwrap_or("")
+    } else {
+        s
+    };
+    if id.len() != 22 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    SpotifyId::from_base62(id)
+        .ok()
+        .map(|id| SpotifyUri::Track { id })
+}
+
+async fn with_engine<T>(state: &PlayerState, f: impl FnOnce(&Engine) -> T) -> Result<T, String> {
+    let guard = state.0.lock().await;
+    guard
+        .as_ref()
+        .map(f)
+        .ok_or_else(|| "Not logged in to Spotify yet.".to_string())
+}
+
+// ---------------- commands called from the UI ----------------
+
+/// Opens the browser for Spotify login, then connects.
+#[tauri::command]
+pub async fn spotify_login(
+    app: AppHandle,
+    state: State<'_, PlayerState>,
+) -> Result<Account, String> {
+    let client = OAuthClientBuilder::new(LOGIN_CLIENT_ID, LOGIN_REDIRECT, LOGIN_SCOPES.to_vec())
+        .open_in_browser()
+        .with_custom_message(
+            "Kickgate is connected. You can close this tab and go back to the app.",
+        )
+        .build()
+        .map_err(|e| e.to_string())?;
+    let token = client
+        .get_access_token_async()
+        .await
+        .map_err(|e| format!("Login failed: {e}"))?;
+    connect(
+        &app,
+        &state,
+        Credentials::with_access_token(token.access_token),
+    )
+    .await
+}
+
+/// Logs in silently with remembered credentials, if there are any.
+#[tauri::command]
+pub async fn spotify_restore(
+    app: AppHandle,
+    state: State<'_, PlayerState>,
+) -> Result<Option<Account>, String> {
+    if state.0.lock().await.is_some() {
+        return Ok(None);
+    }
+    match cache(&app)?.credentials() {
+        Some(credentials) => connect(&app, &state, credentials).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn spotify_logout(app: AppHandle, state: State<'_, PlayerState>) -> Result<(), String> {
+    if let Some(engine) = state.0.lock().await.take() {
+        engine.player.stop();
+        engine.session.shutdown();
+    }
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("spotify");
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
+/// Looks up a track (name, artists, cover) without playing it.
+#[tauri::command]
+pub async fn track_info(input: String, state: State<'_, PlayerState>) -> Result<TrackInfo, String> {
+    let uri = parse_track(&input).ok_or("That is not a Spotify track link.")?;
+    let id = match &uri {
+        SpotifyUri::Track { id } => id.to_base62().map_err(|e| e.to_string())?,
+        _ => return Err("That is not a Spotify track link.".into()),
+    };
+    let session = with_engine(&state, |e| e.session.clone()).await?;
+    let t = SpotifyTrack::get(&session, &uri)
+        .await
+        .map_err(|e| format!("Could not load the track: {e}"))?;
+    let cover_url = t
+        .album
+        .covers
+        .iter()
+        .max_by_key(|c| c.width)
+        .and_then(|c| c.id.to_base16().ok())
+        .map(|hex| format!("https://i.scdn.co/image/{hex}"));
+    Ok(TrackInfo {
+        uri: uri.to_uri().map_err(|e| e.to_string())?,
+        id,
+        name: t.name,
+        artists: t.artists.iter().map(|a| a.name.clone()).collect(),
+        album: t.album.name,
+        duration_ms: t.duration.max(0) as u32,
+        cover_url,
+    })
+}
+
+#[tauri::command]
+pub async fn play_track(
+    input: String,
+    position_ms: Option<u32>,
+    state: State<'_, PlayerState>,
+) -> Result<(), String> {
+    let uri = parse_track(&input).ok_or("That is not a Spotify track link.")?;
+    with_engine(&state, |e| {
+        e.player.load(uri, true, position_ms.unwrap_or(0))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pause(state: State<'_, PlayerState>) -> Result<(), String> {
+    with_engine(&state, |e| e.player.pause()).await
+}
+
+#[tauri::command]
+pub async fn resume(state: State<'_, PlayerState>) -> Result<(), String> {
+    with_engine(&state, |e| e.player.play()).await
+}
+
+#[tauri::command]
+pub async fn seek(position_ms: u32, state: State<'_, PlayerState>) -> Result<(), String> {
+    with_engine(&state, |e| e.player.seek(position_ms)).await
+}
+
+/// `volume` from 0.0 to 1.0
+#[tauri::command]
+pub async fn set_volume(volume: f32, state: State<'_, PlayerState>) -> Result<(), String> {
+    let v = (volume.clamp(0.0, 1.0) * u16::MAX as f32) as u16;
+    with_engine(&state, |e| e.mixer.set_volume(v)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_track;
+
+    #[test]
+    fn parses_links_uris_and_ids() {
+        let id = "4uLU6hMCjMI75M1A2tKUQC";
+        assert!(parse_track(&format!("spotify:track:{id}")).is_some());
+        assert!(parse_track(&format!("https://open.spotify.com/track/{id}?si=abc123")).is_some());
+        assert!(parse_track(&format!("https://open.spotify.com/intl-de/track/{id}")).is_some());
+        assert!(parse_track(id).is_some());
+        assert!(parse_track("https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC").is_none());
+        assert!(parse_track("hello").is_none());
+    }
+}

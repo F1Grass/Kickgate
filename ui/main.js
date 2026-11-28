@@ -4,6 +4,14 @@
 
 const M = window.MOCK;
 const tauri = window.__TAURI__ ? window.__TAURI__.core : null;
+const tauriEvents = window.__TAURI__ ? window.__TAURI__.event : null;
+
+// Real Spotify playback (librespot, in src-tauri/src/player.rs). Only available inside the app.
+const real = { account: null, loggingIn: false, testing: false, recent: [] };
+async function call(cmd, args) {
+  try { return await tauri.invoke(cmd, args); }
+  catch (err) { toast(String(err)); throw err; }
+}
 
 const state = {
   current: M.recent[0],
@@ -112,6 +120,8 @@ function art(seed) {
   return `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${s}</svg>`;
 }
 const cover = (seed) => `<div class="cover">${art(seed)}</div>`;
+// Real Spotify songs have real artwork; example songs get generated art.
+const coverFor = (t) => (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
 
 // ---------- AI filter ----------
 function aiStatus(t) {
@@ -156,8 +166,8 @@ function playlistCard(p) {
 function quickTile(t) {
   const playing = state.current && state.current.id === t.id;
   return `
-    <div class="tile ${playing ? "playing" : ""}" data-action="play-track" data-id="${t.id}">
-      ${cover(t.id)}
+    <div class="tile ${playing ? "playing" : ""}" data-action="${t.uri ? "play-real" : "play-track"}" data-id="${t.id}">
+      ${coverFor(t)}
       <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${esc(artistNames(t))}</div></div>
       <button class="round-play play" aria-label="Play">${icon(playing && state.playing ? "pause" : "play")}</button>
     </div>`;
@@ -210,6 +220,25 @@ function energySvg(order) {
     </svg>`;
 }
 
+// "Paste a Spotify link and play it": the first real-playback test.
+function testCard() {
+  const inApp = !!tauri;
+  const status = !inApp
+    ? `Real playback works only inside the app. Run <code>cargo tauri dev</code>, this page is the browser preview.`
+    : real.account ? `Logged in as <b>${esc(real.account.username)}</b> · Premium` : `Log in first, then paste a song link.`;
+  return `
+    <div class="banner" style="display:block;padding:16px 18px;margin-bottom:24px;background:var(--accent-soft)">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">${icon("speaker")}<b style="color:var(--text)">Test real Spotify playback</b><span class="spacer" style="flex:1"></span>
+        ${inApp && !real.account ? `<button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button>` : ""}</div>
+      <div class="muted" style="font-size:13px;margin-bottom:10px">${status}</div>
+      <form id="test-form" style="display:flex;gap:8px">
+        <input class="input" id="test-link" placeholder="Paste a Spotify song link, e.g. https://open.spotify.com/track/…" ${inApp && real.account ? "" : "disabled"}>
+        <button class="btn primary" type="submit" ${inApp && real.account && !real.testing ? "" : "disabled"}>${icon("play")}${real.testing ? "Loading…" : "Play"}</button>
+      </form>
+      ${real.recent.length ? `<div class="quick" style="margin-top:12px">${real.recent.map(quickTile).join("")}</div>` : ""}
+    </div>`;
+}
+
 // ---------- views ----------
 const views = {
   home() {
@@ -226,6 +255,7 @@ const views = {
         <h1>${greet}, ${esc(M.user.name)}</h1></div>
         <div class="chips">${chip("all", "All")}${chip("playlists", "Playlists")}${chip("dj", "DJ mixes")}</div>
       </div>
+      ${testCard()}
       ${f !== "dj" ? `<div class="quick">${M.recent.map(quickTile).join("")}</div>` : ""}
       ${f === "all" ? `
       <div class="section">${sectionHead("Your week", `<span class="meta">Mon – today</span>`)}
@@ -375,8 +405,11 @@ function settingsAccount() {
   return `
     <div class="group-title">Spotify account</div>
     <div class="group">
-      <div class="person">${cover("user-" + M.user.name)}<div class="grow"><div class="s-title">${esc(M.user.name)}</div><div class="s-desc">Not connected yet. Showing example data.</div></div>
-        <span class="chip accent">Premium</span><button class="btn primary" data-action="login">Log in with Spotify</button></div>
+      ${real.account
+        ? `<div class="person">${cover("user-" + real.account.username)}<div class="grow"><div class="s-title">${esc(real.account.username)}</div><div class="s-desc">Connected · ${esc(real.account.country)}</div></div>
+            <span class="chip accent">Premium</span><button class="btn" data-action="logout">Log out</button></div>`
+        : `<div class="person">${cover("user-" + M.user.name)}<div class="grow"><div class="s-title">Not connected</div><div class="s-desc">${tauri ? "Log in to play real music. Spotify Premium is required." : "Logging in works only inside the app (cargo tauri dev)."}</div></div>
+            <button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button></div>`}
       <div class="setting" style="display:block">
         <label class="field" for="client-id" style="margin-top:0">Your Spotify app Client ID</label>
         <input class="input" id="client-id" placeholder="Paste it here" value="${esc(state.clientId)}">
@@ -455,11 +488,11 @@ function renderStage() {
   const queue = state.queue.slice(0, 30);
   $("#stage").innerHTML = `
     <div class="stage-top">
-      <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}</div>
+      <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
       <button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>
     </div>
-    <div class="stage-art">${cover(t.id)}</div>
-    <div class="stage-mini-art">${cover(t.id)}</div>
+    <div class="stage-art">${coverFor(t)}</div>
+    <div class="stage-mini-art">${coverFor(t)}</div>
     <div class="stage-meta">
       <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
@@ -478,7 +511,7 @@ function renderStage() {
       <div class="upnext-head"><b>Up next</b><span class="faint" style="font-size:12px">${state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
       <ol>${queue.length ? queue.map((q, i) => {
         const prev = i === 0 ? t : queue[i - 1];
-        return `${state.djMode ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
+        return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
           <li class="q-row" data-action="jump" data-index="${i}">${cover(q.id)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div></li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
@@ -560,6 +593,7 @@ async function replan() {
 // ---------- playback (simulated until librespot is wired up) ----------
 function playTrack(t, upcoming = []) {
   if (isHidden(t)) { toast("This song is hidden by the AI filter"); return; }
+  if (t.uri) call("play_track", { input: t.uri }).catch(() => {});
   if (state.current && state.current !== t) state.history.push(state.current);
   state.current = t;
   state.position = 0;
@@ -579,7 +613,7 @@ async function playList(list, startIndex = 0, forceDj = false) {
   playTrack(vis[startIndex], vis.slice(startIndex + 1));
 }
 function next(auto = false) {
-  if (auto && state.repeat) { state.position = 0; updateProgress(); return; }
+  if (auto && state.repeat) { state.position = 0; if (state.current.uri) call("play_track", { input: state.current.uri }).catch(() => {}); updateProgress(); return; }
   if (!state.queue.length) { state.playing = false; state.position = 0; syncPlayer(); render(); return; }
   const i = state.shuffle ? Math.floor(Math.random() * state.queue.length) : 0;
   const [t] = state.queue.splice(i, 1);
@@ -587,14 +621,24 @@ function next(auto = false) {
   state.current = t;
   state.position = 0;
   state.playing = true;
+  if (t.uri) call("play_track", { input: t.uri }).catch(() => {});
+  else if (tauri && real.account) call("pause").catch(() => {});
   syncPlayer();
   render();
 }
 function prev() {
-  if (state.position > 3000 || !state.history.length) { state.position = 0; updateProgress(); return; }
+  if (state.position > 3000 || !state.history.length) { state.position = 0; if (state.current.uri) call("seek", { positionMs: 0 }).catch(() => {}); updateProgress(); return; }
   state.queue.unshift(state.current);
   state.current = state.history.pop();
   state.position = 0;
+  if (state.current.uri) call("play_track", { input: state.current.uri }).catch(() => {});
+  syncPlayer();
+  render();
+}
+
+function togglePlay() {
+  state.playing = !state.playing;
+  if (state.current.uri) call(state.playing ? "resume" : "pause").catch(() => {});
   syncPlayer();
   render();
 }
@@ -602,8 +646,10 @@ function prev() {
 setInterval(() => {
   if (!state.playing || !state.current) return;
   state.position += 1000;
-  if (state.position >= state.current.duration_ms) next(true);
-  else updateProgress();
+  if (state.position >= state.current.duration_ms) {
+    if (state.current.uri) { state.position = state.current.duration_ms; updateProgress(); } // real songs: wait for the end-of-track event
+    else next(true);
+  } else updateProgress();
 }, 1000);
 
 // ---------- routing ----------
@@ -649,7 +695,7 @@ document.addEventListener("click", (e) => {
   switch (action) {
     case "play-track": {
       const t = M.tracks.find((x) => x.id === id);
-      if (state.current && state.current.id === id) { state.playing = !state.playing; syncPlayer(); render(); break; }
+      if (state.current && state.current.id === id) { togglePlay(); break; }
       const ctx = el.dataset.context && playlistById(el.dataset.context)?.tracks;
       if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
       else if (el.classList.contains("tile")) { const i = M.recent.indexOf(t); playTrack(t, visible(M.recent.slice(i + 1))); }
@@ -666,7 +712,7 @@ document.addEventListener("click", (e) => {
     case "replan": replan(); break;
     case "home-filter": state.homeFilter = id; render(); break;
     case "like": state.liked.has(id) ? state.liked.delete(id) : state.liked.add(id); renderStage(); render(); break;
-    case "toggle-play": state.playing = !state.playing; syncPlayer(); render(); break;
+    case "toggle-play": togglePlay(); break;
     case "next": next(); break;
     case "prev": prev(); break;
     case "shuffle": state.shuffle = !state.shuffle; renderStage(); break;
@@ -677,7 +723,13 @@ document.addEventListener("click", (e) => {
     case "hide-ai": state.hideAi = true; render(); break;
     case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;
     case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
-    case "login": toast("Spotify login is the next step after the interface"); break;
+    case "login": login(); break;
+    case "logout": call("spotify_logout").then(() => { real.account = null; toast("Logged out"); render(); }).catch(() => {}); break;
+    case "play-real": {
+      const t = real.recent.find((x) => x.id === id);
+      if (state.current && state.current.id === id) togglePlay(); else playTrack(t);
+      break;
+    }
   }
 });
 
@@ -690,6 +742,7 @@ document.addEventListener("change", (e) => {
     render();
   }
   if (e.target.id === "mix-source") { state.mixSource = e.target.value; replan(); }
+  if (e.target.id === "seek" && state.current && state.current.uri) call("seek", { positionMs: state.position }).catch(() => {});
 });
 
 document.addEventListener("input", (e) => {
@@ -703,22 +756,70 @@ document.addEventListener("input", (e) => {
     el.style.setProperty("--p", el.value / 10 + "%");
     $("#t-cur").textContent = fmt(state.position);
   }
-  if (el.id === "volume") { state.volume = +el.value; el.style.setProperty("--p", el.value + "%"); }
+  if (el.id === "volume") {
+    state.volume = +el.value;
+    el.style.setProperty("--p", el.value + "%");
+    if (tauri && real.account) call("set_volume", { volume: state.volume / 100 }).catch(() => {});
+  }
   if (el.id === "client-id") state.clientId = el.value.trim();
 });
 
 document.addEventListener("keydown", (e) => {
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#top-search").focus(); }
-  else if (e.code === "Space" && !typing) { e.preventDefault(); state.playing = !state.playing; syncPlayer(); render(); }
+  else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
   else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
 });
+
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "test-form") return;
+  e.preventDefault();
+  const link = $("#test-link").value.trim();
+  if (!link) return;
+  real.testing = true; render();
+  try {
+    const info = await call("track_info", { input: link });
+    const t = {
+      id: "sp-" + info.id, uri: info.uri, name: info.name,
+      artists: info.artists.map((name) => ({ id: "sp-artist-" + name, name })),
+      album: info.album, duration_ms: info.duration_ms, coverUrl: info.cover_url, features: null, ai: null,
+    };
+    real.recent = [t, ...real.recent.filter((x) => x.id !== t.id)].slice(0, 6);
+    playTrack(t);
+  } catch (_) { /* toast already shown */ }
+  real.testing = false; render();
+});
+
+async function login() {
+  if (!tauri) { toast("Logging in works only inside the app (cargo tauri dev)"); return; }
+  real.loggingIn = true; render();
+  try { real.account = await call("spotify_login"); toast(`Logged in as ${real.account.username}`); }
+  catch (_) { /* toast already shown */ }
+  real.loggingIn = false; render();
+}
+
+// Events from the Rust player keep the interface in sync with what you actually hear.
+function listenToPlayer() {
+  if (!tauriEvents) return;
+  tauriEvents.listen("player", ({ payload: ev }) => {
+    const cur = state.current;
+    if (!cur || !cur.uri || (ev.uri && ev.uri !== cur.uri)) return;
+    if (ev.kind === "playing") { state.playing = true; state.position = ev.position_ms; syncPlayer(); }
+    else if (ev.kind === "paused") { state.playing = false; state.position = ev.position_ms; syncPlayer(); }
+    else if (ev.kind === "position") { state.position = ev.position_ms; updateProgress(); }
+    else if (ev.kind === "end_of_track") next(true);
+    else if (ev.kind === "unavailable") { toast("This song is not available in your country"); next(true); }
+  });
+}
 
 // ---------- start ----------
 async function start() {
   document.querySelectorAll("[data-icon]").forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
   if (tauri) {
     try { state.version = (await tauri.invoke("app_info")).version; } catch (err) { console.error(err); }
+    listenToPlayer();
+    // log in silently if this computer logged in before
+    tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); } }).catch((err) => console.warn(err));
   }
   if (route().name === "dj") replan();
   syncPlayer();
