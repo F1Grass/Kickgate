@@ -63,21 +63,26 @@
   }
 
   function drawBars(c) {
+    if (!c.clientWidth || !c.clientHeight) return; // hidden (e.g. compact layout)
     const dpr = fit(c);
     const ctx = c.getContext("2d");
     const { width: w, height: h } = c;
     ctx.clearRect(0, 0, w, h);
-    const n = 28;
-    const gap = 2 * dpr;
+    const n = Math.max(16, Math.floor(c.clientWidth / 9));
+    const gap = 3 * dpr;
     const bw = (w - gap * (n - 1)) / n;
-    ctx.fillStyle = colors(ctx, 0, 0, w, 0);
+    const css = getComputedStyle(document.documentElement);
+    const accent = css.getPropertyValue("--accent").trim() || "#c6f45d";
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, accent + "33"); g.addColorStop(0.5, accent); g.addColorStop(1, accent + "33");
+    ctx.fillStyle = g;
     for (let i = 0; i < n; i++) {
       const v = levels[Math.floor((i / n) * BANDS)];
       const bh = Math.max(2 * dpr, v * h * 0.95);
       const x = i * (bw + gap);
       const y = (h - bh) / 2;
       ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(x, y, bw, bh, bw / 2) : ctx.rect(x, y, bw, bh);
+      ctx.roundRect ? ctx.roundRect(x, y, bw, bh, Math.max(0, Math.min(bw, bh) / 2)) : ctx.rect(x, y, bw, bh);
       ctx.fill();
     }
   }

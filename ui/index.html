@@ -7,56 +7,33 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Moving colour field behind everything. Its colours follow the song that is playing. -->
-  <div class="aurora" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i></div>
-  <div class="grain" aria-hidden="true"></div>
+  <!-- Soft moving colour field. Its colours follow the song that is playing. -->
+  <div class="aurora" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
 
-  <header class="topbar glass">
-    <a class="logo" href="#/home"><span class="logo-mark"></span><span>Kickgate</span></a>
-    <nav id="nav" class="pills">
-      <a href="#/home" data-route="home">Home</a>
-      <a href="#/search" data-route="search">Search</a>
-      <a href="#/library" data-route="library">Library</a>
-      <a href="#/dj" data-route="dj">DJ Mix</a>
-      <a href="#/now" data-route="now">Now playing</a>
-    </nav>
-    <div class="top-right">
-      <a href="#/settings/ai" class="shield-chip" id="shield" title="AI filter"></a>
-      <a href="#/settings" class="avatar" data-route="settings" title="Settings">⚙</a>
+  <header class="topbar">
+    <a class="brand" href="#/home" aria-label="Kickgate home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--accent)"/><path d="M11 8v16M11 16l9-8M14 13.5 21 24" stroke="var(--accent-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      <span>Kickgate</span>
+    </a>
+    <nav id="nav" class="tabs" aria-label="Main"></nav>
+    <label class="search-field">
+      <span data-icon="search"></span>
+      <input id="top-search" type="search" placeholder="Search songs, artists, albums" autocomplete="off">
+      <kbd>Ctrl K</kbd>
+    </label>
+    <div class="top-actions">
+      <a href="#/settings/ai" class="shield" id="shield"></a>
+      <a href="#/settings" class="icon-btn round" data-route="settings" title="Settings" aria-label="Settings"><span data-icon="sliders"></span></a>
+      <span class="avatar" title="Nikolay">N</span>
     </div>
   </header>
 
-  <main id="view" tabindex="-1"></main>
+  <div class="shell">
+    <main id="view" class="panel" tabindex="-1"></main>
+    <aside id="stage" class="panel stage" aria-label="Player"></aside>
+  </div>
 
-  <aside id="queue" class="queue glass" hidden>
-    <div class="queue-head"><h3>Up next</h3><button class="icon-btn" data-action="toggle-queue" title="Close">✕</button></div>
-    <ol id="queue-list"></ol>
-  </aside>
-
-  <footer class="dock glass">
-    <a class="now" id="now" href="#/now"></a>
-    <div class="center">
-      <div class="controls">
-        <button class="icon-btn" data-action="shuffle" id="btn-shuffle" title="Shuffle">⤮</button>
-        <button class="icon-btn" data-action="prev" title="Previous">⏮</button>
-        <button class="play-btn" data-action="toggle-play" id="btn-play" title="Play">▶</button>
-        <button class="icon-btn" data-action="next" title="Next">⏭</button>
-        <button class="icon-btn" data-action="dj-mode" id="btn-dj" title="Auto DJ: play every playlist as a DJ mix">◎ <small>Auto DJ</small></button>
-      </div>
-      <div class="progress">
-        <span id="time-cur">0:00</span>
-        <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek">
-        <span id="time-dur">0:00</span>
-      </div>
-    </div>
-    <div class="right">
-      <canvas id="viz-dock" class="viz-dock" width="180" height="44" aria-hidden="true"></canvas>
-      <button class="icon-btn" data-action="toggle-queue" title="Queue">☰</button>
-      <input type="range" id="volume" min="0" max="100" value="70" aria-label="Volume">
-    </div>
-  </footer>
-
-  <div id="toast" class="toast glass" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="mock.js"></script>
   <script src="visualizer.js"></script>
