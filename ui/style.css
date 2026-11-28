@@ -45,12 +45,12 @@ svg.i.fill { fill: currentColor; stroke: none; }
 
 /* ---------- Background ---------- */
 .aurora { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.aurora i { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(120px); opacity: .55; transition: background 1.8s ease; }
-.aurora .b1 { background: var(--c1); left: -15vmax; top: -25vmax; animation: float1 40s ease-in-out infinite alternate; }
-.aurora .b2 { background: var(--c2); right: -20vmax; top: 10vh; animation: float2 46s ease-in-out infinite alternate; }
-.aurora .b3 { background: var(--c3); left: 25vw; bottom: -35vmax; animation: float1 52s ease-in-out infinite alternate-reverse; }
-@keyframes float1 { to { transform: translate(14vw, 10vh); } }
-@keyframes float2 { to { transform: translate(-16vw, 14vh); } }
+.aurora i { position: absolute; width: 70vmax; height: 70vmax; margin: -5vmax; border-radius: 50%; opacity: .95; will-change: transform; }
+/* soft edges come from the gradient itself: a 120px CSS blur on three
+   screen-sized moving blobs was re-blurred every frame and made big windows lag */
+.aurora .b1 { background: radial-gradient(closest-side, var(--c1), transparent); left: -15vmax; top: -25vmax; }
+.aurora .b2 { background: radial-gradient(closest-side, var(--c2), transparent); right: -20vmax; top: 10vh; }
+.aurora .b3 { background: radial-gradient(closest-side, var(--c3), transparent); left: 25vw; bottom: -35vmax; }
 
 /* ---------- Glass panels ---------- */
 .panel {
@@ -58,8 +58,8 @@ svg.i.fill { fill: currentColor; stroke: none; }
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
-  backdrop-filter: blur(var(--blur)) saturate(140%);
+  /* no backdrop blur: the background behind is already soft, and re-blurring the
+     whole window every frame while it drifts made large windows stutter */
 }
 body.no-blur { --blur: 0px; --surface: #121316; }
 
@@ -198,10 +198,11 @@ h1 { font-size: 28px; font-weight: 650; letter-spacing: -.025em; line-height: 1.
 .like { color: var(--text-3); }
 .like.on { color: var(--accent); }
 .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; }
-.eq i { width: 3px; background: var(--accent); border-radius: 1px; animation: eq .9s ease-in-out infinite alternate; }
+.eq i { width: 3px; height: 12px; background: var(--accent); border-radius: 1px; transform-origin: bottom; animation: eq .9s ease-in-out infinite alternate; will-change: transform; }
 .eq i:nth-child(2) { animation-delay: -.35s; } .eq i:nth-child(3) { animation-delay: -.6s; }
 body:not(.playing) .eq i { animation-play-state: paused; }
-@keyframes eq { from { height: 3px; } to { height: 12px; } }
+/* transform, not height: animating height re-laid-out the whole song table every frame */
+@keyframes eq { from { transform: scaleY(.25); } to { transform: scaleY(1); } }
 
 /* ---------- Search ---------- */
 .genres { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
@@ -269,7 +270,7 @@ select option { background: #16171a; }
 .viz-wrap { position: relative; }
 .viz-full-btn { position: absolute; right: -6px; top: -6px; opacity: 0; transition: opacity .2s; }
 .viz-wrap:hover .viz-full-btn, .viz-full-btn:focus-visible { opacity: .8; }
-.vizfull { position: fixed; inset: 0; z-index: 55; background: radial-gradient(circle at 50% 45%, rgba(10,10,18,.72), rgba(4,4,8,.94)); backdrop-filter: blur(18px); cursor: pointer; animation: vizfull-in .35s ease; }
+.vizfull { position: fixed; inset: 0; z-index: 55; background: radial-gradient(circle at 50% 45%, rgb(14,14,22), rgb(4,4,8)); cursor: pointer; animation: vizfull-in .35s ease; }
 .vizfull canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .vizfull-art { position: absolute; left: 50%; top: 50%; width: 34vmin; height: 34vmin; transform: translate(-50%, -50%); border-radius: 50%; overflow: hidden; box-shadow: 0 0 60px rgba(0,0,0,.6); }
 .vizfull-art > * { width: 100% !important; height: 100% !important; border-radius: 50% !important; object-fit: cover; }
@@ -354,3 +355,30 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 .history-chip .x { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--text-2); }
 .history-chip .x:hover { background: var(--surface-3); color: var(--text); }
 .history-chip .x .i, .tile .icon-btn .i { width: 14px; height: 14px; }
+
+/* playlist editing */
+.tracks td.row-actions { width: 1%; white-space: nowrap; text-align: right; }
+.tracks td.row-actions .icon-btn[data-action="add-to"], .tracks td.row-actions .icon-btn[data-action="remove-from"] { opacity: 0; }
+.tracks tr:hover td.row-actions .icon-btn, .tracks td.row-actions .icon-btn:focus-visible { opacity: 1; }
+.modal-wrap { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .55); backdrop-filter: blur(6px); }
+.modal { width: min(440px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 22px; border-radius: var(--r-lg, 16px); background: #17191d; border: 1px solid var(--line-strong); box-shadow: 0 24px 60px rgba(0, 0, 0, .6); }
+.modal h2 { margin: 0 0 14px; font-size: 20px; }
+.modal .field { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--text-2); }
+.modal .field input, .modal .field textarea { width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font: inherit; resize: vertical; }
+.modal .field input:focus, .modal .field textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.modal .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin-bottom: 4px; }
+.modal-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+.modal-actions .spacer { flex: 1; }
+.btn.danger { background: var(--coral, #ff7a66); border-color: transparent; color: #1b0d0a; }
+.btn.danger-text { border-color: transparent; background: none; color: var(--coral, #ff7a66); padding: 0 8px; }
+.pick-list { display: grid; gap: 4px; max-height: 300px; overflow: auto; }
+.pick { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pick:hover { background: var(--surface-2); }
+.pick .cover { width: 36px; height: 36px; flex: none; border-radius: 6px; }
+.pick > svg { width: 36px; height: 20px; flex: none; }
+
+/* a playlist Spotify won't list for us, before it has played */
+.locked-empty { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 48px 16px; color: var(--text-2); }
+.locked-empty > svg.i { width: 40px; height: 40px; opacity: .6; }
+.locked-empty b { color: var(--text); font-size: 16px; }
+.locked-empty p { max-width: 420px; margin: 0 0 6px; line-height: 1.5; font-size: 13px; }

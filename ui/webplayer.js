@@ -107,6 +107,8 @@ const WebPlayer = (() => {
       err.status = res.status;
       throw err;
     }
+    const text = await res.text();
+    try { return text ? JSON.parse(text) : null; } catch { return null; }
   }
 
   // GET from the Spotify Web API with the user's token, returns JSON.
@@ -126,8 +128,11 @@ const WebPlayer = (() => {
   // Right after "ready", Spotify's servers may not know the new player yet ("Device not found").
   // Make it the active device first, then retry a few times.
   let transferred = false;
+  // uri = one song, or { context: "spotify:playlist:…", offset: n } to let Spotify play a whole playlist.
   async function play(uri, positionMs = 0) {
-    const body = { uris: [uri], position_ms: positionMs };
+    const body = typeof uri === "string"
+      ? { uris: [uri], position_ms: positionMs }
+      : { context_uri: uri.context, offset: typeof uri.offset === "string" ? { uri: uri.offset } : { position: uri.offset || 0 }, position_ms: positionMs };
     for (let attempt = 0; attempt < 6; attempt++) {
       try {
         if (!transferred) {
@@ -150,6 +155,10 @@ const WebPlayer = (() => {
     // Autoplay rules: call from a click so the browser allows sound.
     unlock() { if (player && player.activateElement) player.activateElement(); },
     play,
+    // POST/PUT/DELETE to the Spotify Web API (playlists, Liked Songs…), returns JSON or null.
+    send: api,
+    nextTrack: () => player.nextTrack(),
+    previousTrack: () => player.previousTrack(),
     resetToken() { token = null; },
     get,
     pause: () => player.pause(),

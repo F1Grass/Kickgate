@@ -473,6 +473,11 @@ const WEB_LOGIN_SCOPES: &[&str] = &[
     "user-library-read",
     "user-top-read",
     "user-read-recently-played",
+    // making and changing playlists, saving songs and other people's playlists
+    "playlist-modify-public",
+    "playlist-modify-private",
+    "user-library-modify",
+    "user-follow-modify",
 ];
 
 #[tauri::command]

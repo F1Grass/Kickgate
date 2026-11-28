@@ -59,7 +59,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const artistNames = (t) => t.artists.map((a) => a.name).join(", ");
 const keyName = (k) => `${k.number}${k.major ? "B" : "A"}`;
-const playlistById = (id) => (id === "sp-liked" ? real.liked : (real.playlists || []).find((p) => p.id === id));
+const playlistById = (id) => (id === "sp-liked" ? real.liked : (real.playlists || []).find((p) => p.id === id) || (real.extra || []).find((p) => p.id === id));
 // Your Spotify playlists, once they are loaded.
 const usingReal = () => realSearch() && !!real.playlists;
 const allPlaylists = () => (usingReal() ? real.playlists : []);
@@ -91,6 +91,9 @@ const ICONS = {
   speaker: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7.5h.01"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
@@ -141,7 +144,7 @@ function art(seed) {
 }
 const cover = (seed) => `<div class="cover">${art(seed)}</div>`;
 // Real Spotify songs have real artwork; example songs get generated art.
-const coverFor = (t) => (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
+const coverFor = (t) => (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
 
 // ---------- AI filter ----------
 function aiStatus(t) {
@@ -194,12 +197,15 @@ function quickTile(t) {
 }
 
 function trackTable(list, contextId = "") {
-  if (!list.length) return `<p class="empty">No songs here yet.</p>`;
+  if (!list.length) return `<p class="empty">No songs here yet.${canEdit(playlistById(contextId)) ? " Search for a song and press + to add it." : ""}</p>`;
+  const editable = canEdit(playlistById(contextId));
+  // Spotify no longer gives tempo/key, so only show those columns once Kickgate knows them
+  const feat = list.some((t) => t.features);
   return `
     <table class="tracks">
       <thead><tr>
         <th class="idx">#</th><th>Title</th><th class="col-album">Album</th>
-        <th class="col-num">BPM</th><th class="col-num col-hide-sm">Key</th><th></th><th class="col-num">Time</th>
+        ${feat ? `<th class="col-num">BPM</th><th class="col-num col-hide-sm">Key</th>` : ""}<th></th><th class="col-num">Time</th>
       </tr></thead>
       <tbody>${list.map((t, i) => {
         const ai = aiStatus(t);
@@ -212,9 +218,9 @@ function trackTable(list, contextId = "") {
               <div class="tname">${esc(t.name)} ${ai === "blocked" ? `<span class="chip bad">AI</span>` : ai === "suspicious" ? `<span class="chip warn">Maybe AI</span>` : ""}</div>
               <div class="tartist">${esc(artistNames(t))}</div></div></div></td>
             <td class="col-dim col-album">${esc(t.album)}</td>
-            <td class="col-num">${t.features ? Math.round(t.features.bpm) : "–"}</td>
-            <td class="col-num col-hide-sm">${t.features ? keyName(t.features.key) : "–"}</td>
-            <td style="width:44px"><button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
+            ${feat ? `<td class="col-num">${t.features ? Math.round(t.features.bpm) : "–"}</td>
+            <td class="col-num col-hide-sm">${t.features ? keyName(t.features.key) : "–"}</td>` : ""}
+            <td class="row-actions">${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add ${esc(t.name)} to a playlist">${icon("plus")}</button>` : ""}${editable ? `<button class="icon-btn" data-action="remove-from" data-id="${t.id}" data-context="${contextId}" title="Remove from this playlist" aria-label="Remove ${esc(t.name)} from this playlist">${icon("minus")}</button>` : ""}<button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
             <td class="col-num" style="width:64px">${fmt(t.duration_ms)}</td>
           </tr>`;
       }).join("")}</tbody>
@@ -289,17 +295,19 @@ async function runSearch(q) {
   const r = real.results;
   const seen = searchResults.get(q.toLowerCase());
   if (seen) { Object.assign(r, { q, loading: false, error: "" }, seen); if (route().name === "search") render(); return; }
-  if (Date.now() < (runSearch.pausedUntil || 0)) { Object.assign(r, { q, loading: false, tracks: [], error: "LIMIT" }); render(); return; }
+  if (Date.now() < (runSearch.pausedUntil || 0)) { Object.assign(r, { q, loading: false, tracks: [], playlists: [], error: "LIMIT" }); render(); return; }
   r.q = q; r.loading = true; r.error = ""; render();
   try {
     // Spotify allows at most 10 results per search for new developer apps.
-    const data = await WebPlayer.get(`/search?type=track&limit=10&market=from_token&q=${encodeURIComponent(q)}`);
+    const data = await WebPlayer.get(`/search?type=track,playlist&limit=10&market=from_token&q=${encodeURIComponent(q)}`);
     if (r.q !== q) return; // a newer search started
     r.tracks = (data.tracks ? data.tracks.items : []).filter(Boolean).map(spotifyTrack);
-    searchResults.set(q.toLowerCase(), { tracks: r.tracks });
+    r.playlists = (data.playlists ? data.playlists.items : []).filter(Boolean).map(toPlaylist);
+    searchResults.set(q.toLowerCase(), { tracks: r.tracks, playlists: r.playlists });
+    checkSaved(r.tracks);
   } catch (e) {
     if (r.q !== q) return;
-    r.tracks = [];
+    r.tracks = []; r.playlists = [];
     if (e.status === 429) { r.error = "LIMIT"; runSearch.pausedUntil = Date.now() + 30_000; }
     else r.error = String(e.message || e);
   }
@@ -373,19 +381,21 @@ function realSearchView() {
   return `
     <div class="page-head"><div><div class="eyebrow">Spotify</div><h1>Results for “${esc(state.search)}”</h1></div></div>
     ${hiddenCount ? `<div class="banner">${icon("shield")}${hiddenCount} AI result${hiddenCount > 1 ? "s" : ""} hidden by the AI filter<span class="spacer"></span><a class="link" href="#/settings/ai">Manage</a></div>` : ""}
-    <div class="section" style="margin-top:0">${sectionHead("Songs", `<span class="meta">${r.loading ? "searching…" : shown.length + " found"}</span>`)}${body}</div>`;
+    <div class="section" style="margin-top:0">${sectionHead("Songs", `<span class="meta">${r.loading ? "searching…" : shown.length + " found"}</span>`)}${body}</div>
+    ${r.playlists && r.playlists.length ? `<div class="section">${sectionHead("Playlists")}<div class="cards">${r.playlists.map((p) => playlistCard(knownPlaylist(p))).join("")}</div></div>` : ""}`;
 }
 
 // Finds a song by id in the made-up data, real search results or loaded playlists.
 const findTrack = (id) => real.results.tracks.find((x) => x.id === id)
   || searchHistory.songs.find((x) => x.id === id)
-  || [real.liked, ...(real.playlists || [])].filter(Boolean).flatMap((p) => p.tracks).find((x) => x.id === id);
+  || [real.liked, ...(real.playlists || []), ...(real.extra || [])].filter(Boolean).flatMap((p) => p.tracks).find((x) => x.id === id);
 
 // Runs fn with a playlist's songs, loading them from Spotify first if needed.
 async function withTracks(id, fn) {
   const p = playlistById(id);
   if (!p) return;
   if (p.real && !p.loaded) { toast("Loading the playlist…"); await loadPlaylistTracks(p); }
+  if (p.locked) { playContext(p); return; }
   if (!p.tracks.length) { toast(p.error ? "Could not load the songs" : "This playlist has no playable songs"); return; }
   fn(p.tracks);
 }
@@ -395,7 +405,7 @@ const bestImage = (images) => (images && images.length ? (images.find((i) => i.w
 
 async function loadLibrary() {
   if (!realSearch() || real.playlists) return;
-  WebPlayer.get("/me").then((me) => { real.displayName = me.display_name || ""; const av = $("#avatar"); if (av && real.displayName) { av.textContent = real.displayName[0].toUpperCase(); av.title = real.displayName; } render(); }).catch(() => {});
+  WebPlayer.get("/me").then((me) => { real.meId = me.id; real.displayName = me.display_name || ""; const av = $("#avatar"); if (av && real.displayName) { av.textContent = real.displayName[0].toUpperCase(); av.title = real.displayName; } render(); }).catch(() => {});
   real.libraryError = ""; real.needsReconnect = false;
   try {
     const lists = [];
@@ -405,11 +415,7 @@ async function loadLibrary() {
       lists.push(...page.items.filter(Boolean));
       url = page.next;
     }
-    real.playlists = lists.map((p) => ({
-      id: "spl-" + p.id, spotifyId: p.id, real: true, loaded: false, tracks: [],
-      name: p.name, owner: p.owner ? p.owner.display_name || p.owner.id : "",
-      coverUrl: bestImage(p.images), total: (p.items || p.tracks || {}).total || 0,
-    }));
+    real.playlists = lists.map(toPlaylist);
     real.liked = { id: "sp-liked", real: true, loaded: false, tracks: [], name: "Liked Songs", owner: "You", coverUrl: null, total: 0, liked: true };
     WebPlayer.get("/me/tracks?limit=1").then((d) => { real.liked.total = d.total; render(); }).catch(() => {});
   } catch (e) {
@@ -438,6 +444,7 @@ async function loadPlaylistTracks(p) {
       items.push(...page.items);
       url = page.next;
       p.tracks = items.map((i) => i && (i.track || i.item)).filter((t) => t && t.type === "track" && !t.is_local && t.uri).map(spotifyTrack);
+      if (p.liked) p.tracks.forEach((t) => state.liked.add(t.id));
       if (route().name === "playlist") render();
     }
     p.loaded = true;
@@ -446,11 +453,288 @@ async function loadPlaylistTracks(p) {
     // won't share that list with personal apps (e.g. playlists made by others),
     // so it must not hide the whole library behind a "Reconnect" banner.
     if (e.status === 401) real.needsReconnect = true;
-    p.error = e.status === 403 ? "Spotify doesn't let Kickgate read this playlist (only playlists you made or follow as a collaborator work)." : String(e.message || e);
+    p.locked = e.status === 403;
+    p.error = p.locked ? "Spotify doesn't show this playlist's songs to personal apps like Kickgate. Press Play once: Kickgate learns the songs from Spotify's queue while it plays and lists them here." : String(e.message || e);
+    showSeenSongs(p);
     console.warn(`[Kickgate] playlist "${p.name}": ${e.status || ""} ${e.message || e}`);
   }
   p.loading = false;
   render();
+}
+
+// ---------- making and changing playlists ----------
+// Spotify's 2026 Web API: POST /me/playlists, /playlists/{id}/items, PUT|DELETE /me/library.
+function toPlaylist(p) {
+  return {
+    id: "spl-" + p.id, spotifyId: p.id, uri: p.uri || "spotify:playlist:" + p.id, real: true, loaded: false, tracks: [],
+    name: p.name, description: stripTags(p.description || ""), owner: p.owner ? p.owner.display_name || p.owner.id : "",
+    ownerId: p.owner ? p.owner.id : "", collaborative: !!p.collaborative, public: !!p.public,
+    coverUrl: bestImage(p.images), total: (p.items || p.tracks || {}).total || 0,
+  };
+}
+const stripTags = (h) => h.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'");
+const canEdit = (p) => !!(p && p.real && !p.liked && real.meId && (p.ownerId === real.meId || p.collaborative));
+const isSaved = (p) => (real.playlists || []).some((x) => x.spotifyId === p.spotifyId);
+// A playlist from search: reuse the library copy if it's saved, else keep it in real.extra.
+function knownPlaylist(p) {
+  const mine = (real.playlists || []).find((x) => x.spotifyId === p.spotifyId);
+  if (mine) return mine;
+  real.extra = real.extra || [];
+  const seen = real.extra.find((x) => x.id === p.id);
+  if (seen) return seen;
+  real.extra.push(p);
+  return p;
+}
+const editablePlaylists = () => (real.playlists || []).filter(canEdit);
+
+// Sends a change to Spotify. Old logins lack the permission to change things:
+// then Spotify answers 403 "Insufficient client scope" and we ask for one Reconnect.
+async function write(method, path, body) {
+  try { return await WebPlayer.send(method, path, body); }
+  catch (e) {
+    if (e.status === 401 || (e.status === 403 && /scope/i.test(e.message))) {
+      real.needsScopes = true;
+      toast("Reconnect the web player once so Kickgate may change your playlists");
+      render();
+    } else toast(String(e.message || e));
+    throw e;
+  }
+}
+const scopeBanner = () => real.needsScopes ? `<div class="banner">${icon("shield")}<span style="color:var(--text)">To make and change playlists, Kickgate needs one more permission from Spotify. Reconnect the web player once.</span><span class="spacer"></span><button class="btn primary" data-action="web-login">Reconnect</button></div>` : "";
+
+// Which of these songs are in Liked Songs (up to 40 per request).
+async function checkSaved(tracks) {
+  const list = tracks.filter((t) => t.uri);
+  for (let i = 0; i < list.length; i += 40) {
+    const part = list.slice(i, i + 40);
+    try {
+      const res = await WebPlayer.get(`/me/library/contains?uris=${encodeURIComponent(part.map((t) => t.uri).join(","))}`);
+      part.forEach((t, k) => (res[k] ? state.liked.add(t.id) : state.liked.delete(t.id)));
+    } catch (_) { return; }
+  }
+  render(); renderStage();
+}
+
+async function toggleLike(id) {
+  const t = findTrack(id) || (state.current && state.current.id === id ? state.current : null);
+  const on = !state.liked.has(id);
+  on ? state.liked.add(id) : state.liked.delete(id);
+  renderStage(); render();
+  if (!t || !t.uri || !realSearch()) return;
+  try {
+    await write(on ? "PUT" : "DELETE", `/me/library?uris=${encodeURIComponent(t.uri)}`);
+    if (real.liked) {
+      real.liked.total += on ? 1 : -1;
+      if (real.liked.loaded) real.liked.tracks = on ? [t, ...real.liked.tracks.filter((x) => x.id !== id)] : real.liked.tracks.filter((x) => x.id !== id);
+    }
+    toast(on ? "Added to Liked Songs" : "Removed from Liked Songs");
+  } catch (_) {
+    on ? state.liked.delete(id) : state.liked.add(id); // undo
+  }
+  renderStage(); render();
+}
+
+// ---- small pop-up window ----
+function openModal(html) {
+  closeModal();
+  const wrap = document.createElement("div");
+  wrap.className = "modal-wrap";
+  wrap.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
+  wrap.addEventListener("mousedown", (e) => { if (e.target === wrap) closeModal(); });
+  document.body.appendChild(wrap);
+  const first = wrap.querySelector("input, textarea, button");
+  if (first) first.focus();
+}
+function closeModal() { document.querySelectorAll(".modal-wrap").forEach((m) => m.remove()); }
+
+function playlistForm(p, action) {
+  return `
+    <label class="field"><span>Name</span><input id="pl-name" maxlength="100" value="${esc(p ? p.name : "")}" placeholder="My playlist"></label>
+    <label class="field"><span>Description (optional)</span><textarea id="pl-desc" maxlength="300" rows="2">${esc(p ? p.description : "")}</textarea></label>
+    <label class="check"><input type="checkbox" id="pl-public" ${p && p.public ? "checked" : ""}> Public (others can find it)</label>
+    <div class="modal-actions">
+      ${p ? `<button class="btn danger-text" data-action="delete-playlist" data-id="${p.id}">Delete playlist</button><span class="spacer"></span>` : ""}
+      <button class="btn" data-action="close-modal">Cancel</button>
+      <button class="btn primary" data-action="${action}" ${p ? `data-id="${p.id}"` : ""}>${p ? "Save" : "Create"}</button>
+    </div>`;
+}
+function openNewPlaylist(addTrackId = "") {
+  real.pendingAdd = addTrackId || null;
+  openModal(`<h2>New playlist</h2>${playlistForm(null, "create-playlist")}`);
+}
+function openEditPlaylist(id) {
+  const p = playlistById(id);
+  if (p) openModal(`<h2>Edit playlist</h2>${playlistForm(p, "save-details")}`);
+}
+const formValues = () => ({
+  name: ($("#pl-name").value || "").trim(),
+  description: ($("#pl-desc").value || "").trim(),
+  public: $("#pl-public").checked,
+});
+
+async function createPlaylist() {
+  const v = formValues();
+  if (!v.name) { $("#pl-name").focus(); toast("Give the playlist a name"); return; }
+  try {
+    const made = await write("POST", "/me/playlists", v);
+    const p = toPlaylist(made);
+    p.loaded = true; p.ownerId = p.ownerId || real.meId;
+    real.playlists = [p, ...(real.playlists || [])];
+    closeModal();
+    toast(`Created “${p.name}”`);
+    if (real.pendingAdd) { const t = real.pendingAdd; real.pendingAdd = null; await addToPlaylist(t, p.id); }
+    else location.hash = `#/playlist/${p.id}`;
+    render();
+  } catch (_) { /* toast shown */ }
+}
+
+async function saveDetails(id) {
+  const p = playlistById(id);
+  const v = formValues();
+  if (!p || !v.name) { toast("Give the playlist a name"); return; }
+  try {
+    await write("PUT", `/playlists/${p.spotifyId}`, v);
+    Object.assign(p, v);
+    closeModal(); toast("Saved"); render();
+  } catch (_) { /* toast shown */ }
+}
+
+async function deletePlaylist(id) {
+  const p = playlistById(id);
+  if (!p) return;
+  try {
+    // Deleting your own playlist on Spotify = removing it from your library.
+    await write("DELETE", `/me/library?uris=${encodeURIComponent(p.uri)}`);
+    real.playlists = real.playlists.filter((x) => x.id !== id);
+    closeModal(); toast(`Deleted “${p.name}”`);
+    location.hash = "#/library"; render();
+  } catch (_) { /* toast shown */ }
+}
+
+async function setSaved(id, on) {
+  const p = playlistById(id);
+  if (!p) return;
+  try {
+    await write(on ? "PUT" : "DELETE", `/me/library?uris=${encodeURIComponent(p.uri)}`);
+    if (on) { real.playlists = [p, ...(real.playlists || []).filter((x) => x.spotifyId !== p.spotifyId)]; real.extra = (real.extra || []).filter((x) => x.id !== id); }
+    else { real.playlists = (real.playlists || []).filter((x) => x.spotifyId !== p.spotifyId); real.extra = [...(real.extra || []), p]; }
+    toast(on ? `Saved “${p.name}” to your library` : `Removed “${p.name}” from your library`);
+    render();
+  } catch (_) { /* toast shown */ }
+}
+
+function openAddTo(trackId) {
+  const t = findTrack(trackId) || state.current;
+  if (!t || !t.uri) return;
+  const lists = editablePlaylists();
+  openModal(`<h2>Add to playlist</h2><p class="lede" style="margin-bottom:10px">${esc(t.name)} · ${esc(artistNames(t))}</p>
+    <div class="pick-list">
+      <button class="pick" data-action="new-playlist" data-add="${t.id}">${icon("plus")}<span>New playlist</span></button>
+      ${lists.map((p) => `<button class="pick" data-action="add-to-playlist" data-id="${p.id}" data-track="${t.id}">${coverFor(p)}<span>${esc(p.name)}</span></button>`).join("")}
+    </div>
+    ${lists.length ? "" : `<p class="faint" style="font-size:13px;margin-top:8px">You don't have playlists you can change yet. Make one first.</p>`}
+    <div class="modal-actions"><button class="btn" data-action="close-modal">Close</button></div>`);
+}
+
+async function addToPlaylist(trackId, playlistId) {
+  const t = findTrack(trackId) || (state.current && state.current.id === trackId ? state.current : null);
+  const p = playlistById(playlistId);
+  if (!t || !p) return;
+  if (p.loaded && p.tracks.some((x) => x.uri === t.uri)) { closeModal(); toast(`Already in “${p.name}”`); return; }
+  try {
+    await write("POST", `/playlists/${p.spotifyId}/items`, { uris: [t.uri] });
+    if (p.loaded) p.tracks = [...p.tracks, t];
+    p.total += 1;
+    closeModal(); toast(`Added to “${p.name}”`); render();
+  } catch (_) { /* toast shown */ }
+}
+
+async function removeFromPlaylist(trackId, playlistId) {
+  const p = playlistById(playlistId);
+  const t = p && p.tracks.find((x) => x.id === trackId);
+  if (!t) return;
+  try {
+    await write("DELETE", `/playlists/${p.spotifyId}/items`, { items: [{ uri: t.uri }] });
+    p.tracks = p.tracks.filter((x) => x.uri !== t.uri);
+    p.total = Math.max(0, p.total - 1);
+    toast(`Removed from “${p.name}”`); render();
+  } catch (_) { /* toast shown */ }
+}
+
+// ---- playlists Spotify won't show us: let Spotify play them ----
+function playContext(p, offset = 0) {
+  if (!WebPlayer.ready) { toast("The web player isn't ready yet"); return; }
+  WebPlayer.unlock();
+  state.radio = null;
+  state.queue = [];
+  state.context = { uri: p.uri, name: p.name, id: p.id };
+  state.playing = true;
+  WebPlayer.play({ context: p.uri, offset }).catch((e) => toast(String(e)));
+  toast(`Playing “${p.name}” (Spotify picks the order)`);
+  syncPlayer(); render();
+}
+const fromSdkTrack = (tr) => ({
+  id: "sp-" + (tr.id || tr.uri.split(":").pop()), uri: tr.uri, name: tr.name,
+  artists: (tr.artists || []).map((a) => ({ id: (a.uri || "").split(":").pop(), name: a.name })),
+  album: tr.album ? tr.album.name : "", duration_ms: tr.duration_ms,
+  coverUrl: tr.album && tr.album.images && tr.album.images.length ? tr.album.images[0].url : null, features: null, ai: null,
+});
+function onContextState(s) {
+  const tr = s.track_window && s.track_window.current_track;
+  if (!tr) return;
+  if (!state.current || state.current.uri !== tr.uri) {
+    if (state.current) state.history.push(state.current);
+    state.current = fromSdkTrack(tr);
+    state.queue = (s.track_window.next_tracks || []).map(fromSdkTrack);
+    learnSongs(state.context, [state.current, ...state.queue]);
+    readSpotifyQueue();
+    checkSaved([state.current]);
+    render();
+  }
+  state.playing = !s.paused;
+  state.position = s.position;
+  syncPlayer();
+}
+
+// Playlists Spotify won't list for us (made by others): while one plays, Kickgate
+// reads what's coming up in Spotify's queue and remembers those songs, so the
+// playlist page fills up the more you listen. Kept on this computer only.
+const SEEN_KEY = "kickgate-seen-playlist-songs";
+let seenSongs = {};
+try { seenSongs = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}") || {}; } catch (_) { seenSongs = {}; }
+const slimTrack = (t) => ({ id: t.id, uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, coverUrl: t.coverUrl, features: null, ai: null });
+function learnSongs(ctx, tracks) {
+  const p = ctx && playlistById(ctx.id);
+  if (!p || !p.locked) return;
+  const list = seenSongs[p.spotifyId] || (seenSongs[p.spotifyId] = []);
+  const known = new Set(list.map((t) => t.uri));
+  let added = 0;
+  for (const t of tracks) {
+    if (!t || !t.uri || !t.uri.startsWith("spotify:track:") || known.has(t.uri)) continue;
+    if (p.total && list.length >= p.total) break; // past the end Spotify adds its own picks
+    list.push(slimTrack(t)); known.add(t.uri); added++;
+  }
+  if (!added) return;
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify(seenSongs)); } catch (_) { /* storage full: still shown this session */ }
+  showSeenSongs(p);
+  if (route().name === "playlist") render();
+}
+function showSeenSongs(p) {
+  const seen = p && p.spotifyId && seenSongs[p.spotifyId];
+  if (p && p.locked && seen && seen.length) p.tracks = seen;
+}
+let queueReadAt = 0;
+async function readSpotifyQueue() {
+  const ctx = state.context;
+  if (!ctx || Date.now() - queueReadAt < 4000) return;
+  queueReadAt = Date.now();
+  try {
+    const d = await WebPlayer.get("/me/player/queue");
+    if (state.context !== ctx) return;
+    const next = (d.queue || []).filter((t) => t && t.type === "track").map(spotifyTrack);
+    if (next.length) { state.queue = next; renderStage(); }
+    learnSongs(ctx, [d.currently_playing && d.currently_playing.type === "track" ? spotifyTrack(d.currently_playing) : null, ...next]);
+  } catch (e) { console.warn("[Kickgate] queue:", e.status || "", e.message || e); }
 }
 
 function realLibraryView() {
@@ -464,7 +748,9 @@ function realLibraryView() {
   }
   const lists = [real.liked, ...real.playlists];
   return `
-    <div class="page-head"><div><h1>Library</h1><p class="lede">${real.playlists.length} playlists · ${real.liked.total} liked songs</p></div></div>
+    <div class="page-head"><div><h1>Library</h1><p class="lede">${real.playlists.length} playlists · ${real.liked.total} liked songs</p></div>
+      <button class="btn primary" data-action="new-playlist">${icon("plus")}New playlist</button></div>
+    ${scopeBanner()}
     <div class="cards">${lists.map(playlistCard).join("")}</div>`;
 }
 
@@ -513,20 +799,26 @@ const views = {
         <div style="min-width:0">
           <div class="eyebrow">Playlist</div>
           <h1>${esc(p.name)}</h1>
-          <div class="pl-meta"><span>${esc(p.owner)}</span><span class="dot"></span><span>${shown.length} songs</span><span class="dot"></span><span>${mins} min</span>
+          <div class="pl-meta"><span>${esc(p.owner)}</span><span class="dot"></span><span>${p.locked ? p.total : shown.length} songs</span>${p.locked ? "" : `<span class="dot"></span><span>${mins} min</span>`}
             ${bpms.length ? `<span class="dot"></span><span>${Math.round(Math.min(...bpms))}–${Math.round(Math.max(...bpms))} BPM</span>` : ""}</div>
         </div>
       </div>
       <div class="toolbar">
         <button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button>
         ${p.real ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
-        <button class="icon-btn" data-action="shuffle-list" data-id="${p.id}" title="Shuffle play" aria-label="Shuffle play">${icon("shuffle")}</button>
+        ${p.locked ? "" : `<button class="icon-btn" data-action="shuffle-list" data-id="${p.id}" title="Shuffle play" aria-label="Shuffle play">${icon("shuffle")}</button>`}
         <span class="spacer"></span>
+        ${canEdit(p) ? `<button class="btn" data-action="edit-playlist" data-id="${p.id}">${icon("pencil")}Edit</button>` : ""}
+        ${p.spotifyId && !canEdit(p) ? (isSaved(p)
+          ? `<button class="btn" data-action="unsave-playlist" data-id="${p.id}">${icon("check")}Saved</button>`
+          : `<button class="btn" data-action="save-playlist" data-id="${p.id}">${icon("plus")}Save to library</button>`) : ""}
         ${p.real ? "" : `<a class="btn" href="#/dj" data-action="open-dj" data-id="${p.id}">See the mix</a>`}
       </div>
       ${hidden ? `<div class="banner">${icon("shield")}${hidden} AI song${hidden > 1 ? "s" : ""} hidden from this playlist<span class="spacer"></span><button class="link" data-action="show-ai">Show</button></div>` : ""}
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
-      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
+      ${scopeBanner()}
+      ${p.description ? `<p class="lede" style="margin:-4px 0 12px">${esc(p.description)}</p>` : ""}
+      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.locked && p.tracks.length ? `${p.total && p.tracks.length >= p.total ? "" : `<p class="faint" style="font-size:12px;margin:0 0 8px">Kickgate has seen ${p.tracks.length} of ${p.total || "?"} songs while this played. The rest show up as you keep listening.</p>`}${trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}` : p.locked ? `<div class="locked-empty">${icon("disc")}<b>Play it once to see the songs</b><p>Spotify keeps this playlist's song list to itself. Press Play: Kickgate picks the songs up from Spotify's queue while it plays and lists them here.</p><button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button></div>` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}`;
   },
 
   dj() {
@@ -662,6 +954,7 @@ function renderStage() {
     <div class="stage-mini-art">${coverFor(t)}</div>
     <div class="stage-meta">
       <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
+      ${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add to playlist">${icon("plus")}</button>` : ""}
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
     </div>
     <div class="viz-wrap"><canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas>${state.viz ? `<button class="icon-btn viz-full-btn" data-action="viz-full" aria-label="Full-screen visualizer" title="Full-screen visualizer">${icon("expand")}</button>` : ""}</div>
@@ -675,7 +968,7 @@ function renderStage() {
     </div>
     <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
     <div class="upnext">
-      <div class="upnext-head"><b>${state.radio ? `Radio · songs like “${esc(state.radio.seed.name)}”` : "Up next"}</b><span class="faint" style="font-size:12px">${state.radio && state.radio.loading && !state.queue.length ? "finding…" : state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
+      <div class="upnext-head"><b>${state.context ? `Playing “${esc(state.context.name)}” · Spotify's order` : state.radio ? `Radio · songs like “${esc(state.radio.seed.name)}”` : "Up next"}</b><span class="faint" style="font-size:12px">${state.radio && state.radio.loading && !state.queue.length ? "finding…" : state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
       ${state.radio && state.radio.source ? `<div class="faint" style="font-size:11px;margin:-4px 0 6px">Picked by Kickgate from ${esc(state.radio.source)}</div>` : ""}
       <ol>${queue.length ? queue.map((q, i) => {
         const prev = i === 0 ? t : queue[i - 1];
@@ -840,8 +1133,10 @@ async function replan() {
 
 // ---------- playback (simulated until librespot is wired up) ----------
 function playTrack(t, upcoming = []) {
+  if (t && t.uri && realSearch()) checkSaved([t]);
   if (isHidden(t)) { toast("This song is hidden by the AI filter"); return; }
   state.radio = null;
+  state.context = null;
   if (t.uri) { WebPlayer.unlock(); engine.play(t.uri); }
   if (state.current && state.current !== t) state.history.push(state.current);
   state.current = t;
@@ -934,6 +1229,7 @@ async function playList(list, startIndex = 0, forceDj = false) {
 }
 function next(auto = false) {
   if (!state.current) return;
+  if (state.context) { if (!auto) WebPlayer.nextTrack(); return; } // Spotify plays the playlist
   if (auto && state.repeat) { state.position = 0; if (state.current.uri) engine.play(state.current.uri); updateProgress(); return; }
   if (!state.queue.length) {
     // Out of songs: keep going with songs like the last one (like a radio).
@@ -957,6 +1253,7 @@ function next(auto = false) {
 }
 function prev() {
   if (!state.current) return;
+  if (state.context) { WebPlayer.previousTrack(); return; }
   if (state.position > 3000 || !state.history.length) { state.position = 0; if (state.current.uri) engine.seek(0); updateProgress(); return; }
   state.queue.unshift(state.current);
   state.current = state.history.pop();
@@ -979,6 +1276,7 @@ setInterval(() => {
   state.position += 1000;
   if (state.position >= state.current.duration_ms) {
     if (!state.current.uri) next(true);
+    else if (state.context) { state.position = state.current.duration_ms; updateProgress(); }
     else {
       // Real songs: the web player usually tells us when the song ended. If it
       // stays quiet for 3 seconds after the end, move on anyway.
@@ -1007,6 +1305,23 @@ function renderNav(active) {
   shield.classList.toggle("off", !state.hideAi);
   shield.innerHTML = `${icon("shield")}<span>${state.hideAi ? `AI filter on${blocked ? ` · ${blocked}` : ""}${state.strict ? " · strict" : ""}` : "AI filter off"}</span>`;
 }
+
+// Long lists (Liked Songs can be 1000+ songs) are shown 150 rows at a time;
+// more appear as you scroll down, so the page stays quick.
+const ROWS_STEP = 150;
+const rowsShown = {};
+const windowed = (list, id) => list.slice(0, rowsShown[id] || ROWS_STEP);
+const moreRows = (list, id) => (list.length > (rowsShown[id] || ROWS_STEP) ? `<div class="more-rows faint" style="padding:16px;text-align:center;font-size:12px">Scroll for more songs…</div>` : "");
+let moreQueued = false;
+document.addEventListener("scroll", (e) => {
+  const v = e.target;
+  if (moreQueued || !v || v.id !== "view" || !v.querySelector(".more-rows")) return;
+  if (v.scrollTop + v.clientHeight < v.scrollHeight - 800) return;
+  const r = route();
+  if (r.name !== "playlist") return;
+  moreQueued = true;
+  requestAnimationFrame(() => { rowsShown[r.arg] = (rowsShown[r.arg] || ROWS_STEP) + ROWS_STEP; moreQueued = false; render(); });
+}, true);
 
 function render() {
   const r = route();
@@ -1040,7 +1355,9 @@ document.addEventListener("click", (e) => {
       if (state.current && state.current.id === id) { togglePlay(); break; }
       if (el.dataset.context === "search") { rememberQuery(state.search); rememberSong(t); playTrack(t); startRadio(t); break; }
       if (el.dataset.context === "search-history") { rememberSong(t); playTrack(t); startRadio(t); render(); break; }
-      const ctx = el.dataset.context && playlistById(el.dataset.context)?.tracks;
+      const lp = el.dataset.context && playlistById(el.dataset.context);
+      if (lp && lp.locked) { playContext(lp, t.uri); break; }
+      const ctx = lp && lp.tracks;
       if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
       else playTrack(t);
       break;
@@ -1054,7 +1371,20 @@ document.addEventListener("click", (e) => {
     case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); } break;
     case "replan": replan(); break;
     case "home-filter": state.homeFilter = id; render(); break;
-    case "like": state.liked.has(id) ? state.liked.delete(id) : state.liked.add(id); renderStage(); render(); break;
+    case "like": toggleLike(id); break;
+    case "new-playlist": openNewPlaylist(el.dataset.add || ""); break;
+    case "create-playlist": createPlaylist(); break;
+    case "edit-playlist": openEditPlaylist(id); break;
+    case "save-details": saveDetails(id); break;
+    case "delete-playlist": openModal(`<h2>Delete “${esc(playlistById(id).name)}”?</h2><p class="lede">It disappears from your Spotify library. Spotify keeps it for a while, so it can be restored on spotify.com if you change your mind.</p>
+      <div class="modal-actions"><button class="btn" data-action="close-modal">Cancel</button><button class="btn danger" data-action="confirm-delete" data-id="${id}">Delete</button></div>`); break;
+    case "confirm-delete": deletePlaylist(id); break;
+    case "save-playlist": setSaved(id, true); break;
+    case "unsave-playlist": setSaved(id, false); break;
+    case "add-to": openAddTo(id); break;
+    case "add-to-playlist": addToPlaylist(el.dataset.track, id); break;
+    case "remove-from": removeFromPlaylist(id, el.dataset.context); break;
+    case "close-modal": closeModal(); break;
     case "toggle-play": togglePlay(); break;
     case "viz-full": openVizFull(); break;
     case "next": next(); break;
@@ -1062,7 +1392,7 @@ document.addEventListener("click", (e) => {
     case "shuffle": state.shuffle = !state.shuffle; renderStage(); break;
     case "repeat": state.repeat = !state.repeat; renderStage(); toast(state.repeat ? "Repeating this song" : "Repeat off"); break;
     case "dj-mode": state.djMode = !state.djMode; renderStage(); render(); toast(state.djMode ? "Auto DJ on: every playlist plays as a DJ mix" : "Auto DJ off"); break;
-    case "jump": { const i = +el.dataset.index; state.history.push(state.current); state.queue.splice(0, i); const [t] = state.queue.splice(0, 1); state.current = t; state.position = 0; state.playing = true; if (t.uri) engine.play(t.uri); topUpRadio(); syncPlayer(); render(); break; }
+    case "jump": { if (state.context) { toast("Spotify picks the order for this playlist"); break; } const i = +el.dataset.index; state.history.push(state.current); state.queue.splice(0, i); const [t] = state.queue.splice(0, 1); state.current = t; state.position = 0; state.playing = true; if (t.uri) engine.play(t.uri); topUpRadio(); syncPlayer(); render(); break; }
     case "show-ai": state.hideAi = false; render(); break;
     case "hide-ai": state.hideAi = true; render(); break;
     case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;
@@ -1121,8 +1451,10 @@ document.addEventListener("keydown", (e) => {
   const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#top-search").focus(); }
   else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
+  else if (e.key === "Escape" && document.querySelector(".modal-wrap")) closeModal();
   else if (e.key === "Escape" && $(".vizfull")) closeVizFull();
   else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
+  else if (e.key === "Enter" && document.activeElement.id === "pl-name") { const b = document.querySelector('.modal [data-action="create-playlist"], .modal [data-action="save-details"]'); if (b) b.click(); }
   else if (e.key === "Enter" && document.activeElement.id === "top-search") rememberQuery(document.activeElement.value);
 });
 
@@ -1159,7 +1491,7 @@ function listenToPlayer() {
 }
 
 async function webLogin() {
-  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.tasteLoaded = false; real.playlists = null; real.needsReconnect = false; if (WebPlayer.ready) { WebPlayer.resetToken(); loadLibrary(); } else { real.web = "off"; startWebPlayer(); } }
+  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.tasteLoaded = false; real.playlists = null; real.needsReconnect = false; real.needsScopes = false; if (WebPlayer.ready) { WebPlayer.resetToken(); loadLibrary(); } else { real.web = "off"; startWebPlayer(); } }
   catch (_) { /* toast already shown */ }
 }
 
@@ -1182,6 +1514,7 @@ async function startWebPlayer() {
 }
 
 function onWebState(s) {
+  if (state.context) { onContextState(s); return; }
   const cur = state.current;
   if (!cur || !cur.uri) return;
   const tr = s.track_window && s.track_window.current_track;
@@ -1199,6 +1532,25 @@ function onWebState(s) {
   state.position = s.position;
   syncPlayer();
 }
+
+// ---------- background drift ----------
+// The colour blobs drift very slowly. Moving them about 6 times a second (instead
+// of a 60 fps CSS animation) looks the same at this speed and lets the
+// computer rest; nothing moves while the window is hidden.
+(function drift() {
+  const blobs = [...document.querySelectorAll(".aurora i")];
+  const paths = [[14, 10, 80], [-16, 14, 92], [14, 10, 104]]; // x vw, y vh, seconds per round trip
+  if (!blobs.length || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+  setInterval(() => {
+    if (document.hidden) return;
+    const t = performance.now() / 1000;
+    blobs.forEach((b, i) => {
+      const [x, y, period] = paths[i];
+      const k = (1 - Math.cos((t / period) * Math.PI * 2 + i)) / 2; // eases back and forth
+      b.style.transform = `translate(${(x * k).toFixed(2)}vw, ${(y * k).toFixed(2)}vh)`;
+    });
+  }, 160);
+})();
 
 // ---------- start ----------
 async function start() {
