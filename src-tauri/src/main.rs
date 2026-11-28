@@ -3,6 +3,7 @@
 
 mod listenbrainz;
 mod player;
+mod viz;
 
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::dj::{order_playlist, plan_transitions, Transition};
@@ -98,6 +99,8 @@ fn main() {
     tauri::Builder::default()
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
+            viz::viz_start,
+            viz::viz_stop,
             app_info,
             blocklist,
             radio_plan,

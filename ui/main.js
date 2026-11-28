@@ -620,7 +620,7 @@ function settingsAppearance() {
     <div class="group">
       ${toggle("blur", "Glass blur", "Live blur behind the panels. Turn it off on slower computers.")}
       ${toggle("tint", "Background follows the music", "The soft background colours change with the song that is playing.")}
-      ${toggle("viz", "Visualizer", "Show the audio visualizer in the player.")}
+      ${toggle("viz", "Visualizer", "Show the audio visualizer in the player. On Windows it follows the real sound by listening to your speakers (nothing is recorded or saved), so other sounds on the computer move it too.")}
     </div>`;
 }
 
@@ -890,8 +890,14 @@ setInterval(() => {
   if (!state.playing || !state.current) return;
   state.position += 1000;
   if (state.position >= state.current.duration_ms) {
-    if (state.current.uri) { state.position = state.current.duration_ms; updateProgress(); } // real songs: wait for the end-of-track event
-    else next(true);
+    if (!state.current.uri) next(true);
+    else {
+      // Real songs: the web player usually tells us when the song ended. If it
+      // stays quiet for 3 seconds after the end, move on anyway.
+      state.position = state.current.duration_ms; updateProgress();
+      real.overrun = (real.overrun || 0) + 1;
+      if (real.overrun >= 3) { real.overrun = 0; console.info("[Kickgate] song ended (no end event), playing next"); next(true); }
+    }
   } else updateProgress();
 }, 1000);
 
@@ -989,6 +995,7 @@ document.addEventListener("change", (e) => {
     state[s] = e.target.checked;
     if (s === "hideAi" || s === "strict") state.mix = null;
     if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
+    if (s === "viz") listenToSpeakers(state.viz);
     syncPlayer();
     render();
   }
@@ -1037,8 +1044,18 @@ async function login() {
 }
 
 // Events from the Rust player keep the interface in sync with what you actually hear.
+// The visualizer follows the real sound: Rust listens to the speakers (see src-tauri/src/viz.rs).
+function listenToSpeakers(on) {
+  if (!tauri) return;
+  if (!on) { tauri.invoke("viz_stop").catch(() => {}); return; }
+  tauri.invoke("viz_start")
+    .then(() => console.info("[Kickgate] visualizer follows the real sound"))
+    .catch((err) => console.warn("[Kickgate] visualizer can't hear the sound, using the simulated one:", err));
+}
+
 function listenToPlayer() {
   if (!tauriEvents) return;
+  tauriEvents.listen("viz-levels", ({ payload }) => Viz.feed(payload));
   tauriEvents.listen("player", ({ payload: ev }) => {
     const cur = state.current;
     if (!cur || !cur.uri || (ev.uri && ev.uri !== cur.uri)) return;
@@ -1080,9 +1097,13 @@ function onWebState(s) {
   const id = cur.uri.split(":").pop();
   const same = (x) => x && (x.uri === cur.uri || x.id === id || (x.linked_from && x.linked_from.uri === cur.uri));
   if (tr && !same(tr)) return;
-  // The song ended: it stops at 0 right after being close to the end.
-  if (s.paused && s.position === 0 && real.lastPos > cur.duration_ms - 4000) { real.lastPos = 0; next(true); return; }
+  // The song ended: it stops at 0 right after being close to the end. The web
+  // player sends few updates, so also trust our own clock for "close to the end".
+  if (real.lastUri !== cur.uri) { real.lastUri = cur.uri; real.lastPos = 0; } // new song
+  const nearEnd = Math.max(real.lastPos, state.position) > cur.duration_ms - 4000;
+  if (s.paused && (s.position === 0 || s.position >= cur.duration_ms - 1500) && nearEnd) { real.lastPos = 0; real.overrun = 0; console.info("[Kickgate] song ended, playing next"); next(true); return; }
   real.lastPos = s.position;
+  real.overrun = 0;
   state.playing = !s.paused;
   state.position = s.position;
   syncPlayer();
@@ -1097,6 +1118,7 @@ async function start() {
     tauri.invoke("lb_has_token").then((has) => { real.lbToken = has; }).catch(() => {});
     tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
     listenToPlayer();
+    if (state.viz) listenToSpeakers(true);
     // log in silently if this computer logged in before
     tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
   }
