@@ -26,7 +26,12 @@ const RETRY_UNKNOWN_S: u64 = 14 * 86_400;
 struct Cached {
     features: Option<AudioFeatures>,
     at: u64,
+    /// which lookup version answered; older "unknown" answers are asked again
+    #[serde(default)]
+    v: u8,
 }
+/// Version 2 added Deezer lookups by name.
+const LOOKUP_VERSION: u8 = 2;
 
 #[derive(Default)]
 pub struct FeatureCache {
@@ -42,6 +47,11 @@ pub struct SongRef {
     id: String,
     #[serde(default)]
     isrc: Option<String>,
+    /// title and main artist, to find the song on Deezer when there is no ISRC
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    artist: Option<String>,
 }
 
 fn file(app: &AppHandle) -> PathBuf {
@@ -76,7 +86,7 @@ pub async fn track_features(app: AppHandle, cache: State<'_, FeatureState>, song
         .iter()
         .filter(|s| valid_id(spotify_id(&s.id)))
         .filter(|s| match cache.map.get(spotify_id(&s.id)) {
-            Some(c) => c.features.is_none() && t.saturating_sub(c.at) > RETRY_UNKNOWN_S,
+            Some(c) => c.features.is_none() && (c.v < LOOKUP_VERSION || t.saturating_sub(c.at) > RETRY_UNKNOWN_S),
             None => true,
         })
         .collect();
@@ -85,15 +95,32 @@ pub async fn track_features(app: AppHandle, cache: State<'_, FeatureState>, song
         let client = reqwest::Client::builder().user_agent(USER_AGENT).timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
         let mut found = reccobeats(&client, &todo.iter().map(|s| spotify_id(&s.id).to_string()).collect::<Vec<_>>()).await;
         // tempo only, from Deezer, for songs ReccoBeats doesn't know
-        let missing: Vec<&&SongRef> = todo.iter().filter(|s| !found.contains_key(spotify_id(&s.id))).take(60).collect();
+        let from_rb = found.len();
+        let missing: Vec<&&SongRef> = todo.iter().filter(|s| !found.contains_key(spotify_id(&s.id))).take(150).collect();
+        let mut from_dz = 0;
         for s in missing {
-            if let Some(isrc) = s.isrc.as_deref().filter(|i| i.len() == 12 && i.chars().all(|c| c.is_ascii_alphanumeric())) {
-                if let Some(bpm) = deezer_bpm(&client, isrc).await {
-                    found.insert(spotify_id(&s.id).to_string(), AudioFeatures { bpm, key: None, energy: 0.5 });
+            let isrc = s.isrc.as_deref().filter(|i| i.len() == 12 && i.chars().all(|c| c.is_ascii_alphanumeric()));
+            let mut bpm = match isrc {
+                Some(i) => deezer_bpm(&client, &format!("isrc:{i}")).await,
+                None => None,
+            };
+            // no ISRC, or Deezer knows that release without a tempo: look the song up by name
+            if bpm.is_none() {
+                if let (Some(name), Some(artist)) = (s.name.as_deref(), s.artist.as_deref()) {
+                    tokio::time::sleep(Duration::from_millis(110)).await;
+                    if let Some(id) = deezer_search(&client, name, artist).await {
+                        tokio::time::sleep(Duration::from_millis(110)).await;
+                        bpm = deezer_bpm(&client, &id.to_string()).await;
+                    }
                 }
-                tokio::time::sleep(Duration::from_millis(120)).await; // Deezer: max 50 requests / 5 s
             }
+            if let Some(bpm) = bpm {
+                from_dz += 1;
+                found.insert(spotify_id(&s.id).to_string(), AudioFeatures { bpm, key: None, energy: 0.5 });
+            }
+            tokio::time::sleep(Duration::from_millis(110)).await; // Deezer: max 50 requests / 5 s
         }
+        eprintln!("[features] ReccoBeats knew {from_rb}, Deezer added {from_dz}");
         let mut errors = 0;
         for s in &todo {
             let id = spotify_id(&s.id).to_string();
@@ -101,7 +128,7 @@ pub async fn track_features(app: AppHandle, cache: State<'_, FeatureState>, song
             if features.is_none() {
                 errors += 1;
             }
-            cache.map.insert(id, Cached { features, at: t });
+            cache.map.insert(id, Cached { features, at: t, v: LOOKUP_VERSION });
         }
         eprintln!("[features] looked up {} songs, {} unknown", todo.len(), errors);
         if let Ok(json) = serde_json::to_string(&cache.map) {
@@ -172,11 +199,29 @@ async fn reccobeats(client: &reqwest::Client, ids: &[String]) -> HashMap<String,
     out
 }
 
-async fn deezer_bpm(client: &reqwest::Client, isrc: &str) -> Option<f32> {
+/// Deezer's ID for a song, found by title and artist.
+async fn deezer_search(client: &reqwest::Client, name: &str, artist: &str) -> Option<u64> {
+    #[derive(Deserialize)]
+    struct Res {
+        #[serde(default)]
+        data: Vec<Hit>,
+    }
+    #[derive(Deserialize)]
+    struct Hit {
+        id: u64,
+    }
+    let clean = |s: &str| s.split(" (").next().unwrap_or(s).split(" - ").next().unwrap_or(s).replace('"', "");
+    let q = format!("artist:\"{}\" track:\"{}\"", clean(artist), clean(name));
+    let r = client.get("https://api.deezer.com/search").query(&[("q", q.as_str()), ("limit", "1")]).send().await.ok()?;
+    r.json::<Res>().await.ok()?.data.first().map(|h| h.id)
+}
+
+/// Tempo of a Deezer track; `id` is a Deezer track ID or "isrc:<ISRC>".
+async fn deezer_bpm(client: &reqwest::Client, id: &str) -> Option<f32> {
     #[derive(Deserialize)]
     struct Dz {
         bpm: Option<f32>,
     }
-    let r = client.get(format!("https://api.deezer.com/track/isrc:{isrc}")).send().await.ok()?;
+    let r = client.get(format!("https://api.deezer.com/track/{id}")).send().await.ok()?;
     r.json::<Dz>().await.ok()?.bpm.filter(|b| *b > 30.0)
 }

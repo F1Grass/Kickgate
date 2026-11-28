@@ -36,7 +36,7 @@ const state = {
   history: [],
   shuffle: false,
   repeat: false,
-  djMode: false, // Auto DJ: every playlist plays as a DJ mix (reordered + blended)
+  djMode: false, // Auto DJ: every playlist plays in DJ order (tempo, key, energy)
   hideAi: true,
   strict: false,
   liked: new Set(),
@@ -58,8 +58,12 @@ const state = {
 
 // Settings you choose are remembered on this computer.
 const SETTINGS_KEY = "kickgate-settings";
+// DJ Mix is paused for now (Nikolay, 2026-11-28): Spotify forbids apps to mix
+// its songs, so the page shows "Coming soon" until mixing your own files is built.
+const DJ_SOON = true;
 const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos", "queueView"];
 try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(Store.get(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
+if (DJ_SOON) state.djMode = false;
 // What was playing (song, place in it, what comes next and where it came from)
 // is remembered, so Kickgate opens ready to carry on where you stopped.
 const SESSION_KEY = "kickgate-session";
@@ -230,7 +234,7 @@ function playlistCard(p) {
     <div class="card" data-action="open-playlist" data-id="${p.id}">
       <div class="art">${coverFor(p)}
         <div class="actions">
-          ${p.real ? "" : `<button class="dj" data-action="dj-play" data-id="${p.id}" title="Play as DJ mix" aria-label="Play ${esc(p.name)} as DJ mix">${icon("blend")}</button>`}
+          ${p.real || DJ_SOON ? "" : `<button class="dj" data-action="dj-play" data-id="${p.id}" title="Play as DJ mix" aria-label="Play ${esc(p.name)} as DJ mix">${icon("blend")}</button>`}
           <button class="round-play" data-action="play-list" data-id="${p.id}" title="Play" aria-label="Play ${esc(p.name)}">${icon("play")}</button>
         </div>
       </div>
@@ -328,52 +332,34 @@ const notConnectedText = () => (tauri ? "Log in with Spotify Premium (Home or Se
 // (kickgate-core/src/home.rs); a simple version runs in plain browsers.
 real.home = { state: "idle" };
 const homeTracks = new Map();
+// Songs from Rust (src-tauri/src/spotify.rs UiTrack) -> the page's song objects.
+const fromRust = (t) => ({ ...t, features: featureMap.get(t.id) || null, ai: t.artists.some((a) => real.blocked.has(a.id)) ? "blocked" : null });
+
+// Everything on Home is gathered and decided in Rust (src-tauri/src/home_load.rs).
 async function loadHome() {
   const h = real.home;
-  if (h.state !== "idle" || !realSearch()) return;
+  if (h.state !== "idle" || !realSearch() || !tauri) return;
   h.state = "loading";
-  const get = (u) => WebPlayer.get(u).catch((e) => { console.warn("[Kickgate] home:", u.split("?")[0], e.status || "", e.message || e); return null; });
-  const [short, medium, artists, recent, ...liked] = await Promise.all([
-    get("/me/top/tracks?limit=50&time_range=short_term"),
-    get("/me/top/tracks?limit=50&time_range=medium_term"),
-    get("/me/top/artists?limit=20&time_range=medium_term"),
-    get("/me/player/recently-played?limit=50"),
-    ...[0, 50, 100, 150].map((o) => get(`/me/tracks?limit=50&offset=${o}`)),
-  ]);
-  const tracks = (items) => (items || []).map((x) => x && (x.track || x.item || x)).filter((t) => t && t.type === "track" && t.uri && !t.is_local).map(spotifyTrack);
-  const uniq = (list) => { const seen = new Set(); return list.filter((t) => !seen.has(t.id) && seen.add(t.id)); };
-  h.onRepeat = tracks(short && short.items);
-  const mediumTop = tracks(medium && medium.items);
-  h.recent = uniq(tracks(recent && recent.items));
-  const likedList = tracks(liked.flatMap((p) => (p && p.items) || []));
-  likedList.forEach((t) => state.liked.add(t.id));
-  h.artists = ((artists && artists.items) || []).map((a) => ({ id: a.id, name: a.name, image: bestImage(a.images) }));
-  const fresh = new Set([...h.recent, ...h.onRepeat].map((t) => t.id));
-  const day = Math.floor(Date.now() / 864e5);
-  const daily = (t) => { let x = day; for (const c of t.id) x = (x * 31 + c.charCodeAt(0)) >>> 0; return x; }; // new picks every day
-  h.forgotten = likedList.filter((t) => !fresh.has(t.id)).sort((a, b) => daily(a) - daily(b)).slice(0, 9);
-  [...h.onRepeat, ...mediumTop, ...h.recent, ...likedList].forEach((t) => homeTracks.set(t.id, t));
-  const pool = uniq([...h.onRepeat, ...mediumTop, ...likedList]);
-  const topIds = h.artists.length ? h.artists.map((a) => a.id) : [...new Set(pool.map((t) => t.artists[0] && t.artists[0].id))].slice(0, 10);
   try {
-    const raw = tauri
-      ? await tauri.invoke("home_mixes", { topArtists: topIds, pool, recent: h.recent.map((t) => t.id), allowlist: [...state.allowlist] })
-      : simpleMixes(topIds, pool);
-    h.mixes = raw.map((m) => ({
-      id: "mix-" + m.artist_id, artistId: m.artist_id, isMix: true, loaded: true, name: `${m.artist_name} Mix`, artistName: m.artist_name, owner: "Kickgate",
-      description: "Made by Kickgate from what you play: songs by " + m.artist_name + " mixed with others that fit. Similar songs keep playing after the last one.",
-      tracks: m.tracks.map((id) => homeTracks.get(id)).filter(Boolean),
-    })).filter((m) => m.tracks.length >= 4);
-  } catch (e) { console.warn("[Kickgate] home mixes:", e); h.mixes = []; }
+    const d = await tauri.invoke("home_load", { allowlist: [...state.allowlist] });
+    h.onRepeat = d.on_repeat.map(fromRust);
+    h.recent = d.recent.map(fromRust);
+    h.forgotten = d.forgotten.map(fromRust);
+    h.artists = d.artists;
+    d.liked_ids.forEach((id) => state.liked.add(id));
+    [...h.onRepeat, ...h.recent, ...h.forgotten].forEach((t) => homeTracks.set(t.id, t));
+    h.mixes = d.mixes.map((m) => {
+      const tracks = m.tracks.map((t) => homeTracks.get(t.id) || fromRust(t));
+      tracks.forEach((t) => homeTracks.set(t.id, t));
+      return {
+        id: "mix-" + m.artist_id, artistId: m.artist_id, isMix: true, loaded: true, name: `${m.artist_name} Mix`, artistName: m.artist_name, owner: "Kickgate",
+        description: "Made by Kickgate from what you play: songs by " + m.artist_name + " mixed with others that fit. Similar songs keep playing after the last one.",
+        tracks,
+      };
+    });
+  } catch (e) { console.warn("[Kickgate] home:", e); h.mixes = h.mixes || []; }
   h.state = "ready";
   if (route().name === "home") render();
-}
-function simpleMixes(topIds, pool) {
-  return topIds.slice(0, 6).map((a) => {
-    const own = pool.filter((t) => t.artists.some((x) => x.id === a));
-    const rest = pool.filter((t) => !own.includes(t)).slice(0, 20);
-    return { artist_id: a, artist_name: own[0] ? own[0].artists.find((x) => x.id === a).name : "", tracks: [...own.slice(0, 10), ...rest].map((t) => t.id) };
-  }).filter((m) => m.artist_name);
 }
 function mixCard(m) {
   return `
@@ -958,7 +944,7 @@ const views = {
       </div>
       <div class="toolbar">
         <button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button>
-        ${p.real || p.isMix ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
+        ${p.real || p.isMix || DJ_SOON ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
         ${p.locked ? "" : `<button class="icon-btn" data-action="shuffle-list" data-id="${p.id}" title="Shuffle play" aria-label="Shuffle play">${icon("shuffle")}</button>`}
         <span class="spacer"></span>
         ${canEdit(p) ? `<button class="btn" data-action="edit-playlist" data-id="${p.id}">${icon("pencil")}Edit</button>` : ""}
@@ -975,6 +961,7 @@ const views = {
   },
 
   dj() {
+    if (DJ_SOON) return `<div class="soon">${icon("disc")}<div class="eyebrow">DJ Mix</div><h1>Coming soon</h1><p class="lede">Real DJ mixing with your own music files: songs that overlap, matched tempo and smooth blends. Spotify doesn't allow apps to mix its songs, so this comes with your own files.</p></div>`;
     const lists = djLists();
     if (!lists.length) return `<div class="page-head"><div><div class="eyebrow">DJ Mix</div><h1>DJ Mix</h1><p class="lede">Connect Spotify to mix your playlists.</p></div></div>`;
     if (!state.mixSource) { state.mixSource = lists[0].id; setTimeout(replan); }
@@ -985,7 +972,6 @@ const views = {
     const bpms = known.map((t) => t.features.bpm);
     const totalMin = mix ? Math.round(mix.order.reduce((s, t) => s + (t.duration_ms || 0), 0) / 60000) : 0;
     const rows = mix ? mix.order.map((t, i) => {
-      const tr = mix.transitions[i];
       const f = t.features;
       return `
         <li>
@@ -994,13 +980,12 @@ const views = {
             <div style="min-width:0"><div class="tname" style="font-weight:600">${esc(t.name)}</div><div class="faint" style="font-size:12px">${esc(artistNames(t))}</div></div>
             <div class="chips">${f ? `<span class="chip num">${Math.round(f.bpm)} BPM</span>${f.key ? `<span class="chip">${keyName(f.key)}</span>` : ""}` : `<span class="chip faint">no tempo yet</span>`}</div>
           </div>
-          ${tr && tr.to_id === (mix.order[i + 1] || {}).id ? `<div class="blend">${icon("blend")}${tr.crossfade_secs.toFixed(0)}s blend</div>` : ""}
         </li>`;
     }).join("") : "";
     return `
       <div class="page-head">
         <div><div class="eyebrow">DJ Mix</div><h1>${esc(source ? source.name : "DJ Mix")}</h1>
-        <p class="lede">Reordered so every song flows into the next by tempo, key and energy, then blended.</p></div>
+        <p class="lede">Reordered so every song flows into the next by tempo, key and energy.</p></div>
         <div class="toolbar" style="margin:0">
           <button class="btn primary" data-action="play-mix" ${mix && mix.order.length ? "" : "disabled"}>${icon("play")}Play mix</button>
         </div>
@@ -1015,10 +1000,10 @@ const views = {
           <select id="mix-source">${options}</select>
           ${known.length > 1 ? `<label class="field">Energy across the mix</label>${energySvg(known)}` : ""}
           <div class="setting" style="border:0;padding-bottom:0">
-            <div><div class="s-title">Auto DJ</div><div class="s-desc">Play every playlist like this: reordered and blended.</div></div>
+            <div><div class="s-title">Auto DJ</div><div class="s-desc">Play every playlist in this order.</div></div>
             <label class="switch"><input type="checkbox" data-setting="djMode" ${state.djMode ? "checked" : ""}><span></span></label>
           </div>
-          <p class="dj-note">Tempo and key come from ReccoBeats and Deezer (open music data). Spotify's player plays one song at a time, so blends fade one song out and the next in.</p>
+          <p class="dj-note">Tempo and key come from ReccoBeats and Deezer (open music data). Songs from Spotify play one after another without blending: Spotify's rules don't allow apps to mix or overlap their songs. Real mixing is coming for your own music files.</p>
         </div>
       </div>`;
   },
@@ -1096,10 +1081,10 @@ function settingsPlayback() {
     <div class="group">
       ${toggle("normalize", "Normalize volume", "Make quiet and loud songs play at a similar volume. Off by default, so songs sound the way they were mastered. Works with Kickgate's built-in player (from the next start); Spotify's web player, which most accounts use, does not allow it.")}
     </div>
-    <div class="group-title">DJ</div>
+    ${DJ_SOON ? "" : `<div class="group-title">DJ</div>
     <div class="group">
-      ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered to flow, then blended with matched tempo. Same as the Auto DJ button in the player.")}
-    </div>
+      ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered so tempo, key and energy flow, and silent endings are skipped. Same as the Auto DJ button in the player.")}
+    </div>`}
 `;
 }
 
@@ -1139,13 +1124,6 @@ function settingsAppearance() {
 }
 
 // ---------- the player panel on the right ----------
-function blendFor(a, b) {
-  const fa = a.features, fb = b.features;
-  const keyDist = keyDistance;
-  const bpmDist = Math.min(...[fb.bpm, fb.bpm * 2, fb.bpm / 2].map((c) => Math.abs(fa.bpm - c) / fa.bpm * 100));
-  const cost = bpmDist + keyDist(fa.key, fb.key) * 4 + Math.abs(fa.energy - fb.energy) * 20;
-  return Math.min(12, Math.max(4, 12 - cost / 4));
-}
 
 function renderStage() {
   const t = state.current;
@@ -1168,7 +1146,7 @@ function renderStage() {
     <div class="stage-top">
       <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${state.from || (state.radio && state.radio.label) ? ` · <span style="color:var(--accent)">${esc(state.from || state.radio.label)}</span>` : t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
       <span class="stage-top-actions"><button class="icon-btn dock-btn" data-action="player-pos" data-id="bottom" title="Move the player to the bottom" aria-label="Move the player to the bottom">${icon("dock")}</button></span>
-      <button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>
+      ${DJ_SOON ? "" : `<button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>`}
     </div>
     <div class="stage-art">${coverFor(t)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div>
     <div class="stage-mini-art">${coverFor(t)}</div>
@@ -1198,9 +1176,7 @@ function renderStage() {
           <button class="icon-btn q-pop-only" data-action="q-pop" title="Close" aria-label="Close the queue">${icon("x")}</button></span></div>
       ${state.radio && state.radio.source ? `<div class="faint" style="font-size:11px;margin:-4px 0 6px">Picked by Kickgate from ${esc(state.radio.source)}</div>` : ""}
       <ol>${queue.length ? queue.map((q, i) => {
-        const prev = i === 0 ? t : queue[i - 1];
-        return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
-          <li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
+        return `<li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "bars");
@@ -1453,7 +1429,7 @@ async function loadFeatures(tracks) {
   need.forEach((t) => featuresAsked.add(t.id));
   for (let i = 0; i < need.length; i += 200) {
     const part = need.slice(i, i + 200);
-    const got = await tauri.invoke("track_features", { songs: part.map((t) => ({ id: t.id, isrc: t.isrc || null })) })
+    const got = await tauri.invoke("track_features", { songs: part.map((t) => ({ id: t.id, isrc: t.isrc || null, name: t.name, artist: (t.artists[0] && t.artists[0].name) || null })) })
       .catch((e) => { console.warn("[Kickgate] tempo lookup:", e); return {}; });
     for (const [id, f] of Object.entries(got)) featureMap.set(id, f);
     part.forEach((t) => { if (featureMap.has(t.id)) t.features = featureMap.get(t.id); });
@@ -1479,34 +1455,16 @@ async function replan() {
   render();
 }
 
-// Auto DJ blends: Spotify's player plays one song at a time, so a blend is the
-// end of a song fading out and the next one fading in (no overlap is possible).
-const dj = { fading: false, timer: 0 };
-function setDjPlan(transitions) {
-  state.djPlan = Object.fromEntries((transitions || []).map((t) => [t.from_id, t.crossfade_secs]));
-}
-function rampVolume(from, to, ms, done) {
-  clearInterval(dj.timer);
-  const start = performance.now();
-  dj.timer = setInterval(() => {
-    const k = Math.min(1, (performance.now() - start) / ms);
-    if (tauri && real.account) engine.volume(Math.max(0, from + (to - from) * k) / 100);
-    if (k >= 1) { clearInterval(dj.timer); if (done) done(); }
-  }, 60);
-}
-function djTick() {
+// Auto DJ: songs from Spotify play one after another, never blended or
+// overlapped (Spotify's Developer Policy forbids apps to mix their songs).
+// What Auto DJ does: the order (tempo, key, energy) and skipping a silent ending.
+// Rust heard the song go silent near its end: move on instead of playing silence.
+function onSongQuiet() {
   const t = state.current;
-  if (!state.djPlan || !t || !state.playing || state.context || dj.fading || !state.queue.length || !t.uri) return;
-  const secs = state.djPlan[t.id];
-  if (!secs) return;
-  const out = Math.min(7, secs * 0.6) * 1000;
-  if (t.duration_ms - state.position > out) return;
-  dj.fading = true;
-  const vol = state.volume;
-  rampVolume(vol, 0, out - 300, () => {
-    next(true);
-    rampVolume(0, vol, Math.min(3000, secs * 400), () => { dj.fading = false; });
-  });
+  if (!state.djMode || !t || !t.uri || !state.playing || state.context || state.repeat || !state.queue.length) return;
+  if (t.duration_ms - state.position > 30000) return; // a quiet bit in the middle, not the end
+  console.info("[Kickgate] song went quiet, skipping its silent ending");
+  next(true);
 }
 
 // ---------- playback (simulated until librespot is wired up) ----------
@@ -1516,7 +1474,6 @@ function playTrack(t, upcoming = []) {
   state.radio = null;
   state.context = null;
   state.from = "";
-  state.djPlan = null;
   real.resume = false;
   if (t.uri) { WebPlayer.unlock(); engine.play(t.uri); }
   if (state.current && state.current !== t) state.history.push(state.current);
@@ -1580,25 +1537,33 @@ function notForMix(id, scope) {
 }
 
 // ---------- song radio ----------
-// Plays songs in the same style after a song (see radio.js and kickgate-core/src/radio.rs).
-const radioCtx = (limit) => ({
-  toTrack: spotifyTrack,
-  playlists: real.playlists || [],
-  liked: real.liked,
-  loadPlaylist: loadPlaylistTracks,
-  fromRadioSong: (r) => ({
-    id: "sp-" + r.id, uri: r.uri, name: r.name, artists: r.artists, album: r.album,
-    duration_ms: r.duration_ms, coverUrl: r.cover_url, features: null,
-    ai: r.artists.some((a) => real.blocked.has(a.id)) ? "blocked" : null,
-  }),
-  topArtists: real.topArtists,
-  recentIds: real.recentIds,
-  exclude: [state.current, ...state.history, ...state.queue].filter(Boolean).map((t) => t.id),
-  allowlist: [...state.allowlist],
-  seedArtist: mixScope(),
-  limit,
-  onNeedToken: () => { if (!radioCtx.warned) { radioCtx.warned = true; toast("For better radio, add your free ListenBrainz token in Settings → Playback"); } },
-});
+// Plays songs in the same style after a song (decided in Rust: src-tauri/src/radio_build.rs and kickgate-core/src/radio.rs).
+// Everything is decided in Rust (src-tauri/src/radio_build.rs): it asks
+// ListenBrainz, Spotify's radio and Spotify search, looks at your playlists and
+// what Kickgate learned about you, and sends back the songs to play.
+const slimForRust = (t) => ({ id: t.id, uri: t.uri || "", name: t.name, artists: t.artists, album: typeof t.album === "string" ? t.album : "", duration_ms: t.duration_ms || 0, coverUrl: t.coverUrl || null });
+async function buildRadio(seed, limit) {
+  if (!tauri) return { songs: [], sources: [], why: {} };
+  const lists = (real.playlists || []).slice(0, 12);
+  await Promise.race([Promise.all(lists.filter((p) => !p.loaded).map((p) => loadPlaylistTracks(p).catch(() => {}))), new Promise((r) => setTimeout(r, 5000))]);
+  const req = {
+    seed: slimForRust(seed),
+    playlists: lists.filter((p) => p.loaded).map((p) => ({ tracks: p.tracks.map(slimForRust) })),
+    liked: ((real.liked && real.liked.tracks) || []).slice(0, 500).map(slimForRust),
+    topArtists: [...(real.topArtists || [])],
+    exclude: [...[state.current, ...state.history, ...state.queue].filter(Boolean).map((t) => t.id), ...(real.recentIds || [])],
+    allowlist: [...state.allowlist],
+    seedArtist: mixScope(),
+    limit,
+  };
+  const res = await tauri.invoke("radio_build", { req });
+  if (res.need_token && !buildRadio.warned) { buildRadio.warned = true; toast("For better radio, add your free ListenBrainz token in Settings → Playback"); }
+  const songs = res.songs.map((r) => ({
+    id: r.id, uri: r.uri, name: r.name, artists: r.artists, album: r.album, duration_ms: r.duration_ms, coverUrl: r.cover_url,
+    features: featureMap.get(r.id) || null, ai: r.artists.some((a) => real.blocked.has(a.id)) ? "blocked" : null,
+  }));
+  return { songs, sources: res.sources, why: Object.fromEntries(res.songs.map((r) => [r.id, r.signals])) };
+}
 
 async function startRadio(seed) {
   if (!realSearch() || !seed || !seed.uri) return;
@@ -1607,7 +1572,7 @@ async function startRadio(seed) {
   renderStage();
   try {
     await loadTaste();
-    const { songs, sources, why } = await Radio.build(seed, radioCtx(20));
+    const { songs, sources, why } = await buildRadio(seed, 20);
     Object.assign(real.why, why);
     if (!state.radio || state.radio.seed !== seed) return; // something else started playing
     state.queue = songs;
@@ -1643,7 +1608,7 @@ async function topUpRadio() {
   if (!r || r.loading || state.queue.length > 3 || !state.current || !state.current.uri) return;
   r.loading = true;
   try {
-    const { songs, why } = await Radio.build(state.current, radioCtx(15));
+    const { songs, why } = await buildRadio(state.current, 15);
     Object.assign(real.why, why);
     if (state.radio === r) state.queue.push(...songs);
   } catch (e) { console.warn("[Kickgate] radio top-up:", e); }
@@ -1655,7 +1620,7 @@ async function playList(list, startIndex = 0, forceDj = false) {
   let vis = visible(list);
   if (!vis.length) return;
   let plan = null;
-  if (state.djMode || forceDj) {
+  if (!DJ_SOON && (state.djMode || forceDj)) {
     await loadFeatures(vis);
     if (vis.filter((t) => t.features).length >= 3) {
       plan = await planMix(vis); // Auto DJ: reorder so it flows like a DJ set
@@ -1665,7 +1630,6 @@ async function playList(list, startIndex = 0, forceDj = false) {
     } else if (forceDj) toast("Not enough tempo data for these songs yet, playing normally");
   }
   playTrack(vis[startIndex], vis.slice(startIndex + 1));
-  if (plan) setDjPlan(plan.transitions);
 }
 function next(auto = false) {
   if (!state.current) return;
@@ -1725,7 +1689,6 @@ function togglePlay() {
 
 setInterval(() => {
   trackListen();
-  djTick();
   if (!state.playing || !state.current) return;
   if (listen.t === state.current) listen.played += 1000;
   state.position += 1000;
@@ -1790,7 +1753,7 @@ function render() {
 
 window.addEventListener("hashchange", () => {
   $("#view").scrollTop = 0;
-  if (route().name === "dj" && !state.mix && !state.mixLoading) replan();
+  if (!DJ_SOON && route().name === "dj" && !state.mix && !state.mixLoading) replan();
   render();
 });
 
@@ -1824,8 +1787,8 @@ document.addEventListener("click", (e) => {
     case "shuffle-list": state.shuffle = true; withTracks(id, (t) => playList(t)); toast("Shuffle on"); break;
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
     case "open-dj": e.preventDefault(); state.mixSource = id; state.mix = null; if (route().name === "dj") replan(); else location.hash = "#/dj"; break;
-    case "play-mix": if (state.mix && state.mix.order.length) { playTrack(state.mix.order[0], state.mix.order.slice(1)); setDjPlan(state.mix.transitions); state.from = "DJ mix"; renderStage(); toast("Playing DJ mix"); } break;
-    case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); setDjPlan(state.mix.transitions); state.from = "DJ mix"; renderStage(); } break;
+    case "play-mix": if (state.mix && state.mix.order.length) { playTrack(state.mix.order[0], state.mix.order.slice(1)); state.from = "DJ mix"; renderStage(); toast("Playing DJ mix"); } break;
+    case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); state.from = "DJ mix"; renderStage(); } break;
     case "replan": replan(); break;
     case "home-filter": state.homeFilter = id; render(); break;
     case "like": toggleLike(id); break;
@@ -1899,7 +1862,7 @@ document.addEventListener("change", (e) => {
     saveSettings();
     if (s === "hideAi" || s === "strict") { state.mix = null; if (route().name === "dj") replan(); }
     if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
-    if (s === "viz") listenToSpeakers(state.viz);
+    if (s === "viz" || s === "djMode") listenToSpeakers(needSpeakers());
     syncPlayer();
     render();
   }
@@ -1955,6 +1918,8 @@ async function login() {
 
 // Events from the Rust player keep the interface in sync with what you actually hear.
 // The visualizer follows the real sound: Rust listens to the speakers (see src-tauri/src/viz.rs).
+// Rust listens to the speakers for the visualizer and to hear when a song goes quiet (Auto DJ).
+const needSpeakers = () => !!(state.viz || state.djMode);
 function listenToSpeakers(on) {
   if (!tauri) return;
   if (!on) { tauri.invoke("viz_stop").catch(() => {}); return; }
@@ -1966,6 +1931,7 @@ function listenToSpeakers(on) {
 function listenToPlayer() {
   if (!tauriEvents) return;
   tauriEvents.listen("viz-levels", ({ payload }) => Viz.feed(payload));
+  tauriEvents.listen("song-quiet", onSongQuiet);
   tauriEvents.listen("player", ({ payload: ev }) => {
     const cur = state.current;
     if (!cur || !cur.uri || (ev.uri && ev.uri !== cur.uri)) return;
@@ -2088,11 +2054,11 @@ async function start() {
     tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
     tauri.invoke("rec_disliked").then((list) => list.forEach((d) => real.disliked.add(d.mix_artist + "|" + d.track_id))).catch(() => {});
     listenToPlayer();
-    if (state.viz) listenToSpeakers(true);
+    if (needSpeakers()) listenToSpeakers(true);
     // log in silently if this computer logged in before
     tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
   }
-  if (route().name === "dj") replan();
+  if (!DJ_SOON && route().name === "dj") replan();
   syncPlayer();
   render();
 }

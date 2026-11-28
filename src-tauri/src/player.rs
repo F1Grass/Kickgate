@@ -480,6 +480,11 @@ const WEB_LOGIN_SCOPES: &[&str] = &[
     "user-follow-modify",
 ];
 
+/// The web player token, for Spotify Web API calls made from Rust.
+pub(crate) async fn web_access_token(app: &AppHandle) -> Result<String, String> {
+    Ok(oauth_web_token(app).await?.access_token)
+}
+
 #[tauri::command]
 pub async fn web_token(app: AppHandle) -> Result<WebToken, String> {
     oauth_web_token(&app).await
@@ -522,19 +527,19 @@ pub fn set_normalize(app: AppHandle, on: bool) -> Result<(), String> {
 /// A song suggested by Spotify's radio, with what the UI needs to show and play it.
 #[derive(Serialize)]
 pub struct RadioSong {
-    uri: String,
-    id: String,
-    name: String,
-    artists: Vec<RadioArtist>,
-    album: String,
-    duration_ms: u32,
-    cover_url: Option<String>,
+    pub(crate) uri: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) artists: Vec<RadioArtist>,
+    pub(crate) album: String,
+    pub(crate) duration_ms: u32,
+    pub(crate) cover_url: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct RadioArtist {
-    id: String,
-    name: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
 }
 
 fn collect_track_uris(v: &serde_json::Value, out: &mut Vec<String>) {
