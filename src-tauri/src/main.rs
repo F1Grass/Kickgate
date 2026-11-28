@@ -26,6 +26,12 @@ fn app_info() -> AppInfo {
     }
 }
 
+/// Spotify artist IDs on the community AI blocklist, used to hide search results.
+#[tauri::command]
+fn blocked_artist_ids() -> Vec<String> {
+    Blocklist::from_toml(BLOCKLIST).unwrap_or_default().ids()
+}
+
 #[derive(Serialize)]
 struct MixPlan {
     /// Track IDs in mix order.
@@ -55,6 +61,7 @@ fn main() {
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            blocked_artist_ids,
             plan_mix,
             player::spotify_login,
             player::spotify_restore,
