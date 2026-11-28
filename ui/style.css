@@ -333,3 +333,11 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 @media (prefers-reduced-motion: reduce) {
   .aurora i, .eq i { animation: none !important; }
 }
+
+/* search history */
+.history-chip { height: 30px; padding: 0 4px 0 12px; font-size: 13px; color: var(--text); }
+.history-chip button { background: none; border: 0; padding: 0; cursor: pointer; }
+.history-chip .link { color: inherit; font: inherit; padding-right: 4px; }
+.history-chip .x { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--text-2); }
+.history-chip .x:hover { background: var(--surface-3); color: var(--text); }
+.history-chip .x .i, .tile .icon-btn .i { width: 14px; height: 14px; }
