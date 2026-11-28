@@ -744,7 +744,7 @@ const views = {
         <div style="min-width:0">
           <div class="eyebrow">Playlist</div>
           <h1>${esc(p.name)}</h1>
-          <div class="pl-meta"><span>${esc(p.owner)}</span><span class="dot"></span><span>${shown.length} songs</span><span class="dot"></span><span>${mins} min</span>
+          <div class="pl-meta"><span>${esc(p.owner)}</span><span class="dot"></span><span>${p.locked ? p.total : shown.length} songs</span>${p.locked ? "" : `<span class="dot"></span><span>${mins} min</span>`}
             ${bpms.length ? `<span class="dot"></span><span>${Math.round(Math.min(...bpms))}–${Math.round(Math.max(...bpms))} BPM</span>` : ""}</div>
         </div>
       </div>
