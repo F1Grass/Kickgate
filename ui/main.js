@@ -36,7 +36,7 @@ const state = {
   history: [],
   shuffle: false,
   repeat: false,
-  djMode: false, // Auto DJ: every playlist plays as a DJ mix (reordered + blended)
+  djMode: false, // Auto DJ: every playlist plays in DJ order (tempo, key, energy)
   hideAi: true,
   strict: false,
   liked: new Set(),
@@ -54,12 +54,11 @@ const state = {
   playerPos: "side", // "side" panel or "bottom" bar
   queueView: "open", // queue in the side panel: "open", "big" (fills the panel) or "closed"
   queuePop: false, // queue pop-up above the bottom bar
-  crossfade: 0, // seconds of fade between songs, 0 = off (like Spotify's Crossfade setting)
 };
 
 // Settings you choose are remembered on this computer.
 const SETTINGS_KEY = "kickgate-settings";
-const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos", "queueView", "crossfade"];
+const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos", "queueView"];
 try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(Store.get(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
 // What was playing (song, place in it, what comes next and where it came from)
 // is remembered, so Kickgate opens ready to carry on where you stopped.
@@ -968,7 +967,6 @@ const views = {
     const bpms = known.map((t) => t.features.bpm);
     const totalMin = mix ? Math.round(mix.order.reduce((s, t) => s + (t.duration_ms || 0), 0) / 60000) : 0;
     const rows = mix ? mix.order.map((t, i) => {
-      const tr = mix.transitions[i];
       const f = t.features;
       return `
         <li>
@@ -977,13 +975,12 @@ const views = {
             <div style="min-width:0"><div class="tname" style="font-weight:600">${esc(t.name)}</div><div class="faint" style="font-size:12px">${esc(artistNames(t))}</div></div>
             <div class="chips">${f ? `<span class="chip num">${Math.round(f.bpm)} BPM</span>${f.key ? `<span class="chip">${keyName(f.key)}</span>` : ""}` : `<span class="chip faint">no tempo yet</span>`}</div>
           </div>
-          ${tr && tr.to_id === (mix.order[i + 1] || {}).id ? `<div class="blend">${icon("blend")}${tr.crossfade_secs.toFixed(0)}s blend</div>` : ""}
         </li>`;
     }).join("") : "";
     return `
       <div class="page-head">
         <div><div class="eyebrow">DJ Mix</div><h1>${esc(source ? source.name : "DJ Mix")}</h1>
-        <p class="lede">Reordered so every song flows into the next by tempo, key and energy, then blended.</p></div>
+        <p class="lede">Reordered so every song flows into the next by tempo, key and energy.</p></div>
         <div class="toolbar" style="margin:0">
           <button class="btn primary" data-action="play-mix" ${mix && mix.order.length ? "" : "disabled"}>${icon("play")}Play mix</button>
         </div>
@@ -998,10 +995,10 @@ const views = {
           <select id="mix-source">${options}</select>
           ${known.length > 1 ? `<label class="field">Energy across the mix</label>${energySvg(known)}` : ""}
           <div class="setting" style="border:0;padding-bottom:0">
-            <div><div class="s-title">Auto DJ</div><div class="s-desc">Play every playlist like this: reordered and blended.</div></div>
+            <div><div class="s-title">Auto DJ</div><div class="s-desc">Play every playlist in this order.</div></div>
             <label class="switch"><input type="checkbox" data-setting="djMode" ${state.djMode ? "checked" : ""}><span></span></label>
           </div>
-          <p class="dj-note">Tempo and key come from ReccoBeats and Deezer (open music data). Spotify's player plays one song at a time, so blends fade one song out and the next in.</p>
+          <p class="dj-note">Tempo and key come from ReccoBeats and Deezer (open music data). Songs from Spotify play one after another without blending: Spotify's rules don't allow apps to mix or overlap their songs. Real mixing is coming for your own music files.</p>
         </div>
       </div>`;
   },
@@ -1081,12 +1078,7 @@ function settingsPlayback() {
     </div>
     <div class="group-title">DJ</div>
     <div class="group">
-      <div class="setting">
-        <div><div class="s-title">Crossfade <span class="chip num" id="xfade-val">${state.crossfade ? state.crossfade + " s" : "Off"}</span></div>
-          <div class="s-desc">Fade each song into the next, like Spotify's Crossfade. Kickgate also skips the silence at the end of songs.</div></div>
-        <input type="range" id="crossfade" min="0" max="12" step="1" value="${state.crossfade}" style="--p:${(state.crossfade / 12) * 100}%;max-width:180px" aria-label="Crossfade seconds">
-      </div>
-      ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered to flow, then blended with matched tempo. Same as the Auto DJ button in the player.")}
+      ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered so tempo, key and energy flow, and silent endings are skipped. Same as the Auto DJ button in the player.")}
     </div>
 `;
 }
@@ -1127,13 +1119,6 @@ function settingsAppearance() {
 }
 
 // ---------- the player panel on the right ----------
-function blendFor(a, b) {
-  const fa = a.features, fb = b.features;
-  const keyDist = keyDistance;
-  const bpmDist = Math.min(...[fb.bpm, fb.bpm * 2, fb.bpm / 2].map((c) => Math.abs(fa.bpm - c) / fa.bpm * 100));
-  const cost = bpmDist + keyDist(fa.key, fb.key) * 4 + Math.abs(fa.energy - fb.energy) * 20;
-  return Math.min(12, Math.max(4, 12 - cost / 4));
-}
 
 function renderStage() {
   const t = state.current;
@@ -1186,9 +1171,7 @@ function renderStage() {
           <button class="icon-btn q-pop-only" data-action="q-pop" title="Close" aria-label="Close the queue">${icon("x")}</button></span></div>
       ${state.radio && state.radio.source ? `<div class="faint" style="font-size:11px;margin:-4px 0 6px">Picked by Kickgate from ${esc(state.radio.source)}</div>` : ""}
       <ol>${queue.length ? queue.map((q, i) => {
-        const prev = i === 0 ? t : queue[i - 1];
-        return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
-          <li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
+        return `<li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "bars");
@@ -1467,57 +1450,16 @@ async function replan() {
   render();
 }
 
-// Auto DJ blends: Spotify's player plays one song at a time, so a blend is the
-// end of a song fading out and the next one fading in (no overlap is possible).
-const dj = { fading: false, timer: 0 };
-function setDjPlan(transitions) {
-  state.djPlan = Object.fromEntries((transitions || []).map((t) => [t.from_id, t.crossfade_secs]));
-}
-function rampVolume(from, to, ms, done, shape = "line") {
-  clearInterval(dj.timer);
-  const start = performance.now();
-  dj.timer = setInterval(() => {
-    const x = ms > 0 ? Math.min(1, (performance.now() - start) / ms) : 1;
-    // equal-power curves sound smoother than straight lines
-    const k = shape === "out" ? 1 - Math.cos((x * Math.PI) / 2) : shape === "in" ? Math.sin((x * Math.PI) / 2) : x;
-    if (tauri && real.account) engine.volume(Math.max(0, from + (to - from) * k) / 100);
-    if (x >= 1) { clearInterval(dj.timer); if (done) done(); }
-  }, 60);
-}
-// How long the change into the next song takes: the Crossfade setting, or in a
-// DJ mix the blend Rust planned for these two songs.
-function fadeSecs(t) {
-  if (state.crossfade > 0) return state.crossfade;
-  return (state.djPlan && state.djPlan[t.id]) || 0;
-}
-const canBlend = (t) => t && t.uri && state.playing && !state.context && !dj.fading && state.queue.length && !state.repeat;
-// Spotify's player plays one song at a time, so a blend is: the end of the song
-// fades out (an equal-power curve, so it never sounds like a sudden drop), the
-// next song starts quietly and rises quickly.
-function blendNext(outMs) {
-  const t = state.current, secs = fadeSecs(t), vol = state.volume;
-  dj.fading = true;
-  rampVolume(vol, 0, Math.max(0, outMs), () => {
-    next(true);
-    rampVolume(0, vol, Math.min(2500, Math.max(600, secs * 300)), () => { dj.fading = false; }, "in");
-  }, "out");
-}
-function djTick() {
-  const t = state.current;
-  if (!canBlend(t)) return;
-  const secs = fadeSecs(t);
-  if (!secs) return;
-  const out = Math.min(8, secs * 0.65) * 1000;
-  if (t.duration_ms - state.position > out) return;
-  blendNext(out - 200);
-}
-// Rust heard the song go silent (a quiet ending): skip the silence and move on.
+// Auto DJ: songs from Spotify play one after another, never blended or
+// overlapped (Spotify's Developer Policy forbids apps to mix their songs).
+// What Auto DJ does: the order (tempo, key, energy) and skipping a silent ending.
+// Rust heard the song go silent near its end: move on instead of playing silence.
 function onSongQuiet() {
   const t = state.current;
-  if (!canBlend(t) || !fadeSecs(t)) return;
+  if (!state.djMode || !t || !t.uri || !state.playing || state.context || state.repeat || !state.queue.length) return;
   if (t.duration_ms - state.position > 30000) return; // a quiet bit in the middle, not the end
   console.info("[Kickgate] song went quiet, skipping its silent ending");
-  blendNext(0);
+  next(true);
 }
 
 // ---------- playback (simulated until librespot is wired up) ----------
@@ -1527,7 +1469,6 @@ function playTrack(t, upcoming = []) {
   state.radio = null;
   state.context = null;
   state.from = "";
-  state.djPlan = null;
   real.resume = false;
   if (t.uri) { WebPlayer.unlock(); engine.play(t.uri); }
   if (state.current && state.current !== t) state.history.push(state.current);
@@ -1684,7 +1625,6 @@ async function playList(list, startIndex = 0, forceDj = false) {
     } else if (forceDj) toast("Not enough tempo data for these songs yet, playing normally");
   }
   playTrack(vis[startIndex], vis.slice(startIndex + 1));
-  if (plan) setDjPlan(plan.transitions);
 }
 function next(auto = false) {
   if (!state.current) return;
@@ -1744,7 +1684,6 @@ function togglePlay() {
 
 setInterval(() => {
   trackListen();
-  djTick();
   if (!state.playing || !state.current) return;
   if (listen.t === state.current) listen.played += 1000;
   state.position += 1000;
@@ -1843,8 +1782,8 @@ document.addEventListener("click", (e) => {
     case "shuffle-list": state.shuffle = true; withTracks(id, (t) => playList(t)); toast("Shuffle on"); break;
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
     case "open-dj": e.preventDefault(); state.mixSource = id; state.mix = null; if (route().name === "dj") replan(); else location.hash = "#/dj"; break;
-    case "play-mix": if (state.mix && state.mix.order.length) { playTrack(state.mix.order[0], state.mix.order.slice(1)); setDjPlan(state.mix.transitions); state.from = "DJ mix"; renderStage(); toast("Playing DJ mix"); } break;
-    case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); setDjPlan(state.mix.transitions); state.from = "DJ mix"; renderStage(); } break;
+    case "play-mix": if (state.mix && state.mix.order.length) { playTrack(state.mix.order[0], state.mix.order.slice(1)); state.from = "DJ mix"; renderStage(); toast("Playing DJ mix"); } break;
+    case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); state.from = "DJ mix"; renderStage(); } break;
     case "replan": replan(); break;
     case "home-filter": state.homeFilter = id; render(); break;
     case "like": toggleLike(id); break;
@@ -1922,7 +1861,6 @@ document.addEventListener("change", (e) => {
     syncPlayer();
     render();
   }
-  if (e.target.id === "crossfade") { saveSettings(); listenToSpeakers(needSpeakers()); }
   if (e.target.id === "mix-source") { state.mixSource = e.target.value; replan(); }
   if ((e.target.id === "seek" || e.target.id === "np-seek") && state.current && state.current.uri) engine.seek(state.position);
 });
@@ -1975,8 +1913,8 @@ async function login() {
 
 // Events from the Rust player keep the interface in sync with what you actually hear.
 // The visualizer follows the real sound: Rust listens to the speakers (see src-tauri/src/viz.rs).
-// Rust listens to the speakers for the visualizer and to hear when a song goes quiet (blends).
-const needSpeakers = () => !!(state.viz || state.djMode || state.crossfade > 0);
+// Rust listens to the speakers for the visualizer and to hear when a song goes quiet (Auto DJ).
+const needSpeakers = () => !!(state.viz || state.djMode);
 function listenToSpeakers(on) {
   if (!tauri) return;
   if (!on) { tauri.invoke("viz_stop").catch(() => {}); return; }
