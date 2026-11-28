@@ -1,28 +1,828 @@
-// Talks to the Rust side via Tauri commands defined in src-tauri/src/main.rs.
-const { invoke } = window.__TAURI__.core;
+// Kickgate interface. Uses example data from mock.js for now.
+// Inside the app, Rust functions are called through Tauri; opened in a normal
+// browser (for quick UI work), a JavaScript fallback is used instead.
 
-async function showInfo() {
-  const info = await invoke("app_info");
-  document.getElementById("info").textContent =
-    `v${info.version} · ${info.blocked_artists} AI artists blocked`;
+const M = window.MOCK;
+const tauri = window.__TAURI__ ? window.__TAURI__.core : null;
+const tauriEvents = window.__TAURI__ ? window.__TAURI__.event : null;
+
+// Real Spotify playback (librespot, in src-tauri/src/player.rs). Only available inside the app.
+const real = { account: null, loggingIn: false, testing: false, recent: [] };
+async function call(cmd, args) {
+  try { return await tauri.invoke(cmd, args); }
+  catch (err) { toast(String(err)); throw err; }
 }
 
-async function showDemoMix() {
-  const mix = await invoke("demo_mix");
-  const list = document.getElementById("order");
-  list.innerHTML = "";
-  mix.order.forEach((name, i) => {
-    const li = document.createElement("li");
-    li.textContent = name;
-    const t = mix.transitions[i];
-    if (t) {
-      const small = document.createElement("small");
-      small.textContent = `→ blend ${t.crossfade_secs.toFixed(1)}s, tempo ×${t.tempo_ratio.toFixed(3)}`;
-      li.appendChild(small);
+const state = {
+  current: M.recent[0],
+  playing: false,
+  position: 0, // ms
+  volume: 70,
+  queue: M.recent.slice(1),
+  history: [],
+  shuffle: false,
+  repeat: false,
+  djMode: false, // Auto DJ: every playlist plays as a DJ mix (reordered + blended)
+  hideAi: true,
+  strict: false,
+  liked: new Set(["t1", "t4", "t8"]),
+  allowlist: new Set(),
+  mix: null,
+  mixSource: "p1",
+  clientId: "",
+  blur: true,
+  tint: true,
+  viz: true,
+  homeFilter: "all",
+  search: "",
+};
+
+// ---------- helpers ----------
+const $ = (sel) => document.querySelector(sel);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const artistNames = (t) => t.artists.map((a) => a.name).join(", ");
+const keyName = (k) => `${k.number}${k.major ? "B" : "A"}`;
+const playlistById = (id) => (id === "liked" ? likedPlaylist() : M.playlists.find((p) => p.id === id));
+const likedPlaylist = () => ({ id: "liked", name: "Liked Songs", owner: "You", tracks: M.tracks.filter((t) => state.liked.has(t.id)) });
+
+function hash(str) { let h = 2166136261; for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function hue(str) { return hash(str) % 360; }
+function rng(seed) { let a = hash(seed); return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// ---------- icons (hand-drawn 24px line set) ----------
+const ICONS = {
+  home: '<path d="M3.5 10.5 12 4l8.5 6.5V19a1 1 0 0 1-1 1H15v-5.5H9V20H4.5a1 1 0 0 1-1-1z"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+  library: '<path d="M5 4v16M10 4v16M14.5 4.5l5 15"/>',
+  disc: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  play: '<path class="f" d="M7.5 5.2v13.6a.8.8 0 0 0 1.2.7l11-6.8a.8.8 0 0 0 0-1.4l-11-6.8a.8.8 0 0 0-1.2.7z"/>',
+  pause: '<rect class="f" x="6" y="5" width="4" height="14" rx="1"/><rect class="f" x="14" y="5" width="4" height="14" rx="1"/>',
+  next: '<path class="f" d="M5.5 6.1v11.8a.7.7 0 0 0 1.1.6l8.6-5.9a.7.7 0 0 0 0-1.2L6.6 5.5a.7.7 0 0 0-1.1.6z"/><path d="M18.5 5.5v13"/>',
+  prev: '<path class="f" d="M18.5 6.1v11.8a.7.7 0 0 1-1.1.6l-8.6-5.9a.7.7 0 0 1 0-1.2l8.6-5.9a.7.7 0 0 1 1.1.6z"/><path d="M5.5 5.5v13"/>',
+  shuffle: '<path d="M16 4h4v4M4 19 20 4M20 16v4h-4M14.5 14.5 20 20M4 5l5 5"/>',
+  repeat: '<path d="M17 3l3 3-3 3"/><path d="M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3"/><path d="M20 13v2a3 3 0 0 1-3 3H4"/>',
+  heart: '<path d="M12 19.5s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7.5 2.5c0 5.4-7.5 10-7.5 10z"/>',
+  heartFill: '<path class="f" d="M12 19.5s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7.5 2.5c0 5.4-7.5 10-7.5 10z"/>',
+  shield: '<path d="M12 3.5 5 6v5.5c0 4.4 3 7.6 7 9 4-1.4 7-4.6 7-9V6z"/><path d="m9.2 12 2 2 3.8-4"/>',
+  volume: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  blend: '<path d="M3 12c2.5 0 3-5 6-5s3.5 10 6 10 3.5-5 6-5"/>',
+  user: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  palette: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7h2.2a3.7 3.7 0 0 0 3.7-3.7c0-4-3.8-7.3-8.5-7.3z"/><circle cx="7.8" cy="11" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="8" r="1"/>',
+  speaker: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7.5h.01"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+};
+function icon(name, extra = "") {
+  const body = ICONS[name] || "";
+  const filled = body.includes('class="f"');
+  return `<svg class="i ${extra}" viewBox="0 0 24 24" aria-hidden="true">${filled ? body.replace(/class="f"/g, 'fill="currentColor" stroke="none"') : body}</svg>`;
+}
+
+// ---------- generated cover art ----------
+// Until real album art loads from Spotify, every song/playlist gets its own
+// abstract artwork generated from its ID, so the same item always looks the same.
+function art(seed) {
+  const r = rng(seed);
+  const h = hue(seed);
+  const bg = `hsl(${h} 38% ${14 + r() * 8}%)`;
+  const a = `hsl(${(h + 25) % 360} 72% ${55 + r() * 10}%)`;
+  const b = `hsl(${(h + 320) % 360} 60% ${42 + r() * 10}%)`;
+  const c = `hsl(${(h + 40) % 360} 80% 88%)`;
+  const kind = hash(seed + "k") % 6;
+  let s = `<rect width="100" height="100" fill="${bg}"/>`;
+  if (kind === 0) { // concentric rings
+    const cx = 25 + r() * 50, cy = 25 + r() * 50;
+    for (let i = 6; i > 0; i--) s += `<circle cx="${cx}" cy="${cy}" r="${i * 13}" fill="${i % 2 ? a : bg}" opacity="${0.35 + i * 0.08}"/>`;
+  } else if (kind === 1) { // diagonal stripes
+    s += `<g transform="rotate(${-30 - r() * 30} 50 50)">`;
+    for (let i = -60; i < 160; i += 14) s += `<rect x="${i}" y="-50" width="${5 + r() * 5}" height="200" fill="${i % 28 ? a : b}"/>`;
+    s += `</g>`;
+  } else if (kind === 2) { // sun over horizon
+    const y = 55 + r() * 15;
+    s += `<circle cx="${35 + r() * 30}" cy="${y}" r="${22 + r() * 8}" fill="${a}"/><rect y="${y}" width="100" height="${100 - y}" fill="${b}"/>`;
+    for (let i = 0; i < 4; i++) s += `<rect y="${y + 6 + i * 8}" width="100" height="${1.5 + i}" fill="${bg}" opacity=".6"/>`;
+  } else if (kind === 3) { // dot grid
+    for (let x = 0; x < 6; x++) for (let y = 0; y < 6; y++) {
+      const v = r();
+      s += `<circle cx="${10 + x * 16}" cy="${10 + y * 16}" r="${2 + v * 6}" fill="${v > 0.7 ? c : v > 0.35 ? a : b}"/>`;
     }
-    list.appendChild(li);
+  } else if (kind === 4) { // waves
+    for (let i = 0; i < 7; i++) {
+      const y = 15 + i * 12, amp = 6 + r() * 8;
+      s += `<path d="M-5 ${y} Q20 ${y - amp} 45 ${y} T95 ${y} T145 ${y}" stroke="${i % 2 ? a : c}" stroke-width="${3 + r() * 3}" fill="none" opacity=".9"/>`;
+    }
+  } else { // blocks
+    const x = 30 + r() * 40, y = 30 + r() * 40;
+    s += `<rect width="${x}" height="${y}" fill="${a}"/><rect x="${x + 3}" y="${y + 3}" width="${97 - x}" height="${97 - y}" fill="${b}"/><circle cx="${x + (100 - x) / 2}" cy="${y / 2}" r="${Math.min(100 - x, y) / 3}" fill="${c}"/>`;
+  }
+  return `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${s}</svg>`;
+}
+const cover = (seed) => `<div class="cover">${art(seed)}</div>`;
+// Real Spotify songs have real artwork; example songs get generated art.
+const coverFor = (t) => (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
+
+// ---------- AI filter ----------
+function aiStatus(t) {
+  if (t.artists.some((a) => state.allowlist.has(a.id))) return null;
+  return t.ai;
+}
+function isHidden(t) {
+  if (!state.hideAi) return false;
+  const s = aiStatus(t);
+  return s === "blocked" || (s === "suspicious" && state.strict);
+}
+const visible = (list) => list.filter((t) => !isHidden(t));
+
+function toast(msg) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (el.hidden = true), 2400);
+}
+
+// ---------- shared pieces ----------
+function sectionHead(title, right = "") {
+  return `<div class="section-head"><h2>${title}</h2>${right}</div>`;
+}
+
+function playlistCard(p) {
+  const n = visible(p.tracks).length;
+  return `
+    <div class="card" data-action="open-playlist" data-id="${p.id}">
+      <div class="art">${cover(p.id)}
+        <div class="actions">
+          <button class="dj" data-action="dj-play" data-id="${p.id}" title="Play as DJ mix" aria-label="Play ${esc(p.name)} as DJ mix">${icon("blend")}</button>
+          <button class="round-play" data-action="play-list" data-id="${p.id}" title="Play" aria-label="Play ${esc(p.name)}">${icon("play")}</button>
+        </div>
+      </div>
+      <div class="name">${esc(p.name)}</div>
+      <div class="sub">${esc(p.owner)} · ${n} songs</div>
+    </div>`;
+}
+
+function quickTile(t) {
+  const playing = state.current && state.current.id === t.id;
+  return `
+    <div class="tile ${playing ? "playing" : ""}" data-action="${t.uri ? "play-real" : "play-track"}" data-id="${t.id}">
+      ${coverFor(t)}
+      <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${esc(artistNames(t))}</div></div>
+      <button class="round-play play" aria-label="Play">${icon(playing && state.playing ? "pause" : "play")}</button>
+    </div>`;
+}
+
+function trackTable(list, contextId = "") {
+  if (!list.length) return `<p class="empty">No songs here yet.</p>`;
+  return `
+    <table class="tracks">
+      <thead><tr>
+        <th class="idx">#</th><th>Title</th><th class="col-album">Album</th>
+        <th class="col-num">BPM</th><th class="col-num col-hide-sm">Key</th><th></th><th class="col-num">Time</th>
+      </tr></thead>
+      <tbody>${list.map((t, i) => {
+        const ai = aiStatus(t);
+        const playing = state.current && state.current.id === t.id;
+        const liked = state.liked.has(t.id);
+        return `
+          <tr class="${playing ? "playing" : ""} ${ai ? "ai" : ""}" data-action="play-track" data-id="${t.id}" data-context="${contextId}">
+            <td class="idx">${playing ? `<span class="eq"><i></i><i></i><i></i></span>` : `<span class="n">${i + 1}</span><span class="playbtn">${icon("play")}</span>`}</td>
+            <td><div class="title-cell">${cover(t.id)}<div style="min-width:0">
+              <div class="tname">${esc(t.name)} ${ai === "blocked" ? `<span class="chip bad">AI</span>` : ai === "suspicious" ? `<span class="chip warn">Maybe AI</span>` : ""}</div>
+              <div class="tartist">${esc(artistNames(t))}</div></div></div></td>
+            <td class="col-dim col-album">${esc(t.album)}</td>
+            <td class="col-num">${Math.round(t.features.bpm)}</td>
+            <td class="col-num col-hide-sm">${keyName(t.features.key)}</td>
+            <td style="width:44px"><button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
+            <td class="col-num" style="width:64px">${fmt(t.duration_ms)}</td>
+          </tr>`;
+      }).join("")}</tbody>
+    </table>`;
+}
+
+function sparkline(values) {
+  const w = 160, h = 28, max = Math.max(...values), min = Math.min(...values);
+  const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - 3 - ((v - min) / (max - min || 1)) * (h - 6)}`).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function energySvg(order) {
+  const w = 264, h = 96, pad = 6;
+  const pts = order.map((t, i) => [pad + (i / Math.max(1, order.length - 1)) * (w - pad * 2), h - pad - t.features.energy * (h - pad * 2)]);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+  return `
+    <svg class="energy" viewBox="0 0 ${w} ${h}" role="img" aria-label="Energy across the mix">
+      ${[0.25, 0.5, 0.75].map((g) => `<line x1="0" x2="${w}" y1="${h * g}" y2="${h * g}" stroke="var(--line)"/>`).join("")}
+      <path d="${line} L${pts[pts.length - 1][0]},${h} L${pts[0][0]},${h} Z" fill="var(--accent-soft)"/>
+      <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+      ${pts.map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.5"/>`).join("")}
+    </svg>`;
+}
+
+// "Paste a Spotify link and play it": the first real-playback test.
+function testCard() {
+  const inApp = !!tauri;
+  const status = !inApp
+    ? `Real playback works only inside the app. Run <code>cargo tauri dev</code>, this page is the browser preview.`
+    : real.account ? `Logged in as <b>${esc(real.account.username)}</b> · Premium` : `Log in first, then paste a song link.`;
+  return `
+    <div class="banner" style="display:block;padding:16px 18px;margin-bottom:24px;background:var(--accent-soft)">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">${icon("speaker")}<b style="color:var(--text)">Test real Spotify playback</b><span class="spacer" style="flex:1"></span>
+        ${inApp && !real.account ? `<button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button>` : ""}</div>
+      <div class="muted" style="font-size:13px;margin-bottom:10px">${status}</div>
+      <form id="test-form" style="display:flex;gap:8px">
+        <input class="input" id="test-link" placeholder="Paste a Spotify song link, e.g. https://open.spotify.com/track/…" ${inApp && real.account ? "" : "disabled"}>
+        <button class="btn primary" type="submit" ${inApp && real.account && !real.testing ? "" : "disabled"}>${icon("play")}${real.testing ? "Loading…" : "Play"}</button>
+      </form>
+      ${real.recent.length ? `<div class="quick" style="margin-top:12px">${real.recent.map(quickTile).join("")}</div>` : ""}
+    </div>`;
+}
+
+// ---------- views ----------
+const views = {
+  home() {
+    const hour = new Date().getHours();
+    const greet = hour < 5 ? "Good night" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+    const blocked = M.tracks.filter((t) => t.ai === "blocked").length;
+    const liked = M.tracks.filter((t) => state.liked.has(t.id));
+    const avgBpm = Math.round(liked.reduce((s, t) => s + t.features.bpm, 0) / Math.max(1, liked.length));
+    const f = state.homeFilter;
+    const chip = (id, label) => `<button class="filter-chip ${f === id ? "active" : ""}" data-action="home-filter" data-id="${id}">${label}</button>`;
+    return `
+      <div class="page-head">
+        <div><div class="eyebrow">${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</div>
+        <h1>${greet}, ${esc(M.user.name)}</h1></div>
+        <div class="chips">${chip("all", "All")}${chip("playlists", "Playlists")}${chip("dj", "DJ mixes")}</div>
+      </div>
+      ${testCard()}
+      ${f !== "dj" ? `<div class="quick">${M.recent.map(quickTile).join("")}</div>` : ""}
+      ${f === "all" ? `
+      <div class="section">${sectionHead("Your week", `<span class="meta">Mon – today</span>`)}
+        <div class="stats">
+          <div class="stat"><div class="label">Listening time</div><div class="value">6.9<small>hours</small></div>${sparkline([32, 58, 41, 77, 64, 90, 52])}</div>
+          <div class="stat"><div class="label">AI songs blocked</div><div class="value">${blocked}<small>songs</small></div>${sparkline([0, 1, 0, 0, 1, 0, 0])}</div>
+          <div class="stat"><div class="label">Average tempo</div><div class="value">${avgBpm}<small>BPM</small></div>${sparkline([112, 118, 124, 120, 126, 122, 119])}</div>
+          <div class="stat"><div class="label">Top artist</div><div class="value" style="font-size:20px;margin-top:7px">Nova Lights</div>${sparkline([3, 5, 4, 8, 6, 9, 7])}</div>
+        </div>
+      </div>` : ""}
+      ${f !== "dj" ? `<div class="section">${sectionHead("Made for you", `<a href="#/library">Show all</a>`)}<div class="cards">${M.playlists.map(playlistCard).join("")}</div></div>` : ""}
+      ${f !== "playlists" ? `<div class="section">${sectionHead("DJ mixes", `<span class="meta">Blended by tempo, key and energy</span>`)}
+        <div class="cards">${M.playlists.slice(0, 4).map((p) => `
+          <div class="card" data-action="open-dj" data-id="${p.id}">
+            <div class="art">${cover(p.id + "-mix")}
+              <div class="actions"><button class="round-play" data-action="dj-play" data-id="${p.id}" aria-label="Play ${esc(p.name)} DJ mix">${icon("play")}</button></div>
+            </div>
+            <div class="name">${esc(p.name)} mix</div>
+            <div class="sub">${visible(p.tracks).length} songs, seamless</div>
+          </div>`).join("")}</div></div>` : ""}`;
+  },
+
+  search() {
+    const q = state.search.trim().toLowerCase();
+    if (!q) {
+      const genres = ["Pop", "Hip-Hop", "Electronic", "Rock", "Chill", "Focus", "Workout", "Indie", "Balkan", "Jazz", "Party", "Sleep"];
+      return `
+        <div class="page-head"><div><h1>Browse</h1><p class="lede">Type in the search bar above. AI songs never show up in results.</p></div></div>
+        <div class="genres">${genres.map((g) => `<div class="genre">${cover("genre-" + g)}<span>${g}</span></div>`).join("")}</div>`;
+    }
+    const match = (t) => (t.name + " " + artistNames(t) + " " + t.album).toLowerCase().includes(q);
+    const found = visible(M.tracks).filter(match);
+    const hiddenCount = M.tracks.filter((t) => isHidden(t) && match(t)).length;
+    const lists = M.playlists.filter((p) => p.name.toLowerCase().includes(q));
+    return `
+      <div class="page-head"><div><div class="eyebrow">Search</div><h1>Results for “${esc(state.search)}”</h1></div></div>
+      ${hiddenCount ? `<div class="banner">${icon("shield")}${hiddenCount} AI result${hiddenCount > 1 ? "s" : ""} hidden by the AI filter<span class="spacer"></span><a class="link" href="#/settings/ai">Manage</a></div>` : ""}
+      ${lists.length ? `<div class="section" style="margin-top:0">${sectionHead("Playlists")}<div class="cards">${lists.map(playlistCard).join("")}</div></div>` : ""}
+      <div class="section" ${lists.length ? "" : 'style="margin-top:0"'}>${sectionHead("Songs", `<span class="meta">${found.length} found</span>`)}
+        ${found.length ? trackTable(found) : `<p class="empty">No songs match “${esc(state.search)}”.</p>`}
+      </div>`;
+  },
+
+  library() {
+    const liked = likedPlaylist();
+    const total = M.playlists.reduce((s, p) => s + visible(p.tracks).length, 0);
+    return `
+      <div class="page-head">
+        <div><h1>Library</h1><p class="lede">${M.playlists.length + 1} playlists · ${total} songs · ${liked.tracks.length} liked</p></div>
+      </div>
+      <div class="cards">${[liked, ...M.playlists].map(playlistCard).join("")}</div>`;
+  },
+
+  playlist(id) {
+    const p = playlistById(id);
+    if (!p) return `<p class="empty">Playlist not found.</p>`;
+    const shown = visible(p.tracks);
+    const hidden = p.tracks.length - shown.length;
+    const mins = Math.round(shown.reduce((s, t) => s + t.duration_ms, 0) / 60000);
+    const bpms = shown.map((t) => t.features.bpm);
+    return `
+      <div class="pl-head">
+        ${cover(p.id)}
+        <div style="min-width:0">
+          <div class="eyebrow">Playlist</div>
+          <h1>${esc(p.name)}</h1>
+          <div class="pl-meta"><span>${esc(p.owner)}</span><span class="dot"></span><span>${shown.length} songs</span><span class="dot"></span><span>${mins} min</span>
+            ${bpms.length ? `<span class="dot"></span><span>${Math.round(Math.min(...bpms))}–${Math.round(Math.max(...bpms))} BPM</span>` : ""}</div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button>
+        <button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>
+        <button class="icon-btn" data-action="shuffle-list" data-id="${p.id}" title="Shuffle play" aria-label="Shuffle play">${icon("shuffle")}</button>
+        <span class="spacer"></span>
+        <a class="btn" href="#/dj" data-action="open-dj" data-id="${p.id}">See the mix</a>
+      </div>
+      ${hidden ? `<div class="banner">${icon("shield")}${hidden} AI song${hidden > 1 ? "s" : ""} hidden from this playlist<span class="spacer"></span><button class="link" data-action="show-ai">Show</button></div>` : ""}
+      ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
+      ${trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
+  },
+
+  dj() {
+    const source = playlistById(state.mixSource);
+    const mix = state.mix;
+    const options = M.playlists.map((p) => `<option value="${p.id}" ${p.id === state.mixSource ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+    const totalMin = mix ? Math.round(mix.order.reduce((s, t) => s + t.duration_ms, 0) / 60000) : 0;
+    const rows = mix ? mix.order.map((t, i) => {
+      const tr = mix.transitions[i];
+      const f = t.features;
+      return `
+        <li>
+          <div class="mix-row" data-action="play-mix-from" data-index="${i}">
+            <span class="n">${i + 1}</span>${cover(t.id)}
+            <div style="min-width:0"><div class="tname" style="font-weight:600">${esc(t.name)}</div><div class="faint" style="font-size:12px">${esc(artistNames(t))}</div></div>
+            <div class="chips"><span class="chip num">${Math.round(f.bpm)} BPM</span><span class="chip">${keyName(f.key)}</span><span class="chip num">E ${Math.round(f.energy * 100)}</span></div>
+          </div>
+          ${tr ? `<div class="blend">${icon("blend")}${tr.crossfade_secs.toFixed(1)}s blend${Math.abs(tr.tempo_ratio - 1) > 0.001 ? ` · tempo ×${tr.tempo_ratio.toFixed(3)}` : ""}</div>` : ""}
+        </li>`;
+    }).join("") : "";
+    return `
+      <div class="page-head">
+        <div><div class="eyebrow">DJ Mix</div><h1>${esc(source ? source.name : "")}</h1>
+        <p class="lede">Reordered so every song flows into the next by tempo, key and energy.</p></div>
+        <div class="toolbar" style="margin:0">
+          <button class="btn primary" data-action="play-mix" ${mix ? "" : "disabled"}>${icon("play")}Play mix</button>
+          <button class="btn" data-action="replan">Re-plan</button>
+        </div>
+      </div>
+      <div class="dj-layout">
+        <div>${mix ? `<ol class="mix">${rows}</ol>` : `<p class="empty">Planning the mix…</p>`}</div>
+        <div class="side-card">
+          <h3>Mix settings</h3>
+          <div class="faint" style="font-size:12px">${mix ? `${mix.order.length} songs · ${totalMin} min · AI songs removed` : ""}</div>
+          <label class="field" for="mix-source">Playlist</label>
+          <select id="mix-source">${options}</select>
+          <label class="field">Energy across the mix</label>
+          ${mix ? energySvg(mix.order) : ""}
+          <div class="setting" style="border:0;padding-bottom:0">
+            <div><div class="s-title">Beatmatching</div><div class="s-desc">Line up beats between songs.</div></div>
+            <label class="switch"><input type="checkbox" checked disabled><span></span></label>
+          </div>
+        </div>
+      </div>`;
+  },
+
+  settings(tab) {
+    const tabs = [["account", "Account", "user"], ["playback", "Playback", "speaker"], ["ai", "AI filter", "shield"], ["appearance", "Appearance", "palette"]];
+    const current = tabs.some(([id]) => id === tab) ? tab : "account";
+    const body = { account: settingsAccount, playback: settingsPlayback, ai: settingsAi, appearance: settingsAppearance }[current];
+    return `
+      <div class="page-head"><div><h1>Settings</h1></div></div>
+      <div class="settings">
+        <nav class="side-nav">${tabs.map(([id, label, ic]) => `<a href="#/settings/${id}" class="${id === current ? "active" : ""}">${icon(ic)}${label}</a>`).join("")}</nav>
+        <div>${body()}</div>
+      </div>`;
+  },
+};
+
+const toggle = (key, title, desc, disabled = false) => `
+  <div class="setting">
+    <div><div class="s-title">${title}</div><div class="s-desc">${desc}</div></div>
+    <label class="switch"><input type="checkbox" data-setting="${key}" ${state[key] ? "checked" : ""} ${disabled ? "disabled" : ""} aria-label="${title}"><span></span></label>
+  </div>`;
+
+function settingsAccount() {
+  return `
+    <div class="group-title">Spotify account</div>
+    <div class="group">
+      ${real.account
+        ? `<div class="person">${cover("user-" + real.account.username)}<div class="grow"><div class="s-title">${esc(real.account.username)}</div><div class="s-desc">Connected · ${esc(real.account.country)}</div></div>
+            <span class="chip accent">Premium</span><button class="btn" data-action="logout">Log out</button></div>`
+        : `<div class="person">${cover("user-" + M.user.name)}<div class="grow"><div class="s-title">Not connected</div><div class="s-desc">${tauri ? "Log in to play real music. Spotify Premium is required." : "Logging in works only inside the app (cargo tauri dev)."}</div></div>
+            <button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button></div>`}
+      <div class="setting" style="display:block">
+        <label class="field" for="client-id" style="margin-top:0">Your Spotify app Client ID</label>
+        <input class="input" id="client-id" placeholder="Paste it here" value="${esc(state.clientId)}">
+        <div class="s-desc" style="margin-top:6px">Each user needs their own free Spotify developer app. Step-by-step guide: docs/START-BG.md, section 4.</div>
+      </div>
+    </div>
+    <div class="group-title">About</div>
+    <div class="group"><div class="setting"><div><div class="s-title">Kickgate ${state.version ? "v" + esc(state.version) : "0.1.0"}</div><div class="s-desc">Open source under GPL-3.0. Streaming only, songs are never saved to disk.</div></div></div></div>`;
+}
+
+function settingsPlayback() {
+  return `
+    <div class="group-title">DJ</div>
+    <div class="group">
+      ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered to flow, then blended with matched tempo. Same as the Auto DJ button in the player.")}
+    </div>
+    <div class="group-title">Quality</div>
+    <div class="group">
+      <div class="setting">
+        <div><div class="s-title">Streaming quality</div><div class="s-desc">Lossless will come later.</div></div>
+        <select style="width:210px"><option>Very high · 320 kbps</option><option>High · 160 kbps</option><option>Normal · 96 kbps</option><option disabled>Lossless · coming later</option></select>
+      </div>
+    </div>`;
+}
+
+function settingsAi() {
+  const blockedCount = M.tracks.filter((t) => t.ai === "blocked").length;
+  return `
+    <div class="stats" style="margin-bottom:24px">
+      <div class="stat"><div class="label">Blocklisted artists</div><div class="value">${M.blocklist.length}</div></div>
+      <div class="stat"><div class="label">Songs hidden</div><div class="value">${blockedCount}</div></div>
+      <div class="stat"><div class="label">To review</div><div class="value">${M.suspicious.length}</div></div>
+    </div>
+    <div class="group-title">Filter</div>
+    <div class="group">
+      ${toggle("hideAi", "Hide AI songs", "Remove blocklisted AI songs everywhere: search, playlists, radio and DJ mixes.")}
+      ${toggle("strict", "Strict mode", "Also hide artists that look AI-generated but are not confirmed yet.")}
+    </div>
+    <div class="group-title">Suspicious artists</div>
+    <div class="group">${M.suspicious.map((s) => `
+      <div class="person">${cover(s.id)}
+        <div class="grow"><div class="s-title">${esc(s.name)} <span class="chip warn">${Math.round(s.score * 100)}% likely AI</span></div><div class="s-desc">${s.reasons.map(esc).join(" · ")}</div></div>
+        ${state.allowlist.has(s.id) ? `<span class="chip accent">${icon("check")}Marked real</span>` : `<button class="btn" data-action="allow" data-id="${s.id}">Real artist</button>`}
+        <button class="btn" data-action="report" data-id="${s.id}">Report AI</button>
+      </div>`).join("")}</div>
+    <div class="group-title">Community blocklist</div>
+    <div class="group">${M.blocklist.map((b) => `
+      <div class="person">${cover(b.id)}
+        <div class="grow"><div class="s-title">${esc(b.name)} <span class="chip bad">Blocked</span></div><div class="s-desc">${b.tracks} songs hidden · <a href="${esc(b.evidence)}" target="_blank" rel="noopener" style="text-decoration:underline">see evidence</a></div></div>
+        ${state.allowlist.has(b.id) ? `<span class="chip accent">Allowed by you</span>` : `<button class="btn" data-action="allow" data-id="${b.id}">Allow anyway</button>`}
+      </div>`).join("")}</div>`;
+}
+
+function settingsAppearance() {
+  return `
+    <div class="group-title">Effects</div>
+    <div class="group">
+      ${toggle("blur", "Glass blur", "Live blur behind the panels. Turn it off on slower computers.")}
+      ${toggle("tint", "Background follows the music", "The soft background colours change with the song that is playing.")}
+      ${toggle("viz", "Visualizer", "Show the audio visualizer in the player.")}
+    </div>`;
+}
+
+// ---------- the player panel on the right ----------
+function blendFor(a, b) {
+  const fa = a.features, fb = b.features;
+  const keyDist = (x, y) => { const d = ((x.number - y.number) % 12 + 12) % 12; const r = Math.min(d, 12 - d); return x.major === y.major ? r : r === 0 ? 1 : r + 2; };
+  const bpmDist = Math.min(...[fb.bpm, fb.bpm * 2, fb.bpm / 2].map((c) => Math.abs(fa.bpm - c) / fa.bpm * 100));
+  const cost = bpmDist + keyDist(fa.key, fb.key) * 4 + Math.abs(fa.energy - fb.energy) * 20;
+  return Math.min(12, Math.max(4, 12 - cost / 4));
+}
+
+function renderStage() {
+  const t = state.current;
+  const liked = t && state.liked.has(t.id);
+  const queue = state.queue.slice(0, 30);
+  $("#stage").innerHTML = `
+    <div class="stage-top">
+      <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
+      <button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>
+    </div>
+    <div class="stage-art">${coverFor(t)}</div>
+    <div class="stage-mini-art">${coverFor(t)}</div>
+    <div class="stage-meta">
+      <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
+      <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
+    </div>
+    <canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas>
+    <div class="scrub"><span id="t-cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"><span id="t-dur">${fmt(t.duration_ms)}</span></div>
+    <div class="transport">
+      <button class="icon-btn ${state.shuffle ? "on" : ""}" data-action="shuffle" aria-label="Shuffle" aria-pressed="${state.shuffle}">${icon("shuffle")}</button>
+      <button class="icon-btn keep" data-action="prev" aria-label="Previous">${icon("prev")}</button>
+      <button class="play-main" data-action="toggle-play" id="btn-play" aria-label="${state.playing ? "Pause" : "Play"}">${icon(state.playing ? "pause" : "play")}</button>
+      <button class="icon-btn keep" data-action="next" aria-label="Next">${icon("next")}</button>
+      <button class="icon-btn ${state.repeat ? "on" : ""}" data-action="repeat" aria-label="Repeat song" aria-pressed="${state.repeat}">${icon("repeat")}</button>
+    </div>
+    <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
+    <div class="upnext">
+      <div class="upnext-head"><b>Up next</b><span class="faint" style="font-size:12px">${state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
+      <ol>${queue.length ? queue.map((q, i) => {
+        const prev = i === 0 ? t : queue[i - 1];
+        return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
+          <li class="q-row" data-action="jump" data-index="${i}">${cover(q.id)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div></li>`;
+      }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
+    </div>`;
+  Viz.attach($("#viz-stage"), "bars");
+  updateProgress();
+}
+
+function updateProgress() {
+  const t = state.current;
+  const dur = t ? t.duration_ms : 0;
+  const pct = dur ? (state.position / dur) * 100 : 0;
+  const seek = $("#seek");
+  if (seek && !seek.matches(":active")) { seek.value = Math.round(pct * 10); seek.style.setProperty("--p", pct + "%"); }
+  const cur = $("#t-cur");
+  if (cur) cur.textContent = fmt(state.position);
+}
+
+// Background colours follow the current song.
+function applyTint() {
+  const root = document.documentElement.style;
+  const t = state.current;
+  if (!state.tint || !t) { ["--c1", "--c2", "--c3"].forEach((v) => root.removeProperty(v)); return; }
+  const h = hue(t.id);
+  root.setProperty("--c1", `hsl(${h} 55% 30%)`);
+  root.setProperty("--c2", `hsl(${(h + 50) % 360} 50% 26%)`);
+  root.setProperty("--c3", `hsl(${(h + 320) % 360} 45% 24%)`);
+}
+
+function syncPlayer() {
+  document.body.classList.toggle("playing", state.playing);
+  document.body.classList.toggle("no-blur", !state.blur);
+  Viz.setPlaying(state.playing && state.viz);
+  if (state.current) Viz.setTrack(state.current.features);
+  applyTint();
+  renderStage();
+}
+
+// ---------- DJ planning (Rust when available) ----------
+async function planMix(tracks) {
+  if (!tracks.length) return { order: [], transitions: [] };
+  if (tauri) {
+    const res = await tauri.invoke("plan_mix", { tracks });
+    const byId = Object.fromEntries(tracks.map((t) => [t.id, t]));
+    return { order: res.order.map((id) => byId[id]), transitions: res.transitions };
+  }
+  return planMixFallback(tracks);
+}
+
+// Browser-only copy of the Rust logic in crates/kickgate-core/src/dj.rs (for UI work without the app).
+function planMixFallback(tracks) {
+  const keyDist = (a, b) => { const d = ((a.number - b.number) % 12 + 12) % 12; const r = Math.min(d, 12 - d); return a.major === b.major ? r : r === 0 ? 1 : r + 2; };
+  const bpmDist = (a, b) => Math.min(...[b, b * 2, b / 2].map((c) => Math.abs(a - c) / a * 100));
+  const cost = (a, b) => bpmDist(a.bpm, b.bpm) + keyDist(a.key, b.key) * 4 + Math.abs(a.energy - b.energy) * 20;
+  const pool = [...tracks];
+  const order = [pool.shift()];
+  while (pool.length) {
+    const from = order[order.length - 1].features;
+    let best = 0;
+    pool.forEach((t, i) => { if (cost(from, t.features) < cost(from, pool[best].features)) best = i; });
+    order.push(pool.splice(best, 1)[0]);
+  }
+  const transitions = order.slice(1).map((b, i) => {
+    const fa = order[i].features, fb = b.features;
+    const c = cost(fa, fb);
+    const near = [fb.bpm, fb.bpm * 2, fb.bpm / 2].reduce((x, y) => (Math.abs(fa.bpm - y) < Math.abs(fa.bpm - x) ? y : x));
+    return { from_id: order[i].id, to_id: b.id, crossfade_secs: Math.min(12, Math.max(4, 12 - c / 4)), tempo_ratio: bpmDist(fa.bpm, fb.bpm) <= 8 ? fa.bpm / near : 1 };
+  });
+  return { order, transitions };
+}
+
+async function replan() {
+  const src = playlistById(state.mixSource);
+  state.mix = null;
+  render();
+  state.mix = await planMix(visible(src.tracks));
+  render();
+}
+
+// ---------- playback (simulated until librespot is wired up) ----------
+function playTrack(t, upcoming = []) {
+  if (isHidden(t)) { toast("This song is hidden by the AI filter"); return; }
+  if (t.uri) call("play_track", { input: t.uri }).catch(() => {});
+  if (state.current && state.current !== t) state.history.push(state.current);
+  state.current = t;
+  state.position = 0;
+  state.playing = true;
+  state.queue = upcoming.filter((x) => !isHidden(x));
+  syncPlayer();
+  render();
+}
+async function playList(list, startIndex = 0, forceDj = false) {
+  let vis = visible(list);
+  if (!vis.length) return;
+  if (state.djMode || forceDj) {
+    vis = (await planMix(vis)).order; // Auto DJ: reorder so it flows like a DJ set
+    startIndex = 0;
+    if (forceDj) toast("Playing as a DJ mix");
+  }
+  playTrack(vis[startIndex], vis.slice(startIndex + 1));
+}
+function next(auto = false) {
+  if (auto && state.repeat) { state.position = 0; if (state.current.uri) call("play_track", { input: state.current.uri }).catch(() => {}); updateProgress(); return; }
+  if (!state.queue.length) { state.playing = false; state.position = 0; syncPlayer(); render(); return; }
+  const i = state.shuffle ? Math.floor(Math.random() * state.queue.length) : 0;
+  const [t] = state.queue.splice(i, 1);
+  state.history.push(state.current);
+  state.current = t;
+  state.position = 0;
+  state.playing = true;
+  if (t.uri) call("play_track", { input: t.uri }).catch(() => {});
+  else if (tauri && real.account) call("pause").catch(() => {});
+  syncPlayer();
+  render();
+}
+function prev() {
+  if (state.position > 3000 || !state.history.length) { state.position = 0; if (state.current.uri) call("seek", { positionMs: 0 }).catch(() => {}); updateProgress(); return; }
+  state.queue.unshift(state.current);
+  state.current = state.history.pop();
+  state.position = 0;
+  if (state.current.uri) call("play_track", { input: state.current.uri }).catch(() => {});
+  syncPlayer();
+  render();
+}
+
+function togglePlay() {
+  state.playing = !state.playing;
+  if (state.current.uri) call(state.playing ? "resume" : "pause").catch(() => {});
+  syncPlayer();
+  render();
+}
+
+setInterval(() => {
+  if (!state.playing || !state.current) return;
+  state.position += 1000;
+  if (state.position >= state.current.duration_ms) {
+    if (state.current.uri) { state.position = state.current.duration_ms; updateProgress(); } // real songs: wait for the end-of-track event
+    else next(true);
+  } else updateProgress();
+}, 1000);
+
+// ---------- routing ----------
+function route() {
+  let [name, arg] = (location.hash.replace(/^#\//, "") || "home").split("/");
+  if (name === "filter") { name = "settings"; arg = "ai"; }
+  if (name === "now") name = "home";
+  if (!views[name]) name = "home";
+  return { name, arg: arg ? decodeURIComponent(arg) : "" };
+}
+
+function renderNav(active) {
+  const items = [["home", "Home", "home"], ["search", "Search", "search"], ["library", "Library", "library"], ["dj", "DJ Mix", "disc"]];
+  $("#nav").innerHTML = items.map(([id, label, ic]) => `<a href="#/${id}" class="${id === active ? "active" : ""}" ${id === active ? 'aria-current="page"' : ""}>${icon(ic)}<span class="label">${label}</span></a>`).join("");
+  document.querySelectorAll(".top-actions [data-route]").forEach((a) => a.classList.toggle("on", a.dataset.route === active));
+  const blocked = M.tracks.filter((t) => t.ai === "blocked").length;
+  const shield = $("#shield");
+  shield.classList.toggle("off", !state.hideAi);
+  shield.innerHTML = `${icon("shield")}<span>${state.hideAi ? `${blocked} AI blocked${state.strict ? " · strict" : ""}` : "AI filter off"}</span>`;
+}
+
+function render() {
+  const r = route();
+  const main = $("#view");
+  const scroll = main.scrollTop;
+  main.innerHTML = r.name === "playlist" ? views.playlist(r.arg) : r.name === "settings" ? views.settings(r.arg) : views[r.name]();
+  main.scrollTop = scroll;
+  renderNav(r.name);
+}
+
+window.addEventListener("hashchange", () => {
+  $("#view").scrollTop = 0;
+  if (route().name === "dj" && !state.mix) replan();
+  render();
+});
+
+// ---------- events ----------
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-action]");
+  if (!el) return;
+  const { action, id } = el.dataset;
+  if (["like", "dj-play", "play-list"].includes(action) && el.closest(".card, tr, .tile")) { e.stopPropagation(); e.preventDefault(); }
+  switch (action) {
+    case "play-track": {
+      const t = M.tracks.find((x) => x.id === id);
+      if (state.current && state.current.id === id) { togglePlay(); break; }
+      const ctx = el.dataset.context && playlistById(el.dataset.context)?.tracks;
+      if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
+      else if (el.classList.contains("tile")) { const i = M.recent.indexOf(t); playTrack(t, visible(M.recent.slice(i + 1))); }
+      else playTrack(t);
+      break;
+    }
+    case "play-list": playList(playlistById(id).tracks); break;
+    case "dj-play": playList(playlistById(id).tracks, 0, true); break;
+    case "shuffle-list": state.shuffle = true; playList(playlistById(id).tracks); toast("Shuffle on"); break;
+    case "open-playlist": location.hash = `#/playlist/${id}`; break;
+    case "open-dj": e.preventDefault(); state.mixSource = id; state.mix = null; if (route().name === "dj") replan(); else location.hash = "#/dj"; break;
+    case "play-mix": if (state.mix) { playTrack(state.mix.order[0], state.mix.order.slice(1)); toast("Playing DJ mix"); } break;
+    case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); } break;
+    case "replan": replan(); break;
+    case "home-filter": state.homeFilter = id; render(); break;
+    case "like": state.liked.has(id) ? state.liked.delete(id) : state.liked.add(id); renderStage(); render(); break;
+    case "toggle-play": togglePlay(); break;
+    case "next": next(); break;
+    case "prev": prev(); break;
+    case "shuffle": state.shuffle = !state.shuffle; renderStage(); break;
+    case "repeat": state.repeat = !state.repeat; renderStage(); toast(state.repeat ? "Repeating this song" : "Repeat off"); break;
+    case "dj-mode": state.djMode = !state.djMode; renderStage(); render(); toast(state.djMode ? "Auto DJ on: every playlist plays as a DJ mix" : "Auto DJ off"); break;
+    case "jump": { const i = +el.dataset.index; state.history.push(state.current); state.queue.splice(0, i); const [t] = state.queue.splice(0, 1); state.current = t; state.position = 0; state.playing = true; syncPlayer(); render(); break; }
+    case "show-ai": state.hideAi = false; render(); break;
+    case "hide-ai": state.hideAi = true; render(); break;
+    case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;
+    case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
+    case "login": login(); break;
+    case "logout": call("spotify_logout").then(() => { real.account = null; toast("Logged out"); render(); }).catch(() => {}); break;
+    case "play-real": {
+      const t = real.recent.find((x) => x.id === id);
+      if (state.current && state.current.id === id) togglePlay(); else playTrack(t);
+      break;
+    }
+  }
+});
+
+document.addEventListener("change", (e) => {
+  const s = e.target.dataset.setting;
+  if (s) {
+    state[s] = e.target.checked;
+    if (s === "hideAi" || s === "strict") state.mix = null;
+    syncPlayer();
+    render();
+  }
+  if (e.target.id === "mix-source") { state.mixSource = e.target.value; replan(); }
+  if (e.target.id === "seek" && state.current && state.current.uri) call("seek", { positionMs: state.position }).catch(() => {});
+});
+
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (el.id === "top-search") {
+    state.search = el.value;
+    if (route().name !== "search") location.hash = "#/search"; else render();
+  }
+  if (el.id === "seek" && state.current) {
+    state.position = Math.round((el.value / 1000) * state.current.duration_ms);
+    el.style.setProperty("--p", el.value / 10 + "%");
+    $("#t-cur").textContent = fmt(state.position);
+  }
+  if (el.id === "volume") {
+    state.volume = +el.value;
+    el.style.setProperty("--p", el.value + "%");
+    if (tauri && real.account) call("set_volume", { volume: state.volume / 100 }).catch(() => {});
+  }
+  if (el.id === "client-id") state.clientId = el.value.trim();
+});
+
+document.addEventListener("keydown", (e) => {
+  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#top-search").focus(); }
+  else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
+  else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
+});
+
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "test-form") return;
+  e.preventDefault();
+  const link = $("#test-link").value.trim();
+  if (!link) return;
+  real.testing = true; render();
+  try {
+    const info = await call("track_info", { input: link });
+    const t = {
+      id: "sp-" + info.id, uri: info.uri, name: info.name,
+      artists: info.artists.map((name) => ({ id: "sp-artist-" + name, name })),
+      album: info.album, duration_ms: info.duration_ms, coverUrl: info.cover_url, features: null, ai: null,
+    };
+    real.recent = [t, ...real.recent.filter((x) => x.id !== t.id)].slice(0, 6);
+    playTrack(t);
+  } catch (_) { /* toast already shown */ }
+  real.testing = false; render();
+});
+
+async function login() {
+  if (!tauri) { toast("Logging in works only inside the app (cargo tauri dev)"); return; }
+  real.loggingIn = true; render();
+  try { real.account = await call("spotify_login"); toast(`Logged in as ${real.account.username}`); }
+  catch (_) { /* toast already shown */ }
+  real.loggingIn = false; render();
+}
+
+// Events from the Rust player keep the interface in sync with what you actually hear.
+function listenToPlayer() {
+  if (!tauriEvents) return;
+  tauriEvents.listen("player", ({ payload: ev }) => {
+    const cur = state.current;
+    if (!cur || !cur.uri || (ev.uri && ev.uri !== cur.uri)) return;
+    if (ev.kind === "playing") { state.playing = true; state.position = ev.position_ms; syncPlayer(); }
+    else if (ev.kind === "paused") { state.playing = false; state.position = ev.position_ms; syncPlayer(); }
+    else if (ev.kind === "position") { state.position = ev.position_ms; updateProgress(); }
+    else if (ev.kind === "end_of_track") next(true);
+    else if (ev.kind === "unavailable") { toast("This song is not available in your country"); next(true); }
   });
 }
 
-document.getElementById("mix").addEventListener("click", showDemoMix);
-showInfo();
+// ---------- start ----------
+async function start() {
+  document.querySelectorAll("[data-icon]").forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
+  if (tauri) {
+    try { state.version = (await tauri.invoke("app_info")).version; } catch (err) { console.error(err); }
+    listenToPlayer();
+    // log in silently if this computer logged in before
+    tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); } }).catch((err) => console.warn(err));
+  }
+  if (route().name === "dj") replan();
+  syncPlayer();
+  render();
+}
+start();

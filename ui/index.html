@@ -7,30 +7,36 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <aside class="sidebar">
-    <h1 class="logo">Kickgate</h1>
-    <nav>
-      <a class="active">Home</a>
-      <a>Search</a>
-      <a>Library</a>
-      <a>DJ Mix</a>
-      <a>AI filter</a>
-    </nav>
-    <p class="meta" id="info">Loading…</p>
-  </aside>
-  <main>
-    <section class="hero">
-      <h2>Real music. No AI filler.</h2>
-      <p>Spotify login and playback are coming next. Below is a preview of the DJ mix planner running in Rust.</p>
-      <button id="mix">Plan a demo DJ mix</button>
-    </section>
-    <ol id="order" class="tracks"></ol>
-  </main>
-  <footer class="player">
-    <span class="now">Nothing playing</span>
-    <div class="controls"><button disabled>⏮</button><button disabled>▶</button><button disabled>⏭</button></div>
-    <span class="hint">Premium only · streaming only, no downloads</span>
-  </footer>
+  <!-- Soft moving colour field. Its colours follow the song that is playing. -->
+  <div class="aurora" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
+
+  <header class="topbar">
+    <a class="brand" href="#/home" aria-label="Kickgate home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--accent)"/><path d="M11 8v16M11 16l9-8M14 13.5 21 24" stroke="var(--accent-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      <span>Kickgate</span>
+    </a>
+    <nav id="nav" class="tabs" aria-label="Main"></nav>
+    <label class="search-field">
+      <span data-icon="search"></span>
+      <input id="top-search" type="search" placeholder="Search songs, artists, albums" autocomplete="off">
+      <kbd>Ctrl K</kbd>
+    </label>
+    <div class="top-actions">
+      <a href="#/settings/ai" class="shield" id="shield"></a>
+      <a href="#/settings" class="icon-btn round" data-route="settings" title="Settings" aria-label="Settings"><span data-icon="sliders"></span></a>
+      <span class="avatar" title="Nikolay">N</span>
+    </div>
+  </header>
+
+  <div class="shell">
+    <main id="view" class="panel" tabindex="-1"></main>
+    <aside id="stage" class="panel stage" aria-label="Player"></aside>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="mock.js"></script>
+  <script src="visualizer.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

@@ -8,7 +8,8 @@
 - Spotify login (OAuth PKCE, user's own Client ID, token stored in Windows Credential Manager)
 - Premium check with `GET /v1/me`
 - Library, playlists, search, now-playing bar
-- librespot playback backend: play, pause, seek, volume, queue (see [PLAYBACK.md](PLAYBACK.md))
+- librespot playback backend: login, Premium check, play, pause, seek, volume ✅ (first test version)
+- Library, playlists and search from Spotify (next)
 
 ## Phase 2: AI blocker
 - Load community blocklist, hide tracks everywhere (search, playlists, queue, radio)
