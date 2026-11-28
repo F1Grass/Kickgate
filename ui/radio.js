@@ -20,10 +20,18 @@ const Radio = (() => {
   }
 
   // Finds one ListenBrainz song in Spotify's catalog (same title and artist).
+  // Tries an exact field search first, then a plain one (handles odd characters).
+  const strip = (s) => norm(s.replace(/\s*[([].*$/, "").replace(/\s+-\s+.*$/, ""));
   async function findOnSpotify(song) {
-    const found = await search(`track:"${song.title}" artist:"${song.artist}"`, 5);
-    const artist = norm(song.artist), title = norm(song.title);
-    return found.find((t) => t.artists.some((a) => artist.includes(norm(a.name)) || norm(a.name).includes(artist)) && norm(t.name).startsWith(title.slice(0, 12))) || null;
+    const artist = norm(song.artist), title = strip(song.title);
+    const fits = (t) =>
+      t.artists.some((a) => { const n = norm(a.name); return n && (artist.includes(n) || n.includes(artist)); }) &&
+      (() => { const n = strip(t.name); return n && (n === title || n.startsWith(title) || title.startsWith(n)); })();
+    for (const q of [`track:"${song.title}" artist:"${song.artist.split(/ feat\.? | ft\.? | & |, /i)[0]}"`, `${song.title} ${song.artist}`]) {
+      const hit = (await search(q, 10)).find(fits);
+      if (hit) return hit;
+    }
+    return null;
   }
 
   // Runs fn over items, at most n at a time.
