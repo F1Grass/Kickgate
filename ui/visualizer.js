@@ -170,10 +170,11 @@
     ctx.globalCompositeOperation = "destination-out";
     ctx.fillStyle = "rgba(0,0,0,0.22)";
     ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "lighter";
+    ctx.globalCompositeOperation = "source-over"; // (additive blending piled up into a white blob)
 
     const glow = ctx.createRadialGradient(cx, cy, r0 * 0.8, cx, cy, r0 * (1.9 + kick * 0.6));
-    glow.addColorStop(0, c1.replace("hsl(", "hsla(").replace(")", " / 0.35)"));
+    glow.addColorStop(0, "rgba(0,0,0,0)");
+    glow.addColorStop(0.2, c1.replace("hsl(", "hsla(").replace(")", " / " + (0.08 + kick * 0.12).toFixed(3) + ")"));
     glow.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = glow;
     ctx.beginPath(); ctx.arc(cx, cy, r0 * 2.6, 0, Math.PI * 2); ctx.fill();
