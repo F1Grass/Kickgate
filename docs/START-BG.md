@@ -43,11 +43,11 @@ Spotify позволява до 5 потребители на едно developer
 1. Влез в https://developer.spotify.com/dashboard със своя Spotify Premium акаунт.
 2. Натисни **Create app**.
 3. **App name:** `Kickgate (личен)`, **Description:** `My Kickgate client`.
-4. **Redirect URI:** `http://127.0.0.1:8888/callback` и натисни **Add**.
-5. При "Which API/SDKs are you planning to use?" отметни **Web API** (и **Web Playback SDK**).
+4. **Redirect URI:** точно `http://127.0.0.1:8898/login` (с `127.0.0.1`, не с `localhost`) и натисни **Add**.
+5. При "Which API/SDKs are you planning to use?" отметни **Web API** и **Web Playback SDK** (задължително).
 6. Приеми условията и натисни **Save**.
 7. Отвори **Settings** и копирай **Client ID**. Това не е тайна парола, но **Client secret** не го споделяй никога и не ни трябва.
-8. Копирай файла `.env.example` като `.env` и сложи Client ID след `KICKGATE_SPOTIFY_CLIENT_ID=`.
+8. В Kickgate: **Settings → Spotify account**, постави Client ID в полето и натисни **Connect web player**. Влез в браузъра. Това се прави веднъж.
 
 ## 5. Първата истинска песен (тест)
 
@@ -55,10 +55,13 @@ Spotify позволява до 5 потребители на едно developer
 2. На Начало, в полето **Test real Spotify playback**, натисни **Log in with Spotify**.
 3. Отваря се браузърът със страницата за вход на Spotify. Влез с Premium акаунта си и разреши достъпа. Когато видиш "Kickgate is connected", затвори таба.
 4. В Spotify (телефон или компютър) натисни **Share → Copy song link** на някоя песен.
-5. Постави линка в полето и натисни **Play**. Песента трябва да засвири, а панелът вдясно показва обложката и прогреса.
-6. Пауза, превъртане и звук работят от панела вдясно (или с интервал за пауза).
+5. Направи стъпка 8 от раздел 4 (Connect web player). В картата трябва да пише **Player: Spotify web player**.
+6. Постави линка в полето и натисни **Play**. Песента трябва да засвири, а панелът вдясно показва обложката и прогреса.
+7. Пауза, превъртане и звук работят от панела вдясно (или с интервал за пауза).
 
 Следващия път входът става сам, без браузър. От **Settings → Account → Log out** можеш да излезеш.
+
+**Защо два входа?** От ноември 2026 Spotify не дава ключа за звука на librespot за по-новите акаунти (librespot issue #1649). Затова Kickgate свири през официалния плейър на Spotify (Web Playback SDK) вътре в прозореца, а за него трябва твоето собствено Spotify приложение.
 
 Ако нещо не стане, копирай червения текст от терминала и ми го прати.
 
