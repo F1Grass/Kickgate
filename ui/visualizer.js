@@ -136,68 +136,79 @@
     ctx.shadowColor = c1;
     ctx.shadowBlur = (4 + kick * 14) * dpr; // glows on the beat
     ctx.fillStyle = g;
+    // one path for all bars and one for all caps: two draw calls a frame instead of 2 per bar
+    const bars = new Path2D(), caps = new Path2D();
     for (let i = 0; i < n; i++) {
       const v = Math.pow(bandAt(i / (n - 1)), 0.85);
       const bh = Math.max(2 * dpr, v * h * 0.92);
       const x = i * (bw + gap);
-      ctx.globalAlpha = 0.55 + v * 0.45;
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(x, (h - bh) / 2, bw, bh, Math.min(bw, bh) / 2) : ctx.rect(x, (h - bh) / 2, bw, bh);
-      ctx.fill();
+      bars.roundRect ? bars.roundRect(x, (h - bh) / 2, bw, bh, Math.min(bw, bh) / 2) : bars.rect(x, (h - bh) / 2, bw, bh);
       // peak caps: jump up with the bar, hang a moment, then drift down
       if (v >= pk.v[i]) { pk.v[i] = v; pk.hold[i] = 18; } else if (pk.hold[i] > 0) pk.hold[i]--; else pk.v[i] = Math.max(0, pk.v[i] - 0.012);
       const py = (h - Math.max(2 * dpr, pk.v[i] * h * 0.92)) / 2 - 3 * dpr;
-      ctx.globalAlpha = 0.9;
-      ctx.fillRect(x, py, bw, 1.5 * dpr);
+      caps.rect(x, py, bw, 1.5 * dpr);
     }
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.9;
+    ctx.fill(bars);
     ctx.shadowBlur = 0;
+    ctx.globalAlpha = 0.8;
+    ctx.fill(caps);
+    ctx.globalAlpha = 1;
   }
 
   // Big round visualizer for the full-screen view: a ring of rays around the
-  // cover that breathes with the bass, slowly turns, and leaves soft trails.
+  // cover that breathes with the bass and slowly turns. Each ray leaves a faint
+  // tip that sinks back slowly (cheap "trails": the canvas is cleared every frame,
+  // so nothing old stays painted behind).
   let spin = 0;
+  const RAYS = 120;
+  const tips = new Float32Array(RAYS);
   function drawRadial(c, now) {
     if (!c.clientWidth) return;
-    const dpr = fit(c);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25); // a full-screen canvas at 2x is 4x the work
+    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const ctx = c.getContext("2d");
-    const { width: w, height: h } = c;
+    ctx.clearRect(0, 0, w, h);
     const cx = w / 2, cy = h / 2;
-    const r0 = Math.min(w, h) * 0.2 * (1 + kick * 0.06);
-    const maxLen = Math.min(w, h) * 0.24;
+    const m = Math.min(w, h);
+    const r0 = m * 0.2 * (1 + kick * 0.06);
+    const maxLen = m * 0.24;
     const [c1, c2, c3] = getPalette(now);
-    // trails: fade the last frame instead of clearing it
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.fillStyle = "rgba(0,0,0,0.22)";
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "source-over"; // (additive blending piled up into a white blob)
 
-    const glow = ctx.createRadialGradient(cx, cy, r0 * 0.8, cx, cy, r0 * (1.9 + kick * 0.6));
+    // soft glow behind the ring, brighter on the beat
+    const glow = ctx.createRadialGradient(cx, cy, r0 * 0.9, cx, cy, r0 * (1.9 + kick * 0.6));
     glow.addColorStop(0, "rgba(0,0,0,0)");
-    glow.addColorStop(0.2, c1.replace("hsl(", "hsla(").replace(")", " / " + (0.08 + kick * 0.12).toFixed(3) + ")"));
+    glow.addColorStop(0.15, c1.replace("hsl(", "hsla(").replace(")", " / " + (0.18 + kick * 0.25).toFixed(3) + ")"));
     glow.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = glow;
-    ctx.beginPath(); ctx.arc(cx, cy, r0 * 2.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(cx - r0 * 2.6, cy - r0 * 2.6, r0 * 5.2, r0 * 5.2);
 
     spin += 0.0012 + kick * 0.004;
-    const n = 144;
-    const g = ctx.createLinearGradient(0, 0, w, h);
-    g.addColorStop(0, c1); g.addColorStop(0.5, c2); g.addColorStop(1, c3);
-    ctx.strokeStyle = g;
-    ctx.lineCap = "round";
-    ctx.lineWidth = Math.max(2 * dpr, ((Math.PI * 2 * r0) / n) * 0.55);
-    for (let i = 0; i < n; i++) {
-      const k = i < n / 2 ? i : n - 1 - i; // mirror: bass at the top and bottom, treble at the sides
-      const v = Math.pow(bandAt(k / (n / 2 - 1)), 0.8);
-      const a = (i / n) * Math.PI * 2 - Math.PI / 2 + spin;
+    const paint = ctx.createConicGradient ? ctx.createConicGradient(spin - Math.PI / 2, cx, cy) : ctx.createLinearGradient(0, 0, w, h);
+    paint.addColorStop(0, c1); paint.addColorStop(0.25, c2); paint.addColorStop(0.5, c3); paint.addColorStop(0.75, c2); paint.addColorStop(1, c1);
+    const r = r0 + 8 * dpr;
+    const rays = new Path2D(), tipPath = new Path2D();
+    for (let i = 0; i < RAYS; i++) {
+      const k = i < RAYS / 2 ? i : RAYS - 1 - i; // mirror: bass at the top, treble at the bottom-sides
+      const v = Math.pow(bandAt(k / (RAYS / 2 - 1)), 0.8);
+      tips[i] = v >= tips[i] ? v : Math.max(v, tips[i] - 0.008);
+      const a = (i / RAYS) * Math.PI * 2 - Math.PI / 2 + spin;
+      const ca = Math.cos(a), sa = Math.sin(a);
       const len = 3 * dpr + v * maxLen;
-      const r = r0 + 8 * dpr;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
-      ctx.lineTo(cx + Math.cos(a) * (r + len), cy + Math.sin(a) * (r + len));
-      ctx.stroke();
+      rays.moveTo(cx + ca * r, cy + sa * r);
+      rays.lineTo(cx + ca * (r + len), cy + sa * (r + len));
+      const tl = 3 * dpr + tips[i] * maxLen + 6 * dpr;
+      tipPath.moveTo(cx + ca * tl + ca * r, cy + sa * tl + sa * r);
+      tipPath.lineTo(cx + ca * (tl + 3 * dpr) + ca * r, cy + sa * (tl + 3 * dpr) + sa * r);
     }
-    ctx.globalCompositeOperation = "source-over";
+    ctx.strokeStyle = paint;
+    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(2 * dpr, ((Math.PI * 2 * r0) / RAYS) * 0.5);
+    ctx.stroke(rays);
+    ctx.globalAlpha = 0.55;
+    ctx.stroke(tipPath);
+    ctx.globalAlpha = 1;
   }
 
   let last = 0;
@@ -206,8 +217,10 @@
     if (!reduceMotion || now - last > 120) {
       last = now;
       step(now);
+      const full = [...canvases].some((c) => c.dataset.mode === "radial" && c.isConnected);
       for (const c of canvases) {
         if (!c.isConnected) { canvases.delete(c); continue; }
+        if (full && c.dataset.mode !== "radial") continue;
         c.dataset.mode === "radial" ? drawRadial(c, now) : drawBars(c, now);
       }
     }
