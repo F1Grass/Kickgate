@@ -132,7 +132,7 @@ const WebPlayer = (() => {
   async function play(uri, positionMs = 0) {
     const body = typeof uri === "string"
       ? { uris: [uri], position_ms: positionMs }
-      : { context_uri: uri.context, offset: { position: uri.offset || 0 }, position_ms: positionMs };
+      : { context_uri: uri.context, offset: typeof uri.offset === "string" ? { uri: uri.offset } : { position: uri.offset || 0 }, position_ms: positionMs };
     for (let attempt = 0; attempt < 6; attempt++) {
       try {
         if (!transferred) {

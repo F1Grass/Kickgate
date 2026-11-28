@@ -386,7 +386,7 @@ function realSearchView() {
 // Finds a song by id in the made-up data, real search results or loaded playlists.
 const findTrack = (id) => real.results.tracks.find((x) => x.id === id)
   || searchHistory.songs.find((x) => x.id === id)
-  || [real.liked, ...(real.playlists || [])].filter(Boolean).flatMap((p) => p.tracks).find((x) => x.id === id);
+  || [real.liked, ...(real.playlists || []), ...(real.extra || [])].filter(Boolean).flatMap((p) => p.tracks).find((x) => x.id === id);
 
 // Runs fn with a playlist's songs, loading them from Spotify first if needed.
 async function withTracks(id, fn) {
@@ -452,7 +452,8 @@ async function loadPlaylistTracks(p) {
     // so it must not hide the whole library behind a "Reconnect" banner.
     if (e.status === 401) real.needsReconnect = true;
     p.locked = e.status === 403;
-    p.error = p.locked ? "Spotify doesn't show this playlist's songs to personal apps like Kickgate. You can still play it: Spotify picks the order and Kickgate's radio and AI filter can't help here." : String(e.message || e);
+    p.error = p.locked ? "Spotify doesn't show this playlist's songs to personal apps like Kickgate. Press Play once: Kickgate learns the songs from Spotify's queue while it plays and lists them here." : String(e.message || e);
+    showSeenSongs(p);
     console.warn(`[Kickgate] playlist "${p.name}": ${e.status || ""} ${e.message || e}`);
   }
   p.loading = false;
@@ -664,7 +665,7 @@ function playContext(p, offset = 0) {
   WebPlayer.unlock();
   state.radio = null;
   state.queue = [];
-  state.context = { uri: p.uri, name: p.name };
+  state.context = { uri: p.uri, name: p.name, id: p.id };
   state.playing = true;
   WebPlayer.play({ context: p.uri, offset }).catch((e) => toast(String(e)));
   toast(`Playing “${p.name}” (Spotify picks the order)`);
@@ -683,12 +684,55 @@ function onContextState(s) {
     if (state.current) state.history.push(state.current);
     state.current = fromSdkTrack(tr);
     state.queue = (s.track_window.next_tracks || []).map(fromSdkTrack);
+    learnSongs(state.context, [state.current, ...state.queue]);
+    readSpotifyQueue();
     checkSaved([state.current]);
     render();
   }
   state.playing = !s.paused;
   state.position = s.position;
   syncPlayer();
+}
+
+// Playlists Spotify won't list for us (made by others): while one plays, Kickgate
+// reads what's coming up in Spotify's queue and remembers those songs, so the
+// playlist page fills up the more you listen. Kept on this computer only.
+const SEEN_KEY = "kickgate-seen-playlist-songs";
+let seenSongs = {};
+try { seenSongs = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}") || {}; } catch (_) { seenSongs = {}; }
+const slimTrack = (t) => ({ id: t.id, uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, coverUrl: t.coverUrl, features: null, ai: null });
+function learnSongs(ctx, tracks) {
+  const p = ctx && playlistById(ctx.id);
+  if (!p || !p.locked) return;
+  const list = seenSongs[p.spotifyId] || (seenSongs[p.spotifyId] = []);
+  const known = new Set(list.map((t) => t.uri));
+  let added = 0;
+  for (const t of tracks) {
+    if (!t || !t.uri || !t.uri.startsWith("spotify:track:") || known.has(t.uri)) continue;
+    if (p.total && list.length >= p.total) break; // past the end Spotify adds its own picks
+    list.push(slimTrack(t)); known.add(t.uri); added++;
+  }
+  if (!added) return;
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify(seenSongs)); } catch (_) { /* storage full: still shown this session */ }
+  showSeenSongs(p);
+  if (route().name === "playlist") render();
+}
+function showSeenSongs(p) {
+  const seen = p && p.spotifyId && seenSongs[p.spotifyId];
+  if (p && p.locked && seen && seen.length) p.tracks = seen;
+}
+let queueReadAt = 0;
+async function readSpotifyQueue() {
+  const ctx = state.context;
+  if (!ctx || Date.now() - queueReadAt < 4000) return;
+  queueReadAt = Date.now();
+  try {
+    const d = await WebPlayer.get("/me/player/queue");
+    if (state.context !== ctx) return;
+    const next = (d.queue || []).filter((t) => t && t.type === "track").map(spotifyTrack);
+    if (next.length) { state.queue = next; renderStage(); }
+    learnSongs(ctx, [d.currently_playing && d.currently_playing.type === "track" ? spotifyTrack(d.currently_playing) : null, ...next]);
+  } catch (e) { console.warn("[Kickgate] queue:", e.status || "", e.message || e); }
 }
 
 function realLibraryView() {
@@ -772,7 +816,7 @@ const views = {
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
       ${scopeBanner()}
       ${p.description ? `<p class="lede" style="margin:-4px 0 12px">${esc(p.description)}</p>` : ""}
-      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
+      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.locked && p.tracks.length ? `${p.total && p.tracks.length >= p.total ? "" : `<p class="faint" style="font-size:12px;margin:0 0 8px">Kickgate has seen ${p.tracks.length} of ${p.total || "?"} songs while this played. The rest show up as you keep listening.</p>`}${trackTable(state.hideAi ? shown : p.tracks, p.id)}` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
   },
 
   dj() {
@@ -1292,7 +1336,9 @@ document.addEventListener("click", (e) => {
       if (state.current && state.current.id === id) { togglePlay(); break; }
       if (el.dataset.context === "search") { rememberQuery(state.search); rememberSong(t); playTrack(t); startRadio(t); break; }
       if (el.dataset.context === "search-history") { rememberSong(t); playTrack(t); startRadio(t); render(); break; }
-      const ctx = el.dataset.context && playlistById(el.dataset.context)?.tracks;
+      const lp = el.dataset.context && playlistById(el.dataset.context);
+      if (lp && lp.locked) { playContext(lp, t.uri); break; }
+      const ctx = lp && lp.tracks;
       if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
       else playTrack(t);
       break;
