@@ -1,19 +1,27 @@
 //! Real audio visualizer data.
 //!
 //! Spotify's web player keeps its sound locked (DRM), so the page itself can't
-//! "hear" the song. Instead we listen to what the computer's speakers play
-//! (Windows "loopback", the same trick every desktop visualizer uses), turn it
-//! into frequency levels and send them to the UI ~30 times a second.
+//! "hear" the song. Instead we listen to what the speakers play (Windows
+//! loopback), turn it into frequency levels and send them to the UI ~30 times a
+//! second, together with how loud Kickgate itself is (Windows' per-app meter),
+//! so the UI can ignore sound that comes from other apps.
+//!
+//! Tried and dropped: Windows "process loopback" (only Kickgate's own sound).
+//! Windows mutes DRM-protected audio there, so it only ever delivered silence.
 //!
 //! Nothing is recorded or saved: each slice of sound is analysed in memory and
 //! thrown away immediately.
 
+#[cfg(windows)]
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+#[cfg(windows)]
+use tauri::Emitter;
 
 /// Number of bars the UI draws (must match BANDS in ui/visualizer.js).
 pub const BANDS: usize = 48;
@@ -21,10 +29,26 @@ const FFT_SIZE: usize = 2048;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// File that exists only while we are starting to listen. If Kickgate crashed
+/// during that moment, the file is still there next time and we don't try again.
+fn guard_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    app.path().app_data_dir().ok().map(|d| d.join("viz-starting"))
+}
+
+// async: runs off the main thread, so the window never freezes while Windows answers.
 #[tauri::command]
-pub fn viz_start(app: AppHandle) -> Result<(), String> {
+pub async fn viz_start(app: AppHandle) -> Result<(), String> {
+    let guard = guard_file(&app);
+    if guard.as_ref().is_some_and(|g| g.exists()) {
+        return Err("listening to Kickgate's sound crashed last time, so it stays off (delete the file viz-starting in Kickgate's app data folder to try again)".into());
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Ok(()); // already listening
+    }
+    if let Some(g) = &guard {
+        let _ = std::fs::create_dir_all(g.parent().unwrap());
+        let _ = std::fs::write(g, b"1");
     }
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     std::thread::spawn(move || {
@@ -33,9 +57,19 @@ pub fn viz_start(app: AppHandle) -> Result<(), String> {
         }
         RUNNING.store(false, Ordering::SeqCst);
     });
-    rx.recv_timeout(Duration::from_secs(5))
-        .unwrap_or_else(|_| Err("the sound device did not answer".into()))
-        .inspect_err(|_| RUNNING.store(false, Ordering::SeqCst))
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| Err("the sound device did not answer".into()))
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    // We got this far without crashing: starting is safe on this computer.
+    if let Some(g) = &guard {
+        let _ = std::fs::remove_file(g);
+    }
+    if res.is_err() {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+    res
 }
 
 #[tauri::command]
@@ -97,6 +131,9 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
 
     let mut analyser = Analyser::new(rate);
     let mut samples = vec![0.0f32; FFT_SIZE];
+    let mut meter = meter::KickgateMeter::new();
+    let mut last_report = std::time::Instant::now();
+    let (mut max_kick, mut max_mix, mut max_others) = (0.0f32, 0.0f32, 0.0f32);
     while RUNNING.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(33));
         {
@@ -108,11 +145,138 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
                 *dst = *src;
             }
         }
-        let _ = app.emit("viz-levels", analyser.levels(&samples));
+        // loudness of everything the speakers play (last ~33 ms) vs. Kickgate alone
+        let tail = (rate as usize / 30).min(FFT_SIZE);
+        let mix = samples[FFT_SIZE - tail..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let peaks = meter.peak();
+        let kickgate = peaks.map(|p| p.0);
+        let others = peaks.map(|p| p.1);
+        max_kick = max_kick.max(kickgate.unwrap_or(0.0));
+        max_others = max_others.max(others.unwrap_or(0.0));
+        max_mix = max_mix.max(mix);
+        if last_report.elapsed() > Duration::from_secs(10) {
+            eprintln!("[viz] last 10 s: speakers loudest {max_mix:.3}, Kickgate {}, other apps {max_others:.3}", kickgate.map_or("unknown".into(), |_| format!("{max_kick:.3}")));
+            max_others = 0.0;
+            last_report = std::time::Instant::now();
+            max_kick = 0.0;
+            max_mix = 0.0;
+        }
+        let _ = app.emit(
+            "viz-levels",
+            serde_json::json!({ "levels": analyser.levels(&samples), "mix": mix, "kickgate": kickgate, "others": others }),
+        );
     }
     drop(stream);
     eprintln!("[viz] stopped");
     Ok(())
+}
+
+/// How loud Kickgate itself is right now, from Windows' per-app meter (the green
+/// bar in the Volume Mixer). Works for DRM audio too, but it is one number, not
+/// a spectrum, so the UI uses it to tell Kickgate's sound apart from other apps.
+#[cfg(windows)]
+mod meter {
+    use std::collections::{HashMap, HashSet};
+    use std::time::{Duration, Instant};
+
+    use windows::core::Interface;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+
+    pub struct KickgateMeter {
+        meters: Vec<IAudioMeterInformation>,
+        others: Vec<IAudioMeterInformation>,
+        scanned: Option<Instant>,
+        failed: bool,
+    }
+
+    impl KickgateMeter {
+        pub fn new() -> Self {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            Self { meters: Vec::new(), others: Vec::new(), scanned: None, failed: false }
+        }
+
+        /// Peaks 0..1 of (Kickgate's sound, every other app's sound), or None if Windows can't tell us.
+        pub fn peak(&mut self) -> Option<(f32, f32)> {
+            if self.failed {
+                return None;
+            }
+            // the web player may open its sound session later, so look again now and then
+            if self.scanned.map_or(true, |t| t.elapsed() > Duration::from_secs(2)) {
+                self.scanned = Some(Instant::now());
+                match unsafe { kickgate_meters() } {
+                    Ok((mine, others)) => {
+                        self.meters = mine;
+                        self.others = others;
+                    }
+                    Err(e) => {
+                        eprintln!("[viz] can't read Kickgate's volume meter: {e}");
+                        self.failed = true;
+                        return None;
+                    }
+                }
+            }
+            let peak = |list: &[IAudioMeterInformation]| list.iter().filter_map(|m| unsafe { m.GetPeakValue() }.ok()).fold(0.0, f32::max);
+            Some((peak(&self.meters), peak(&self.others)))
+        }
+    }
+
+    type Meters = Vec<IAudioMeterInformation>;
+    unsafe fn kickgate_meters() -> windows::core::Result<(Meters, Meters)> {
+        unsafe {
+            let family = process_family(std::process::id());
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            let (mut out, mut others) = (Vec::new(), Vec::new());
+            for i in 0..sessions.GetCount()? {
+                let session = sessions.GetSession(i)?;
+                let Ok(control) = session.cast::<IAudioSessionControl2>() else { continue };
+                let Ok(m) = session.cast::<IAudioMeterInformation>() else { continue };
+                // pid 0 is Windows' own system sounds session
+                match control.GetProcessId().unwrap_or(0) {
+                    pid if family.contains(&pid) => out.push(m),
+                    _ => others.push(m),
+                }
+            }
+            Ok((out, others))
+        }
+    }
+
+    /// Kickgate's process id plus all processes it started (the WebView2 web player).
+    fn process_family(root: u32) -> HashSet<u32> {
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        unsafe {
+            if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                if Process32FirstW(snap, &mut e).is_ok() {
+                    loop {
+                        children.entry(e.th32ParentProcessID).or_default().push(e.th32ProcessID);
+                        if Process32NextW(snap, &mut e).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = CloseHandle(snap);
+            }
+        }
+        let mut family = HashSet::from([root]);
+        let mut todo = vec![root];
+        while let Some(p) = todo.pop() {
+            for &c in children.get(&p).into_iter().flatten() {
+                if c != 0 && family.insert(c) {
+                    todo.push(c);
+                }
+            }
+        }
+        family
+    }
 }
 
 #[cfg(not(windows))]
