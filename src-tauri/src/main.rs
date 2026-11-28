@@ -1,6 +1,7 @@
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod listenbrainz;
 mod player;
 
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
@@ -100,6 +101,7 @@ fn main() {
             app_info,
             blocklist,
             radio_plan,
+            listenbrainz::lb_radio,
             plan_mix,
             player::spotify_login,
             player::spotify_restore,

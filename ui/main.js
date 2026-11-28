@@ -595,6 +595,7 @@ function renderStage() {
     <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
     <div class="upnext">
       <div class="upnext-head"><b>${state.radio ? `Radio · songs like “${esc(state.radio.seed.name)}”` : "Up next"}</b><span class="faint" style="font-size:12px">${state.radio && state.radio.loading && !state.queue.length ? "finding…" : state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
+      ${state.radio && state.radio.source ? `<div class="faint" style="font-size:11px;margin:-4px 0 6px">Picked by Kickgate from ${esc(state.radio.source)}</div>` : ""}
       <ol>${queue.length ? queue.map((q, i) => {
         const prev = i === 0 ? t : queue[i - 1];
         return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
@@ -707,9 +708,10 @@ async function startRadio(seed) {
   state.queue = [];
   renderStage();
   try {
-    const songs = await Radio.build(seed, radioCtx(20));
+    const { songs, fromListenBrainz } = await Radio.build(seed, radioCtx(20));
     if (!state.radio || state.radio.seed !== seed) return; // something else started playing
     state.queue = songs;
+    state.radio.source = fromListenBrainz ? "ListenBrainz + your playlists" : "your playlists";
     if (!songs.length) toast("Could not find similar songs");
   } catch (e) {
     console.warn("[Kickgate] radio:", e);
@@ -725,8 +727,8 @@ async function topUpRadio() {
   if (!r || r.loading || state.queue.length > 3 || !state.current || !state.current.uri) return;
   r.loading = true;
   try {
-    const more = await Radio.build(state.current, radioCtx(15));
-    if (state.radio === r) state.queue.push(...more);
+    const { songs } = await Radio.build(state.current, radioCtx(15));
+    if (state.radio === r) state.queue.push(...songs);
   } catch (e) { console.warn("[Kickgate] radio top-up:", e); }
   r.loading = false;
   renderStage();

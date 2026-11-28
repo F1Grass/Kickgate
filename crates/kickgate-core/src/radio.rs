@@ -7,6 +7,8 @@
 //! does not play twice in a row.
 //!
 //! Signals, strongest first:
+//! - `lb_rank`: position in ListenBrainz's radio for the seed artist (open data
+//!   from what listeners play together; 0 = closest match). Not from Spotify.
 //! - `shared_playlists`: how many of your own playlists hold both this song's
 //!   artist and the seed's artist (people put songs of the same style together)
 //! - `shared_genres`: genres this artist shares with the seed artist
@@ -22,6 +24,9 @@ use crate::model::Track;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Signals {
+    /// Position in the ListenBrainz radio (0 = best), if the song came from there.
+    #[serde(default)]
+    pub lb_rank: Option<u32>,
     #[serde(default)]
     pub shared_playlists: u32,
     #[serde(default)]
@@ -42,6 +47,9 @@ pub struct Candidate {
 /// How well a candidate matches the seed song. Higher is better.
 pub fn score(s: &Signals) -> f32 {
     let mut v = 0.0;
+    if let Some(rank) = s.lb_rank {
+        v += 6.0 - (rank as f32 * 0.08).min(3.0);
+    }
     v += 2.0 * (1.0 + s.shared_playlists as f32).ln() * 2.0;
     v += 1.5 * s.shared_genres.min(4) as f32;
     if s.collaborator {
@@ -167,6 +175,18 @@ mod tests {
         ];
         let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
         assert_eq!(out, vec!["s1", "o1", "s2"]);
+    }
+
+    #[test]
+    fn listenbrainz_matches_lead_in_their_order() {
+        let lb = |r| Signals { lb_rank: Some(r), ..Default::default() };
+        let list = vec![
+            c("late", "L", "b", lb(20)),
+            c("pl", "P", "c", Signals { shared_playlists: 1, ..Default::default() }),
+            c("first", "F", "a", lb(0)),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        assert_eq!(out, vec!["first", "late", "pl"]);
     }
 
     #[test]
