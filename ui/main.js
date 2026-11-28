@@ -68,7 +68,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const artistNames = (t) => t.artists.map((a) => a.name).join(", ");
 const keyName = (k) => `${k.number}${k.major ? "B" : "A"}`;
-const playlistById = (id) => (id === "sp-liked" ? real.liked : (real.playlists || []).find((p) => p.id === id) || (real.extra || []).find((p) => p.id === id));
+const playlistById = (id) => (id === "sp-liked" ? real.liked : (real.playlists || []).find((p) => p.id === id) || (real.extra || []).find((p) => p.id === id) || ((real.home && real.home.mixes) || []).find((p) => p.id === id));
 // Your Spotify playlists, once they are loaded.
 const usingReal = () => realSearch() && !!real.playlists;
 const allPlaylists = () => (usingReal() ? real.playlists : []);
@@ -156,7 +156,11 @@ function art(seed) {
 }
 const cover = (seed) => `<div class="cover">${art(seed)}</div>`;
 // Real Spotify songs have real artwork; example songs get generated art.
-const coverFor = (t) => (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
+const mixCover = (m) => {
+  const covers = [...new Set(m.tracks.map((t) => t.coverUrl).filter(Boolean))].slice(0, 4);
+  return covers.length >= 4 ? `<div class="cover mosaic">${covers.map((u) => `<img src="${esc(u)}" alt="" loading="lazy">`).join("")}</div>` : cover(m.id);
+};
+const coverFor = (t) => t.isMix ? mixCover(t) : (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
 
 // ---------- AI filter ----------
 function aiStatus(t) {
@@ -318,7 +322,11 @@ async function loadHome() {
     const raw = tauri
       ? await tauri.invoke("home_mixes", { topArtists: topIds, pool, recent: h.recent.map((t) => t.id), allowlist: [...state.allowlist] })
       : simpleMixes(topIds, pool);
-    h.mixes = raw.map((m) => ({ name: m.artist_name, artistId: m.artist_id, tracks: m.tracks.map((id) => homeTracks.get(id)).filter(Boolean) })).filter((m) => m.tracks.length >= 4);
+    h.mixes = raw.map((m) => ({
+      id: "mix-" + m.artist_id, isMix: true, loaded: true, name: `${m.artist_name} Mix`, artistName: m.artist_name, owner: "Kickgate",
+      description: "Made by Kickgate from what you play: songs by " + m.artist_name + " mixed with others that fit. Similar songs keep playing after the last one.",
+      tracks: m.tracks.map((id) => homeTracks.get(id)).filter(Boolean),
+    })).filter((m) => m.tracks.length >= 4);
   } catch (e) { console.warn("[Kickgate] home mixes:", e); h.mixes = []; }
   h.state = "ready";
   if (route().name === "home") render();
@@ -330,19 +338,24 @@ function simpleMixes(topIds, pool) {
     return { artist_id: a, artist_name: own[0] ? own[0].artists.find((x) => x.id === a).name : "", tracks: [...own.slice(0, 10), ...rest].map((t) => t.id) };
   }).filter((m) => m.artist_name);
 }
-function mixCard(m, i) {
-  const covers = [...new Set(m.tracks.map((t) => t.coverUrl).filter(Boolean))].slice(0, 4);
-  const art = covers.length >= 4
-    ? `<div class="cover mosaic">${covers.map((u) => `<img src="${esc(u)}" alt="" loading="lazy">`).join("")}</div>`
-    : coverFor(m.tracks[0]);
+function mixCard(m) {
   return `
-    <div class="card mix" data-action="home-mix" data-index="${i}">
-      <div class="art">${art}<span class="mix-label">${esc(m.name)}<small>Mix</small></span>
-        <div class="actions"><button class="round-play" data-action="home-mix" data-index="${i}" title="Play" aria-label="Play ${esc(m.name)} mix">${icon("play")}</button></div>
+    <div class="card mix" data-action="open-playlist" data-id="${m.id}">
+      <div class="art">${mixCover(m)}<span class="mix-label">${esc(m.artistName)}<small>Mix</small></span>
+        <div class="actions"><button class="round-play" data-action="play-list" data-id="${m.id}" title="Play" aria-label="Play ${esc(m.name)}">${icon("play")}</button></div>
       </div>
-      <div class="name">${esc(m.name)} Mix</div>
-      <div class="sub">${esc([...new Set(m.tracks.slice(1).flatMap((t) => t.artists.map((a) => a.name)).filter((n) => n !== m.name))].slice(0, 3).join(", "))} and more</div>
+      <div class="name">${esc(m.name)}</div>
+      <div class="sub">${esc([...new Set(m.tracks.slice(1).flatMap((t) => t.artists.map((a) => a.name)).filter((n) => n !== m.artistName))].slice(0, 3).join(", "))} and more</div>
     </div>`;
+}
+// Plays a mix from a song; when it runs out, similar songs keep coming (radio).
+function playMix(m, start = 0) {
+  const list = visible(m.tracks);
+  if (!list.length) return;
+  start = Math.max(0, start);
+  playTrack(list[start], list.slice(start + 1));
+  state.radio = { seed: list[list.length - 1], label: m.name, loading: false, source: "Kickgate, from what you play" };
+  renderStage();
 }
 function songChip(t) {
   const playing = state.current && state.current.id === t.id;
@@ -894,7 +907,7 @@ const views = {
       <div class="pl-head">
         ${coverFor(p)}
         <div style="min-width:0">
-          <div class="eyebrow">Playlist</div>
+          <div class="eyebrow">${p.isMix ? "Made for you" : "Playlist"}</div>
           <h1>${esc(p.name)}</h1>
           <div class="pl-meta"><span>${esc(p.owner)}</span><span class="dot"></span><span>${p.locked ? p.total : shown.length} songs</span>${p.locked ? "" : `<span class="dot"></span><span>${mins} min</span>`}
             ${bpms.length ? `<span class="dot"></span><span>${Math.round(Math.min(...bpms))}–${Math.round(Math.max(...bpms))} BPM</span>` : ""}</div>
@@ -902,14 +915,14 @@ const views = {
       </div>
       <div class="toolbar">
         <button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button>
-        ${p.real ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
+        ${p.real || p.isMix ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
         ${p.locked ? "" : `<button class="icon-btn" data-action="shuffle-list" data-id="${p.id}" title="Shuffle play" aria-label="Shuffle play">${icon("shuffle")}</button>`}
         <span class="spacer"></span>
         ${canEdit(p) ? `<button class="btn" data-action="edit-playlist" data-id="${p.id}">${icon("pencil")}Edit</button>` : ""}
         ${p.spotifyId && !canEdit(p) ? (isSaved(p)
           ? `<button class="btn" data-action="unsave-playlist" data-id="${p.id}">${icon("check")}Saved</button>`
           : `<button class="btn" data-action="save-playlist" data-id="${p.id}">${icon("plus")}Save to library</button>`) : ""}
-        ${p.real ? "" : `<a class="btn" href="#/dj" data-action="open-dj" data-id="${p.id}">See the mix</a>`}
+        ${p.real || p.isMix ? "" : `<a class="btn" href="#/dj" data-action="open-dj" data-id="${p.id}">See the mix</a>`}
       </div>
       ${hidden ? `<div class="banner">${icon("shield")}${hidden} AI song${hidden > 1 ? "s" : ""} hidden from this playlist<span class="spacer"></span><button class="link" data-action="show-ai">Show</button></div>` : ""}
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
@@ -1527,12 +1540,13 @@ document.addEventListener("click", (e) => {
       if (el.dataset.context === "search-history") { rememberSong(t); playTrack(t); startRadio(t); render(); break; }
       const lp = el.dataset.context && playlistById(el.dataset.context);
       if (lp && lp.locked) { playContext(lp, t.uri); break; }
+      if (lp && lp.isMix) { playMix(lp, visible(lp.tracks).indexOf(t)); break; }
       const ctx = lp && lp.tracks;
       if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
       else playTrack(t);
       break;
     }
-    case "play-list": withTracks(id, (t) => playList(t)); break;
+    case "play-list": { const m = playlistById(id); if (m && m.isMix) { playMix(m); toast(`Playing ${m.name}`); break; } withTracks(id, (t) => playList(t)); break; }
     case "dj-play": withTracks(id, (t) => playList(t, 0, true)); break;
     case "shuffle-list": state.shuffle = true; withTracks(id, (t) => playList(t)); toast("Shuffle on"); break;
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
@@ -1559,15 +1573,6 @@ document.addEventListener("click", (e) => {
     case "viz-full": openFull("ring"); break;
     case "np-open": openFull("cover"); break;
     case "home-song": { const t = findTrack(id); if (!t) break; if (state.current && state.current.id === id) { togglePlay(); break; } playTrack(t); startRadio(t); break; }
-    case "home-mix": {
-      e.stopPropagation();
-      const m = real.home.mixes && real.home.mixes[+el.dataset.index];
-      const list = m ? visible(m.tracks) : [];
-      if (!list.length) break;
-      playTrack(list[0], list.slice(1));
-      state.radio = { seed: list[list.length - 1], label: `${m.name} Mix`, loading: false, source: "Kickgate, from what you play" }; // keeps going with similar songs at the end
-      renderStage(); toast(`Playing ${m.name} Mix`); break;
-    }
     case "artist-radio": {
       const pool = [...homeTracks.values()].filter((t) => t.artists.some((a) => a.id === id));
       const t = pool[0];
