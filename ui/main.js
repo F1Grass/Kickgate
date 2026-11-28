@@ -493,7 +493,7 @@ const views = {
   playlist(id) {
     const p = playlistById(id);
     if (!p) return `<p class="empty">Playlist not found.</p>`;
-    if (p.real && !p.loaded) { loadPlaylistTracks(p); }
+    if (p.real && !p.loaded && !p.error) { loadPlaylistTracks(p); } // don't retry a playlist Spotify refused
     const shown = visible(p.tracks);
     const hidden = p.tracks.length - shown.length;
     const mins = Math.round(shown.reduce((s, t) => s + t.duration_ms, 0) / 60000);
