@@ -376,8 +376,12 @@ async function loadPlaylistTracks(p) {
     }
     p.loaded = true;
   } catch (e) {
-    if (e.status === 401 || e.status === 403) real.needsReconnect = true;
-    p.error = String(e.message || e);
+    // 401 = the login itself is broken. 403 on one playlist only means Spotify
+    // won't share that list with personal apps (e.g. playlists made by others),
+    // so it must not hide the whole library behind a "Reconnect" banner.
+    if (e.status === 401) real.needsReconnect = true;
+    p.error = e.status === 403 ? "Spotify doesn't let Kickgate read this playlist (only playlists you made or follow as a collaborator work)." : String(e.message || e);
+    console.warn(`[Kickgate] playlist "${p.name}": ${e.status || ""} ${e.message || e}`);
   }
   p.loading = false;
   render();
@@ -456,7 +460,7 @@ const views = {
       </div>
       ${hidden ? `<div class="banner">${icon("shield")}${hidden} AI song${hidden > 1 ? "s" : ""} hidden from this playlist<span class="spacer"></span><button class="link" data-action="show-ai">Show</button></div>` : ""}
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
-      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.error ? `<p class="empty">Could not load the songs: ${esc(p.error)}</p>` : trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
+      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
   },
 
   dj() {
