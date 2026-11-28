@@ -48,6 +48,11 @@ impl Blocklist {
     pub fn get(&self, artist_id: &str) -> Option<&BlocklistEntry> {
         self.entries.get(artist_id)
     }
+
+    /// Spotify artist IDs of every blocklisted artist.
+    pub fn ids(&self) -> Vec<String> {
+        self.entries.keys().cloned().collect()
+    }
 }
 
 /// Facts about an artist that we can gather from public metadata.

@@ -99,6 +99,15 @@ const WebPlayer = (() => {
     }
   }
 
+  // GET from the Spotify Web API with the user's token, returns JSON.
+  async function get(path) {
+    const res = await fetch("https://api.spotify.com/v1" + path, {
+      headers: { Authorization: "Bearer " + (await getToken()) },
+    });
+    if (!res.ok) throw new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return res.json();
+  }
+
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Right after "ready", Spotify's servers may not know the new player yet ("Device not found").
@@ -128,6 +137,7 @@ const WebPlayer = (() => {
     // Autoplay rules: call from a click so the browser allows sound.
     unlock() { if (player && player.activateElement) player.activateElement(); },
     play,
+    get,
     pause: () => player.pause(),
     resume: () => player.resume(),
     seek: (ms) => player.seek(ms),

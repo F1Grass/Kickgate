@@ -7,7 +7,9 @@ const tauri = window.__TAURI__ ? window.__TAURI__.core : null;
 const tauriEvents = window.__TAURI__ ? window.__TAURI__.event : null;
 
 // Real Spotify playback (librespot, in src-tauri/src/player.rs). Only available inside the app.
-const real = { account: null, loggingIn: false, testing: false, recent: [], web: "off", lastPos: 0 };
+const real = { account: null, loggingIn: false, web: "off", lastPos: 0, blocked: new Set(), results: { q: "", tracks: [], loading: false, error: "" } };
+// Real Spotify search works once the web player is connected.
+const realSearch = () => !!tauri && !!real.account && real.web === "ready";
 
 // Which player makes the sound: Spotify's web player inside this window when it is ready,
 // otherwise librespot (Spotify refuses librespot for many newer accounts).
@@ -179,7 +181,7 @@ function playlistCard(p) {
 function quickTile(t) {
   const playing = state.current && state.current.id === t.id;
   return `
-    <div class="tile ${playing ? "playing" : ""}" data-action="${t.uri ? "play-real" : "play-track"}" data-id="${t.id}">
+    <div class="tile ${playing ? "playing" : ""}" data-action="play-track" data-id="${t.id}">
       ${coverFor(t)}
       <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${esc(artistNames(t))}</div></div>
       <button class="round-play play" aria-label="Play">${icon(playing && state.playing ? "pause" : "play")}</button>
@@ -201,12 +203,12 @@ function trackTable(list, contextId = "") {
         return `
           <tr class="${playing ? "playing" : ""} ${ai ? "ai" : ""}" data-action="play-track" data-id="${t.id}" data-context="${contextId}">
             <td class="idx">${playing ? `<span class="eq"><i></i><i></i><i></i></span>` : `<span class="n">${i + 1}</span><span class="playbtn">${icon("play")}</span>`}</td>
-            <td><div class="title-cell">${cover(t.id)}<div style="min-width:0">
+            <td><div class="title-cell">${coverFor(t)}<div style="min-width:0">
               <div class="tname">${esc(t.name)} ${ai === "blocked" ? `<span class="chip bad">AI</span>` : ai === "suspicious" ? `<span class="chip warn">Maybe AI</span>` : ""}</div>
               <div class="tartist">${esc(artistNames(t))}</div></div></div></td>
             <td class="col-dim col-album">${esc(t.album)}</td>
-            <td class="col-num">${Math.round(t.features.bpm)}</td>
-            <td class="col-num col-hide-sm">${keyName(t.features.key)}</td>
+            <td class="col-num">${t.features ? Math.round(t.features.bpm) : "–"}</td>
+            <td class="col-num col-hide-sm">${t.features ? keyName(t.features.key) : "–"}</td>
             <td style="width:44px"><button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
             <td class="col-num" style="width:64px">${fmt(t.duration_ms)}</td>
           </tr>`;
@@ -233,24 +235,64 @@ function energySvg(order) {
     </svg>`;
 }
 
-// "Paste a Spotify link and play it": the first real-playback test.
-function testCard() {
-  const inApp = !!tauri;
-  const status = !inApp
-    ? `Real playback works only inside the app. Run <code>cargo tauri dev</code>, this page is the browser preview.`
-    : real.account ? `Logged in as <b>${esc(real.account.username)}</b> · Premium · Player: ${esc(real.web === "ready" ? "Spotify web player" : real.web === "starting" ? "starting…" : real.web === "off" ? "librespot" : "librespot (" + real.web + ")")}` : `Log in first, then paste a song link.`;
+// Shown on Home only until Spotify is fully connected.
+function connectCard() {
+  if (!tauri || realSearch()) return "";
+  const step = !real.account
+    ? `<button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button>`
+    : real.web === "starting" ? `<span class="muted">Starting the player…</span>`
+    : `<a class="btn primary" href="#/settings">Connect web player</a>`;
+  const text = !real.account ? "Log in with Spotify Premium to search and play real music."
+    : "One more step: connect the web player in Settings with your Spotify app Client ID.";
   return `
-    <div class="banner" style="display:block;padding:16px 18px;margin-bottom:24px;background:var(--accent-soft)">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">${icon("speaker")}<b style="color:var(--text)">Test real Spotify playback</b><span class="spacer" style="flex:1"></span>
-        ${inApp && !real.account ? `<button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button>` : ""}</div>
-      <div class="muted" style="font-size:13px;margin-bottom:10px">${status}</div>
-      <form id="test-form" style="display:flex;gap:8px">
-        <input class="input" id="test-link" placeholder="Paste a Spotify song link, e.g. https://open.spotify.com/track/…" ${inApp && real.account ? "" : "disabled"}>
-        <button class="btn primary" type="submit" ${inApp && real.account && !real.testing ? "" : "disabled"}>${icon("play")}${real.testing ? "Loading…" : "Play"}</button>
-      </form>
-      ${real.recent.length ? `<div class="quick" style="margin-top:12px">${real.recent.map(quickTile).join("")}</div>` : ""}
+    <div class="banner" style="margin-bottom:24px;background:var(--accent-soft)">${icon("speaker")}
+      <span style="color:var(--text)">${text}</span><span class="spacer"></span>${step}
     </div>`;
 }
+
+// ---------- real Spotify search ----------
+function spotifyTrack(t) {
+  return {
+    id: "sp-" + t.id, uri: t.uri, name: t.name,
+    artists: t.artists.map((a) => ({ id: a.id, name: a.name })),
+    album: t.album ? t.album.name : "", duration_ms: t.duration_ms,
+    coverUrl: t.album && t.album.images && t.album.images.length ? (t.album.images[1] || t.album.images[0]).url : null,
+    features: null,
+    ai: t.artists.some((a) => real.blocked.has(a.id)) ? "blocked" : null,
+  };
+}
+
+async function runSearch(q) {
+  const r = real.results;
+  r.q = q; r.loading = true; r.error = ""; render();
+  try {
+    // Spotify allows at most 10 results per search for new developer apps.
+    const data = await WebPlayer.get(`/search?type=track&limit=10&market=from_token&q=${encodeURIComponent(q)}`);
+    if (r.q !== q) return; // a newer search started
+    r.tracks = (data.tracks ? data.tracks.items : []).filter(Boolean).map(spotifyTrack);
+  } catch (e) {
+    if (r.q !== q) return;
+    r.tracks = []; r.error = String(e.message || e);
+  }
+  r.loading = false;
+  if (route().name === "search") render();
+}
+
+function realSearchView() {
+  const r = real.results;
+  const shown = visible(r.tracks);
+  const hiddenCount = r.tracks.length - shown.length;
+  const body = r.error ? `<p class="empty">Search failed: ${esc(r.error)}</p>`
+    : r.loading && !r.tracks.length ? `<p class="empty">Searching Spotify…</p>`
+    : shown.length ? trackTable(shown, "search") : `<p class="empty">No songs match “${esc(state.search)}”.</p>`;
+  return `
+    <div class="page-head"><div><div class="eyebrow">Spotify</div><h1>Results for “${esc(state.search)}”</h1></div></div>
+    ${hiddenCount ? `<div class="banner">${icon("shield")}${hiddenCount} AI result${hiddenCount > 1 ? "s" : ""} hidden by the AI filter<span class="spacer"></span><a class="link" href="#/settings/ai">Manage</a></div>` : ""}
+    <div class="section" style="margin-top:0">${sectionHead("Songs", `<span class="meta">${r.loading ? "searching…" : shown.length + " found"}</span>`)}${body}</div>`;
+}
+
+// Finds a song by id in the made-up data or the real search results.
+const findTrack = (id) => M.tracks.find((x) => x.id === id) || real.results.tracks.find((x) => x.id === id);
 
 // ---------- views ----------
 const views = {
@@ -268,7 +310,7 @@ const views = {
         <h1>${greet}, ${esc(M.user.name)}</h1></div>
         <div class="chips">${chip("all", "All")}${chip("playlists", "Playlists")}${chip("dj", "DJ mixes")}</div>
       </div>
-      ${testCard()}
+      ${connectCard()}
       ${f !== "dj" ? `<div class="quick">${M.recent.map(quickTile).join("")}</div>` : ""}
       ${f === "all" ? `
       <div class="section">${sectionHead("Your week", `<span class="meta">Mon – today</span>`)}
@@ -292,6 +334,7 @@ const views = {
   },
 
   search() {
+    if (realSearch() && state.search.trim()) return realSearchView();
     const q = state.search.trim().toLowerCase();
     if (!q) {
       const genres = ["Pop", "Hip-Hop", "Electronic", "Rock", "Chill", "Focus", "Workout", "Indie", "Balkan", "Jazz", "Party", "Sleep"];
@@ -711,8 +754,10 @@ document.addEventListener("click", (e) => {
   if (["like", "dj-play", "play-list"].includes(action) && el.closest(".card, tr, .tile")) { e.stopPropagation(); e.preventDefault(); }
   switch (action) {
     case "play-track": {
-      const t = M.tracks.find((x) => x.id === id);
+      const t = findTrack(id);
+      if (!t) break;
       if (state.current && state.current.id === id) { togglePlay(); break; }
+      if (el.dataset.context === "search") { const vis = visible(real.results.tracks); playTrack(t, vis.slice(vis.indexOf(t) + 1)); break; }
       const ctx = el.dataset.context && playlistById(el.dataset.context)?.tracks;
       if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
       else if (el.classList.contains("tile")) { const i = M.recent.indexOf(t); playTrack(t, visible(M.recent.slice(i + 1))); }
@@ -743,11 +788,6 @@ document.addEventListener("click", (e) => {
     case "login": login(); break;
     case "web-login": webLogin(); break;
     case "logout": call("spotify_logout").then(() => { real.account = null; toast("Logged out"); render(); }).catch(() => {}); break;
-    case "play-real": {
-      const t = real.recent.find((x) => x.id === id);
-      if (state.current && state.current.id === id) togglePlay(); else playTrack(t);
-      break;
-    }
   }
 });
 
@@ -767,6 +807,11 @@ document.addEventListener("input", (e) => {
   const el = e.target;
   if (el.id === "top-search") {
     state.search = el.value;
+    if (realSearch()) {
+      clearTimeout(runSearch.timer);
+      const q = el.value.trim();
+      if (q) runSearch.timer = setTimeout(() => runSearch(q), 350);
+    }
     if (route().name !== "search") location.hash = "#/search"; else render();
   }
   if (el.id === "seek" && state.current) {
@@ -787,25 +832,6 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#top-search").focus(); }
   else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
   else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
-});
-
-document.addEventListener("submit", async (e) => {
-  if (e.target.id !== "test-form") return;
-  e.preventDefault();
-  const link = $("#test-link").value.trim();
-  if (!link) return;
-  real.testing = true; render();
-  try {
-    const info = await call("track_info", { input: link });
-    const t = {
-      id: "sp-" + info.id, uri: info.uri, name: info.name,
-      artists: info.artists.map((name) => ({ id: "sp-artist-" + name, name })),
-      album: info.album, duration_ms: info.duration_ms, coverUrl: info.cover_url, features: null, ai: null,
-    };
-    real.recent = [t, ...real.recent.filter((x) => x.id !== t.id)].slice(0, 6);
-    playTrack(t);
-  } catch (_) { /* toast already shown */ }
-  real.testing = false; render();
 });
 
 async function login() {
@@ -844,6 +870,7 @@ async function startWebPlayer() {
     await WebPlayer.start({ state: onWebState, error: (m) => { console.warn("[Kickgate]", m); toast("Web player: " + m); } });
     real.web = "ready";
     toast("Spotify web player is ready");
+    if (state.search.trim()) runSearch(state.search.trim());
   } catch (e) {
     real.web = "failed: " + (e && e.message ? e.message : e);
     console.warn("[Kickgate]", real.web);
@@ -872,6 +899,7 @@ async function start() {
   document.querySelectorAll("[data-icon]").forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
   if (tauri) {
     try { state.version = (await tauri.invoke("app_info")).version; } catch (err) { console.error(err); }
+    tauri.invoke("blocked_artist_ids").then((ids) => { real.blocked = new Set(ids); }).catch((err) => console.warn(err));
     listenToPlayer();
     // log in silently if this computer logged in before
     tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
