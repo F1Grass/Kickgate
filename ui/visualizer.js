@@ -12,6 +12,8 @@
   let realAt = 0;
   let mixPeak = 0; // how loud the speakers are right now (all apps)
   let kickPeak = null; // how loud Kickgate alone is (Windows per-app meter), null = unknown
+  let othersPeak = 0; // how loud every other app is (same meters)
+  let othersAt = -1e9; // last time another app made sound
   let env = 0, envAvg = 0; // Kickgate's loudness, fast and slow
   let playing = false;
   let features = { bpm: 120, energy: 0.6 };
@@ -65,7 +67,7 @@
         // Kickgate is silent: whatever the speakers play comes from other apps
         for (let i = 0; i < BANDS; i++) levels[i] *= 0.85;
         kick *= 0.85;
-      } else if (mixPeak > kickPeak * 1.6 + 0.03) fromKickgateLoudness(); // another app is loud too
+      } else if (now - othersAt < 1500 || mixPeak > kickPeak * 1.6 + 0.03) fromKickgateLoudness(); // another app makes sound too
       else for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
     } else if (playing) {
       if (fresh) {
@@ -177,7 +179,10 @@
     // From Rust (src-tauri/src/viz.rs): { levels, mix, kickgate } or a plain levels array.
     feed(d) {
       if (Array.isArray(d)) real = d;
-      else { real = d.levels; mixPeak = d.mix || 0; kickPeak = d.kickgate ?? null; }
+      else {
+        real = d.levels; mixPeak = d.mix || 0; kickPeak = d.kickgate ?? null; othersPeak = d.others || 0;
+        if (othersPeak > 0.003) othersAt = performance.now();
+      }
       realAt = performance.now();
     },
   };

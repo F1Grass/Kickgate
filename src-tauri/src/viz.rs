@@ -133,7 +133,7 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
     let mut samples = vec![0.0f32; FFT_SIZE];
     let mut meter = meter::KickgateMeter::new();
     let mut last_report = std::time::Instant::now();
-    let (mut max_kick, mut max_mix) = (0.0f32, 0.0f32);
+    let (mut max_kick, mut max_mix, mut max_others) = (0.0f32, 0.0f32, 0.0f32);
     while RUNNING.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(33));
         {
@@ -148,18 +148,22 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
         // loudness of everything the speakers play (last ~33 ms) vs. Kickgate alone
         let tail = (rate as usize / 30).min(FFT_SIZE);
         let mix = samples[FFT_SIZE - tail..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
-        let kickgate = meter.peak();
+        let peaks = meter.peak();
+        let kickgate = peaks.map(|p| p.0);
+        let others = peaks.map(|p| p.1);
         max_kick = max_kick.max(kickgate.unwrap_or(0.0));
+        max_others = max_others.max(others.unwrap_or(0.0));
         max_mix = max_mix.max(mix);
         if last_report.elapsed() > Duration::from_secs(10) {
-            eprintln!("[viz] last 10 s: speakers loudest {max_mix:.3}, Kickgate loudest {}", kickgate.map_or("unknown".into(), |_| format!("{max_kick:.3}")));
+            eprintln!("[viz] last 10 s: speakers loudest {max_mix:.3}, Kickgate {}, other apps {max_others:.3}", kickgate.map_or("unknown".into(), |_| format!("{max_kick:.3}")));
+            max_others = 0.0;
             last_report = std::time::Instant::now();
             max_kick = 0.0;
             max_mix = 0.0;
         }
         let _ = app.emit(
             "viz-levels",
-            serde_json::json!({ "levels": analyser.levels(&samples), "mix": mix, "kickgate": kickgate }),
+            serde_json::json!({ "levels": analyser.levels(&samples), "mix": mix, "kickgate": kickgate, "others": others }),
         );
     }
     drop(stream);
@@ -184,6 +188,7 @@ mod meter {
 
     pub struct KickgateMeter {
         meters: Vec<IAudioMeterInformation>,
+        others: Vec<IAudioMeterInformation>,
         scanned: Option<Instant>,
         failed: bool,
     }
@@ -193,11 +198,11 @@ mod meter {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            Self { meters: Vec::new(), scanned: None, failed: false }
+            Self { meters: Vec::new(), others: Vec::new(), scanned: None, failed: false }
         }
 
-        /// Peak 0..1 of Kickgate's sound, or None if Windows can't tell us.
-        pub fn peak(&mut self) -> Option<f32> {
+        /// Peaks 0..1 of (Kickgate's sound, every other app's sound), or None if Windows can't tell us.
+        pub fn peak(&mut self) -> Option<(f32, f32)> {
             if self.failed {
                 return None;
             }
@@ -205,7 +210,10 @@ mod meter {
             if self.scanned.map_or(true, |t| t.elapsed() > Duration::from_secs(2)) {
                 self.scanned = Some(Instant::now());
                 match unsafe { kickgate_meters() } {
-                    Ok(m) => self.meters = m,
+                    Ok((mine, others)) => {
+                        self.meters = mine;
+                        self.others = others;
+                    }
                     Err(e) => {
                         eprintln!("[viz] can't read Kickgate's volume meter: {e}");
                         self.failed = true;
@@ -213,28 +221,31 @@ mod meter {
                     }
                 }
             }
-            Some(self.meters.iter().filter_map(|m| unsafe { m.GetPeakValue() }.ok()).fold(0.0, f32::max))
+            let peak = |list: &[IAudioMeterInformation]| list.iter().filter_map(|m| unsafe { m.GetPeakValue() }.ok()).fold(0.0, f32::max);
+            Some((peak(&self.meters), peak(&self.others)))
         }
     }
 
-    unsafe fn kickgate_meters() -> windows::core::Result<Vec<IAudioMeterInformation>> {
+    type Meters = Vec<IAudioMeterInformation>;
+    unsafe fn kickgate_meters() -> windows::core::Result<(Meters, Meters)> {
         unsafe {
             let family = process_family(std::process::id());
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
             let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
             let sessions = manager.GetSessionEnumerator()?;
-            let mut out = Vec::new();
+            let (mut out, mut others) = (Vec::new(), Vec::new());
             for i in 0..sessions.GetCount()? {
                 let session = sessions.GetSession(i)?;
                 let Ok(control) = session.cast::<IAudioSessionControl2>() else { continue };
-                if family.contains(&control.GetProcessId().unwrap_or(0)) {
-                    if let Ok(m) = session.cast::<IAudioMeterInformation>() {
-                        out.push(m);
-                    }
+                let Ok(m) = session.cast::<IAudioMeterInformation>() else { continue };
+                // pid 0 is Windows' own system sounds session
+                match control.GetProcessId().unwrap_or(0) {
+                    pid if family.contains(&pid) => out.push(m),
+                    _ => others.push(m),
                 }
             }
-            Ok(out)
+            Ok((out, others))
         }
     }
 
