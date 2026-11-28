@@ -418,3 +418,28 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
   .np-controls { grid-template-columns: 1fr; justify-items: center; }
   .np-next, .np-controls .vol { display: none; }
 }
+
+/* segmented choice (Settings) */
+.seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--surface-2, rgba(255,255,255,.06)); border: 1px solid var(--line); flex: none; }
+.seg button { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 999px; cursor: pointer; }
+.seg button.on { background: var(--text); color: var(--bg); }
+
+/* ---------- player as a bar along the bottom ---------- */
+.full-btn-bar { display: none; }
+body.player-bottom .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+body.player-bottom .stage { display: grid; align-items: center; padding: 10px 16px; gap: 4px 18px;
+  grid-template-columns: 56px minmax(140px, 1fr) minmax(320px, 2.2fr) minmax(120px, 1fr) auto;
+  grid-template-areas: "art meta transport viz full" "art meta scrub vol full"; }
+body.player-bottom .stage-top, body.player-bottom .stage-art, body.player-bottom .upnext { display: none; }
+body.player-bottom .stage.empty { display: none; }
+body.player-bottom .stage-mini-art { display: block; grid-area: art; }
+body.player-bottom .stage-mini-art .cover { width: 56px; height: 56px; }
+body.player-bottom .stage-meta { grid-area: meta; min-width: 0; }
+body.player-bottom .stage-meta .tname { font-size: 14px; }
+body.player-bottom .stage .transport { grid-area: transport; justify-content: center; gap: 14px; }
+body.player-bottom .stage .play-main { width: 40px; height: 40px; }
+body.player-bottom .stage .scrub { grid-area: scrub; }
+body.player-bottom .stage .viz { grid-area: viz; height: 26px; }
+body.player-bottom .stage .vol { grid-area: vol; }
+body.player-bottom .full-btn-bar { display: grid; grid-area: full; }
+@media (max-width: 1000px) { body.player-bottom .stage { display: flex; } body.player-bottom .stage .viz, body.player-bottom .full-btn-bar { display: none; } }

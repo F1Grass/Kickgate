@@ -51,7 +51,16 @@ const state = {
   search: "",
   normalize: false, // "Normalize volume", off by default
   radio: null, // { seed, loading } while playing "songs like this one"
+  playerPos: "side", // "side" panel or "bottom" bar
 };
+
+// Settings you choose are remembered on this computer.
+const SETTINGS_KEY = "kickgate-settings";
+const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos"];
+try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, state[k]])))); } catch (_) { /* storage off */ }
+}
 
 // ---------- helpers ----------
 const $ = (sel) => document.querySelector(sel);
@@ -918,9 +927,15 @@ function settingsAi() {
 
 function settingsAppearance() {
   return `
+    <div class="group-title">Layout</div>
+    <div class="group">
+      <div class="setting">
+        <div><div class="s-title">Player position</div><div class="s-desc">Keep the player as a panel on the right, or as a bar along the bottom like most music apps.</div></div>
+        <div class="seg" role="group" aria-label="Player position">${[["side", "Side"], ["bottom", "Bottom"]].map(([v, l]) => `<button class="${state.playerPos === v ? "on" : ""}" data-action="player-pos" data-id="${v}" aria-pressed="${state.playerPos === v}">${l}</button>`).join("")}</div>
+      </div>
+    </div>
     <div class="group-title">Effects</div>
     <div class="group">
-      ${toggle("blur", "Glass blur", "Live blur behind the panels. Turn it off on slower computers.")}
       ${toggle("tint", "Background follows the cover", "The soft moving background takes its colours from the album cover of the song that is playing.")}
       ${toggle("viz", "Visualizer", "Show the audio visualizer in the player. On Windows it follows the real music by listening to your speakers while Kickgate plays (nothing is recorded or saved), so other sounds playing at the same time move it too.")}
     </div>`;
@@ -937,6 +952,7 @@ function blendFor(a, b) {
 
 function renderStage() {
   const t = state.current;
+  $("#stage").classList.toggle("empty", !t);
   if (!t) {
     $("#stage").innerHTML = `
       <div class="stage-top"><div class="eyebrow">Nothing playing</div></div>
@@ -967,6 +983,7 @@ function renderStage() {
       <button class="icon-btn keep" data-action="next" aria-label="Next">${icon("next")}</button>
       <button class="icon-btn ${state.repeat ? "on" : ""}" data-action="repeat" aria-label="Repeat song" aria-pressed="${state.repeat}">${icon("repeat")}</button>
     </div>
+    <button class="icon-btn full-btn-bar" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button>
     <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
     <div class="upnext">
       <div class="upnext-head"><b>${state.context ? `Playing “${esc(state.context.name)}” · Spotify's order` : state.radio ? `Radio · songs like “${esc(state.radio.seed.name)}”` : "Up next"}</b><span class="faint" style="font-size:12px">${state.radio && state.radio.loading && !state.queue.length ? "finding…" : state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
@@ -1146,7 +1163,7 @@ function rgbToHsl(r, g, b) {
 
 function syncPlayer() {
   document.body.classList.toggle("playing", state.playing);
-  document.body.classList.toggle("no-blur", !state.blur);
+  document.body.classList.toggle("player-bottom", state.playerPos === "bottom");
   Viz.setPlaying(state.playing && state.viz);
   if (state.current) Viz.setTrack(state.current.features);
   applyTint();
@@ -1452,13 +1469,14 @@ document.addEventListener("click", (e) => {
     case "toggle-play": togglePlay(); break;
     case "viz-full": openFull("ring"); break;
     case "np-open": openFull("cover"); break;
+    case "player-pos": state.playerPos = id; saveSettings(); syncPlayer(); render(); break;
     case "np-close": e.stopPropagation(); closeFull(); break;
     case "np-mode": e.stopPropagation(); np.mode = np.mode === "ring" ? "cover" : "ring"; renderFull(); break;
     case "next": next(); break;
     case "prev": prev(); break;
-    case "shuffle": state.shuffle = !state.shuffle; renderStage(); break;
-    case "repeat": state.repeat = !state.repeat; renderStage(); toast(state.repeat ? "Repeating this song" : "Repeat off"); break;
-    case "dj-mode": state.djMode = !state.djMode; renderStage(); render(); toast(state.djMode ? "Auto DJ on: every playlist plays as a DJ mix" : "Auto DJ off"); break;
+    case "shuffle": state.shuffle = !state.shuffle; saveSettings(); renderStage(); break;
+    case "repeat": state.repeat = !state.repeat; saveSettings(); renderStage(); toast(state.repeat ? "Repeating this song" : "Repeat off"); break;
+    case "dj-mode": state.djMode = !state.djMode; saveSettings(); renderStage(); render(); toast(state.djMode ? "Auto DJ on: every playlist plays as a DJ mix" : "Auto DJ off"); break;
     case "jump": { if (state.context) { toast("Spotify picks the order for this playlist"); break; } const i = +el.dataset.index; state.history.push(state.current); state.queue.splice(0, i); const [t] = state.queue.splice(0, 1); state.current = t; state.position = 0; state.playing = true; if (t.uri) engine.play(t.uri); topUpRadio(); syncPlayer(); render(); break; }
     case "show-ai": state.hideAi = false; render(); break;
     case "hide-ai": state.hideAi = true; render(); break;
@@ -1479,6 +1497,7 @@ document.addEventListener("change", (e) => {
   const s = e.target.dataset.setting;
   if (s) {
     state[s] = e.target.checked;
+    saveSettings();
     if (s === "hideAi" || s === "strict") state.mix = null;
     if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
     if (s === "viz") listenToSpeakers(state.viz);
@@ -1508,6 +1527,7 @@ document.addEventListener("input", (e) => {
   }
   if (el.id === "volume" || el.id === "np-volume") {
     state.volume = +el.value;
+    clearTimeout(saveSettings.t); saveSettings.t = setTimeout(saveSettings, 400);
     el.style.setProperty("--p", el.value + "%");
     if (tauri && real.account) engine.volume(state.volume / 100);
   }
