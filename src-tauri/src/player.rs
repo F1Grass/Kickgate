@@ -380,11 +380,20 @@ fn remember_web_token(app: &AppHandle, client_id: &str, token: &librespot::oauth
         if let Some(dir) = file.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(file, format!("{client_id}\n{}", token.refresh_token));
+        // Spotify sends a new refresh token with each refresh and the old one stops working,
+        // so always keep the newest one (but never overwrite it with an empty one).
+        if !token.refresh_token.is_empty() {
+            let _ = std::fs::write(file, format!("{client_id}\n{}", token.refresh_token));
+        }
     }
 }
 
+/// Only one refresh at a time: two refreshes with the same refresh token would make
+/// Spotify reject the second one and invalidate the saved login.
+static REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn oauth_web_token(app: &AppHandle) -> Result<WebToken, String> {
+    let _guard = REFRESH_LOCK.lock().await;
     if let Some((access, until)) = WEB_OAUTH.lock().unwrap().clone() {
         if until > std::time::Instant::now() + Duration::from_secs(60) {
             return Ok(WebToken {

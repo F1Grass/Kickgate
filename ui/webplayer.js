@@ -25,13 +25,18 @@ const WebPlayer = (() => {
   let token = null;
   let tokenUntil = 0;
 
+  let pending = null; // one token request at a time
   async function getToken() {
     if (token && Date.now() < tokenUntil - 60000) return token;
-    const t = await window.__TAURI__.core.invoke("web_token");
-    console.info("[Kickgate] web player token from", t.source);
-    token = t.access_token;
-    tokenUntil = Date.now() + t.expires_in_secs * 1000;
-    return token;
+    if (!pending) {
+      pending = window.__TAURI__.core.invoke("web_token").then((t) => {
+        console.info("[Kickgate] web player token from", t.source);
+        token = t.access_token;
+        tokenUntil = Date.now() + t.expires_in_secs * 1000;
+        return token;
+      }).finally(() => { pending = null; });
+    }
+    return pending;
   }
 
   function loadSdk() {
