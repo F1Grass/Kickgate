@@ -76,7 +76,12 @@ const WebPlayer = (() => {
       },
     });
     for (const kind of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
-      player.addListener(kind, ({ message }) => { console.error("[Kickgate]", kind, message); handlers.error(`${kind.replace("_", " ")}: ${message}`); });
+      player.addListener(kind, ({ message }) => {
+        // harmless: a pause/seek arrived while Spotify had no song loaded (e.g. between songs)
+        if (/no list was loaded/i.test(message)) { console.info("[Kickgate] ignored:", message); return; }
+        console.error("[Kickgate]", kind, message);
+        handlers.error(`${kind.replace("_", " ")}: ${message}`);
+      });
     }
     player.addListener("player_state_changed", (s) => s && handlers.state(s));
     const ready = new Promise((resolve, reject) => {
