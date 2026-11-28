@@ -808,7 +808,7 @@ function listenToPlayer() {
     else if (ev.kind === "paused") { state.playing = false; state.position = ev.position_ms; syncPlayer(); }
     else if (ev.kind === "position") { state.position = ev.position_ms; updateProgress(); }
     else if (ev.kind === "end_of_track") next(true);
-    else if (ev.kind === "unavailable") { toast("This song is not available in your country"); next(true); }
+    else if (ev.kind === "unavailable") { toast("Spotify refused to play this song on this account"); next(true); }
   });
 }
 
