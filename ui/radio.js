@@ -30,12 +30,28 @@ const Radio = (() => {
 
   const norm = (s) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
+  // Spotify limits how many searches a personal app may do ("429 Too many requests").
+  // So: remember answers (this session), and after a 429 stop searching for a while.
+  const searchCache = new Map();
+  let pausedUntil = 0;
+  let searchesThisRadio = 0;
+  const MAX_SEARCHES_PER_RADIO = 24;
   async function search(q, limit = 10) {
+    if (q.length > 240) q = q.slice(0, 240); // Spotify refuses queries over 250 characters
+    const key = limit + "|" + q;
+    if (searchCache.has(key)) return searchCache.get(key);
+    if (Date.now() < pausedUntil || searchesThisRadio >= MAX_SEARCHES_PER_RADIO) return [];
+    searchesThisRadio++;
     try {
       const d = await WebPlayer.get(`/search?type=track&limit=${limit}&market=from_token&q=${encodeURIComponent(q)}`);
-      return (d.tracks ? d.tracks.items : []).filter((t) => t && t.uri && !t.is_local);
+      const res = (d.tracks ? d.tracks.items : []).filter((t) => t && t.uri && !t.is_local);
+      searchCache.set(key, res);
+      return res;
     } catch (e) {
-      console.warn("[Kickgate] radio: Spotify lookup failed:", q, e.message);
+      if (e.status === 429) {
+        pausedUntil = Date.now() + 60_000;
+        console.warn("[Kickgate] radio: Spotify says too many searches, pausing searches for 1 minute");
+      } else console.warn("[Kickgate] radio: Spotify lookup failed:", q, e.message);
       return [];
     }
   }
@@ -43,12 +59,37 @@ const Radio = (() => {
   // Finds one ListenBrainz song in Spotify's catalog (same title and artist).
   // Tries an exact field search first, then a plain one (handles odd characters).
   const strip = (s) => norm(s.replace(/\s*[([].*$/, "").replace(/\s+-\s+.*$/, ""));
+  // ListenBrainz song -> Spotify song, remembered on this computer so the same
+  // song never costs a search twice (null = not on Spotify).
+  const MATCH_KEY = "kickgate-lb-matches";
+  let matches = {};
+  try { matches = JSON.parse(localStorage.getItem(MATCH_KEY) || "{}"); } catch { matches = {}; }
+  const slim = (t) => t && { id: t.id, uri: t.uri, name: t.name, duration_ms: t.duration_ms,
+    artists: t.artists.map((a) => ({ id: a.id, name: a.name })),
+    album: t.album ? { name: t.album.name, images: (t.album.images || []).slice(0, 2) } : null };
+  function saveMatches() {
+    const keys = Object.keys(matches);
+    if (keys.length > 3000) keys.slice(0, keys.length - 3000).forEach((k) => delete matches[k]);
+    try { localStorage.setItem(MATCH_KEY, JSON.stringify(matches)); } catch { /* full or off */ }
+  }
   async function findOnSpotify(song) {
+    const key = norm(song.artist) + "|" + norm(song.title);
+    if (key in matches) return matches[key];
+    const before = searchesThisRadio, paused = Date.now() < pausedUntil;
+    const hit = slim(await findOnSpotifyLive(song));
+    // only remember "not on Spotify" if we really searched (not skipped because of limits)
+    if (hit || (!paused && Date.now() >= pausedUntil && searchesThisRadio > before)) { matches[key] = hit || null; saveMatches(); }
+    return hit;
+  }
+  async function findOnSpotifyLive(song) {
     const artist = norm(song.artist), title = strip(song.title);
     const fits = (t) =>
       t.artists.some((a) => { const n = norm(a.name); return n && (artist.includes(n) || n.includes(artist)); }) &&
       (() => { const n = strip(t.name); return n && (n === title || n.startsWith(title) || title.startsWith(n)); })();
-    for (const q of [`track:"${song.title}" artist:"${song.artist.split(/ feat\.? | ft\.? | & |, /i)[0]}"`, `${song.title} ${song.artist}`]) {
+    // Medleys like "Song A / Song B / …" by 9 artists: search for the first song and artist only.
+    const t1 = song.title.split(" / ")[0].slice(0, 100);
+    const a1 = song.artist.split(/ feat\.? | ft\.? | & |, | \/ /i)[0].slice(0, 80);
+    for (const q of [`track:"${t1}" artist:"${a1}"`, `${t1} ${a1}`]) {
       const hit = (await search(q, 10)).find(fits);
       if (hit) return hit;
     }
@@ -67,6 +108,7 @@ const Radio = (() => {
 
   // ctx: { toTrack(raw), playlists, loadPlaylist(p), exclude: [ids], allowlist: [ids], limit }
   async function build(seed, ctx) {
+    searchesThisRadio = 0;
     const seedIds = new Set(seed.artists.map((a) => a.id));
     const main = seed.artists[0];
     const cands = new Map();
@@ -126,8 +168,8 @@ const Radio = (() => {
       }
     } catch (_) { /* no token: playlists only */ }
     if (!lbSongs.length && lbError) console.warn("[Kickgate] radio: ListenBrainz:", lbError);
-    const wanted = lbSongs.slice(0, 30);
-    const matched = await pool(wanted, 5, findOnSpotify);
+    const wanted = lbSongs.slice(0, 30); // remembered matches are free; live searches stop at MAX_SEARCHES_PER_RADIO
+    const matched = await pool(wanted, 3, findOnSpotify);
     matched.forEach((raw, rank) => { if (raw) add(ctx.toTrack(raw), { lb_rank: rank, same_artist: raw.artists.some((a) => seedIds.has(a.id)) }); });
 
     const spotifySongs = await spotifyRun;

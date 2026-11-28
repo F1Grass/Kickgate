@@ -10,6 +10,12 @@
   const noise = new Float32Array(BANDS).map(() => Math.random());
   let real = null; // last real spectrum from the backend, if any
   let realAt = 0;
+  let mixPeak = 0; // how loud the speakers are right now (all apps)
+  let kickPeak = null; // how loud Kickgate alone is (Windows per-app meter), null = unknown
+  let othersPeak = 0; // how loud every other app is (same meters)
+  let othersAt = -1e9; // last time another app made sound
+  let env = 0, envAvg = 0; // Kickgate's loudness, fast and slow
+  let prevPeak = 0;
   let playing = false;
   let features = { bpm: 120, energy: 0.6 };
   let kick = 0;
@@ -36,9 +42,39 @@
     }
   }
 
+  // Bars driven only by Kickgate's own loudness: used when another app is also
+  // making sound, so its spectrum can't be trusted. Beats come from loudness jumps.
+  function fromKickgateLoudness() {
+    const p = kickPeak || 0;
+    env += (p - env) * (p > env ? 0.6 : 0.15);
+    envAvg += (env - envAvg) * 0.02;
+    if (env > envAvg * 1.25 && env > 0.05) kick = Math.max(kick, Math.min(1, (env - envAvg) * 4));
+    kick *= 0.86;
+    const e = Math.min(1, env * 1.8);
+    const flicker = Math.min(1, Math.abs(p - prevPeak) * 6); // quick changes = hi-hats, snares
+    prevPeak = p;
+    for (let i = 0; i < BANDS; i++) {
+      const x = i / (BANDS - 1);
+      noise[i] += (Math.random() - noise[i]) * 0.12;
+      const body = Math.pow(1 - x, 0.9) * 0.45 + 0.08;
+      const low = x < 0.25 ? kick * (1 - x / 0.25) * 0.9 : 0; // bass on the left jumps on beats
+      const high = x > 0.55 ? flicker * (x - 0.55) * 1.6 * noise[i] : 0; // treble on the right flickers
+      const target = Math.min(1, (body * (0.4 + noise[i] * 0.6)) * e + (low + high) * e);
+      levels[i] += (target - levels[i]) * (target > levels[i] ? 0.6 : 0.2);
+    }
+  }
+
   function step(now) {
-    if (playing) {
-      if (real && now - realAt < 500) {
+    const fresh = real && now - realAt < 500;
+    if (playing && fresh && kickPeak !== null) {
+      if (kickPeak < 0.005) {
+        // Kickgate is silent: whatever the speakers play comes from other apps
+        for (let i = 0; i < BANDS; i++) levels[i] *= 0.85;
+        kick *= 0.85;
+      } else if (now - othersAt < 1500) fromKickgateLoudness(); // another app is clearly audible too
+      else for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
+    } else if (playing) {
+      if (fresh) {
         // jump up fast on a hit, fall back a little slower (looks like real meters)
         for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
       } else simulate(now);
@@ -144,6 +180,16 @@
     attach(canvas, mode = "bars") { if (canvas) { canvas.dataset.mode = mode; canvases.add(canvas); } },
     setPlaying(p) { playing = p; },
     setTrack(f) { if (f) features = { bpm: f.bpm || 120, energy: f.energy ?? 0.6 }; },
-    feed(arr) { real = arr; realAt = performance.now(); },
+    // From Rust (src-tauri/src/viz.rs): { levels, mix, kickgate } or a plain levels array.
+    feed(d) {
+      if (Array.isArray(d)) real = d;
+      else {
+        real = d.levels; mixPeak = d.mix || 0; kickPeak = d.kickgate ?? null; othersPeak = d.others || 0;
+        // another app only counts when it's loud enough to change the picture:
+        // a faint notification or an idle tab under Kickgate's music doesn't
+        if (othersPeak > 0.03 && othersPeak > (kickPeak || 0) * 0.35) othersAt = performance.now();
+      }
+      realAt = performance.now();
+    },
   };
 })();
