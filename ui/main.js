@@ -49,6 +49,7 @@ const state = {
   viz: true,
   homeFilter: "all",
   search: "",
+  radio: null, // { seed, loading } while playing "songs like this one"
 };
 
 // ---------- helpers ----------
@@ -593,11 +594,11 @@ function renderStage() {
     </div>
     <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
     <div class="upnext">
-      <div class="upnext-head"><b>Up next</b><span class="faint" style="font-size:12px">${state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
+      <div class="upnext-head"><b>${state.radio ? `Radio · songs like “${esc(state.radio.seed.name)}”` : "Up next"}</b><span class="faint" style="font-size:12px">${state.radio && state.radio.loading && !state.queue.length ? "finding…" : state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
       <ol>${queue.length ? queue.map((q, i) => {
         const prev = i === 0 ? t : queue[i - 1];
         return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
-          <li class="q-row" data-action="jump" data-index="${i}">${cover(q.id)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div></li>`;
+          <li class="q-row" data-action="jump" data-index="${i}">${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div></li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "bars");
@@ -679,6 +680,7 @@ async function replan() {
 // ---------- playback (simulated until librespot is wired up) ----------
 function playTrack(t, upcoming = []) {
   if (isHidden(t)) { toast("This song is hidden by the AI filter"); return; }
+  state.radio = null;
   if (t.uri) { WebPlayer.unlock(); engine.play(t.uri); }
   if (state.current && state.current !== t) state.history.push(state.current);
   state.current = t;
@@ -688,6 +690,48 @@ function playTrack(t, upcoming = []) {
   syncPlayer();
   render();
 }
+// ---------- song radio ----------
+// Plays songs in the same style after a song (see radio.js and kickgate-core/src/radio.rs).
+const radioCtx = (limit) => ({
+  toTrack: spotifyTrack,
+  playlists: real.playlists || [],
+  loadPlaylist: loadPlaylistTracks,
+  exclude: [state.current, ...state.history, ...state.queue].filter(Boolean).map((t) => t.id),
+  allowlist: [...state.allowlist],
+  limit,
+});
+
+async function startRadio(seed) {
+  if (!realSearch() || !seed || !seed.uri) return;
+  state.radio = { seed, loading: true };
+  state.queue = [];
+  renderStage();
+  try {
+    const songs = await Radio.build(seed, radioCtx(20));
+    if (!state.radio || state.radio.seed !== seed) return; // something else started playing
+    state.queue = songs;
+    if (!songs.length) toast("Could not find similar songs");
+  } catch (e) {
+    console.warn("[Kickgate] radio:", e);
+    toast("Could not find similar songs");
+  }
+  if (state.radio && state.radio.seed === seed) state.radio.loading = false;
+  renderStage();
+}
+
+// When the radio queue runs low, add more songs like the one playing now.
+async function topUpRadio() {
+  const r = state.radio;
+  if (!r || r.loading || state.queue.length > 3 || !state.current || !state.current.uri) return;
+  r.loading = true;
+  try {
+    const more = await Radio.build(state.current, radioCtx(15));
+    if (state.radio === r) state.queue.push(...more);
+  } catch (e) { console.warn("[Kickgate] radio top-up:", e); }
+  r.loading = false;
+  renderStage();
+}
+
 async function playList(list, startIndex = 0, forceDj = false) {
   let vis = visible(list);
   if (!vis.length) return;
@@ -703,7 +747,14 @@ async function playList(list, startIndex = 0, forceDj = false) {
 function next(auto = false) {
   if (!state.current) return;
   if (auto && state.repeat) { state.position = 0; if (state.current.uri) engine.play(state.current.uri); updateProgress(); return; }
-  if (!state.queue.length) { state.playing = false; state.position = 0; syncPlayer(); render(); return; }
+  if (!state.queue.length) {
+    // Out of songs: keep going with songs like the last one (like a radio).
+    if (realSearch() && state.current.uri && !(state.radio && state.radio.loading)) {
+      const seed = state.current;
+      startRadio(seed).then(() => { if (state.current === seed && state.queue.length) next(); });
+    }
+    state.playing = false; state.position = 0; syncPlayer(); render(); return;
+  }
   const i = state.shuffle ? Math.floor(Math.random() * state.queue.length) : 0;
   const [t] = state.queue.splice(i, 1);
   state.history.push(state.current);
@@ -712,6 +763,7 @@ function next(auto = false) {
   state.playing = true;
   if (t.uri) engine.play(t.uri);
   else if (tauri && real.account) engine.pause();
+  topUpRadio();
   syncPlayer();
   render();
 }
@@ -788,7 +840,7 @@ document.addEventListener("click", (e) => {
       const t = findTrack(id);
       if (!t) break;
       if (state.current && state.current.id === id) { togglePlay(); break; }
-      if (el.dataset.context === "search") { const vis = visible(real.results.tracks); playTrack(t, vis.slice(vis.indexOf(t) + 1)); break; }
+      if (el.dataset.context === "search") { playTrack(t); startRadio(t); break; }
       const ctx = el.dataset.context && playlistById(el.dataset.context)?.tracks;
       if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
       else playTrack(t);
@@ -810,7 +862,7 @@ document.addEventListener("click", (e) => {
     case "shuffle": state.shuffle = !state.shuffle; renderStage(); break;
     case "repeat": state.repeat = !state.repeat; renderStage(); toast(state.repeat ? "Repeating this song" : "Repeat off"); break;
     case "dj-mode": state.djMode = !state.djMode; renderStage(); render(); toast(state.djMode ? "Auto DJ on: every playlist plays as a DJ mix" : "Auto DJ off"); break;
-    case "jump": { const i = +el.dataset.index; state.history.push(state.current); state.queue.splice(0, i); const [t] = state.queue.splice(0, 1); state.current = t; state.position = 0; state.playing = true; syncPlayer(); render(); break; }
+    case "jump": { const i = +el.dataset.index; state.history.push(state.current); state.queue.splice(0, i); const [t] = state.queue.splice(0, 1); state.current = t; state.position = 0; state.playing = true; if (t.uri) engine.play(t.uri); topUpRadio(); syncPlayer(); render(); break; }
     case "show-ai": state.hideAi = false; render(); break;
     case "hide-ai": state.hideAi = true; render(); break;
     case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;

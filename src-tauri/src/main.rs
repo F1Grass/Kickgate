@@ -44,6 +44,31 @@ fn blocklist() -> Vec<BlockedArtist> {
         .collect()
 }
 
+/// Orders radio candidates (see kickgate-core/src/radio.rs). Returns track IDs.
+#[tauri::command]
+fn radio_plan(
+    candidates: Vec<kickgate_core::radio::Candidate>,
+    exclude: Vec<String>,
+    allowlist: Vec<String>,
+    limit: usize,
+) -> Vec<String> {
+    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
+    filter.user_allowlist = allowlist.into_iter().collect();
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    // small random nudge per song, so every radio is a bit different
+    let jitter = |id: &str| {
+        let mut h = seed ^ 0x9E37_79B9_7F4A_7C15;
+        for b in id.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01B3);
+        }
+        (h % 1000) as f32 / 1000.0
+    };
+    kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, jitter, limit)
+}
+
 #[derive(Serialize)]
 struct MixPlan {
     /// Track IDs in mix order.
@@ -74,6 +99,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             blocklist,
+            radio_plan,
             plan_mix,
             player::spotify_login,
             player::spotify_restore,
