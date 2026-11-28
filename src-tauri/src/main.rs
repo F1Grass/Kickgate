@@ -26,10 +26,22 @@ fn app_info() -> AppInfo {
     }
 }
 
-/// Spotify artist IDs on the community AI blocklist, used to hide search results.
+#[derive(Serialize)]
+struct BlockedArtist {
+    id: String,
+    name: String,
+    evidence: String,
+}
+
+/// The community AI blocklist, used to hide songs and to list it in Settings.
 #[tauri::command]
-fn blocked_artist_ids() -> Vec<String> {
-    Blocklist::from_toml(BLOCKLIST).unwrap_or_default().ids()
+fn blocklist() -> Vec<BlockedArtist> {
+    let list = Blocklist::from_toml(BLOCKLIST).unwrap_or_default();
+    list.ids()
+        .into_iter()
+        .filter_map(|id| list.get(&id).cloned())
+        .map(|e| BlockedArtist { id: e.id, name: e.name, evidence: e.evidence })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -61,7 +73,7 @@ fn main() {
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
-            blocked_artist_ids,
+            blocklist,
             plan_mix,
             player::spotify_login,
             player::spotify_restore,
