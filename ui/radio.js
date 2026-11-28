@@ -115,7 +115,9 @@ const Radio = (() => {
         lbSongs = await tryLb(name, kind, mode);
         if (lbSongs.length) { lbVia = `${name} (${mode})`; break; }
       }
-      if (!lbSongs.length) {
+      // MusicBrainz style tags only when nothing else knows this artist
+      const spotifyHas = (await Promise.race([spotifyRun, sleep(50).then(() => null)])) || [];
+      if (!lbSongs.length && !spotifyHas.length) {
         const tags = await styleTags(main.name);
         for (const tag of tags) {
           lbSongs = await tryLb(tag, "tag", "easy");
