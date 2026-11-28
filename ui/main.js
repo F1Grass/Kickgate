@@ -144,7 +144,7 @@ function art(seed) {
 }
 const cover = (seed) => `<div class="cover">${art(seed)}</div>`;
 // Real Spotify songs have real artwork; example songs get generated art.
-const coverFor = (t) => (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
+const coverFor = (t) => (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
 
 // ---------- AI filter ----------
 function aiStatus(t) {
@@ -816,7 +816,7 @@ const views = {
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
       ${scopeBanner()}
       ${p.description ? `<p class="lede" style="margin:-4px 0 12px">${esc(p.description)}</p>` : ""}
-      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.locked && p.tracks.length ? `${p.total && p.tracks.length >= p.total ? "" : `<p class="faint" style="font-size:12px;margin:0 0 8px">Kickgate has seen ${p.tracks.length} of ${p.total || "?"} songs while this played. The rest show up as you keep listening.</p>`}${trackTable(state.hideAi ? shown : p.tracks, p.id)}` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
+      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.locked && p.tracks.length ? `${p.total && p.tracks.length >= p.total ? "" : `<p class="faint" style="font-size:12px;margin:0 0 8px">Kickgate has seen ${p.tracks.length} of ${p.total || "?"} songs while this played. The rest show up as you keep listening.</p>`}${trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}`;
   },
 
   dj() {
@@ -1303,6 +1303,23 @@ function renderNav(active) {
   shield.classList.toggle("off", !state.hideAi);
   shield.innerHTML = `${icon("shield")}<span>${state.hideAi ? `AI filter on${blocked ? ` · ${blocked}` : ""}${state.strict ? " · strict" : ""}` : "AI filter off"}</span>`;
 }
+
+// Long lists (Liked Songs can be 1000+ songs) are shown 150 rows at a time;
+// more appear as you scroll down, so the page stays quick.
+const ROWS_STEP = 150;
+const rowsShown = {};
+const windowed = (list, id) => list.slice(0, rowsShown[id] || ROWS_STEP);
+const moreRows = (list, id) => (list.length > (rowsShown[id] || ROWS_STEP) ? `<div class="more-rows faint" style="padding:16px;text-align:center;font-size:12px">Scroll for more songs…</div>` : "");
+let moreQueued = false;
+document.addEventListener("scroll", (e) => {
+  const v = e.target;
+  if (moreQueued || !v || v.id !== "view" || !v.querySelector(".more-rows")) return;
+  if (v.scrollTop + v.clientHeight < v.scrollHeight - 800) return;
+  const r = route();
+  if (r.name !== "playlist") return;
+  moreQueued = true;
+  requestAnimationFrame(() => { rowsShown[r.arg] = (rowsShown[r.arg] || ROWS_STEP) + ROWS_STEP; moreQueued = false; render(); });
+}, true);
 
 function render() {
   const r = route();

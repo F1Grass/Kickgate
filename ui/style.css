@@ -45,10 +45,12 @@ svg.i.fill { fill: currentColor; stroke: none; }
 
 /* ---------- Background ---------- */
 .aurora { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.aurora i { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(120px); opacity: .55; transition: background 1.8s ease; }
-.aurora .b1 { background: var(--c1); left: -15vmax; top: -25vmax; animation: float1 40s ease-in-out infinite alternate; }
-.aurora .b2 { background: var(--c2); right: -20vmax; top: 10vh; animation: float2 46s ease-in-out infinite alternate; }
-.aurora .b3 { background: var(--c3); left: 25vw; bottom: -35vmax; animation: float1 52s ease-in-out infinite alternate-reverse; }
+.aurora i { position: absolute; width: 70vmax; height: 70vmax; margin: -5vmax; border-radius: 50%; opacity: .95; will-change: transform; }
+/* soft edges come from the gradient itself: a 120px CSS blur on three
+   screen-sized moving blobs was re-blurred every frame and made big windows lag */
+.aurora .b1 { background: radial-gradient(closest-side, var(--c1), transparent); left: -15vmax; top: -25vmax; animation: float1 40s ease-in-out infinite alternate; }
+.aurora .b2 { background: radial-gradient(closest-side, var(--c2), transparent); right: -20vmax; top: 10vh; animation: float2 46s ease-in-out infinite alternate; }
+.aurora .b3 { background: radial-gradient(closest-side, var(--c3), transparent); left: 25vw; bottom: -35vmax; animation: float1 52s ease-in-out infinite alternate-reverse; }
 @keyframes float1 { to { transform: translate(14vw, 10vh); } }
 @keyframes float2 { to { transform: translate(-16vw, 14vh); } }
 
@@ -58,8 +60,8 @@ svg.i.fill { fill: currentColor; stroke: none; }
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  -webkit-backdrop-filter: blur(var(--blur)) saturate(140%);
-  backdrop-filter: blur(var(--blur)) saturate(140%);
+  /* no backdrop blur: the background behind is already soft, and re-blurring the
+     whole window every frame while it drifts made large windows stutter */
 }
 body.no-blur { --blur: 0px; --surface: #121316; }
 
