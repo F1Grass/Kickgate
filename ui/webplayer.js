@@ -47,7 +47,9 @@ const WebPlayer = (() => {
 
   // handlers: { state(sdkState), error(message) }
   async function start(handlers) {
-    if (player) return deviceId;
+    if (player && deviceId) return deviceId;
+    if (player) { player.disconnect(); player = null; }
+    await getToken(); // fails fast with a clear message if the login has no web permission
     if (!navigator.requestMediaKeySystemAccess) throw new Error("This window has no DRM support (EME)");
     try {
       await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
