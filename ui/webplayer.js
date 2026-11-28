@@ -1,0 +1,136 @@
+// Copies console warnings/errors and blocked requests to the terminal (debugging).
+(() => {
+  const core = window.__TAURI__ && window.__TAURI__.core;
+  if (!core) return;
+  const send = (level, args) => {
+    const message = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === "string" ? a : JSON.stringify(a))).join(" ");
+    core.invoke("ui_log", { level, message }).catch(() => {});
+  };
+  for (const level of ["info", "warn", "error"]) {
+    const orig = console[level].bind(console);
+    console[level] = (...args) => { orig(...args); send(level, args); };
+  }
+  window.addEventListener("error", (e) => send("error", [e.message, e.filename + ":" + e.lineno]));
+  window.addEventListener("unhandledrejection", (e) => send("error", ["unhandled:", String(e.reason)]));
+  document.addEventListener("securitypolicyviolation", (e) => send("csp", [e.violatedDirective, e.blockedURI]));
+  send("info", ["page origin " + location.origin + ", secure " + window.isSecureContext]);
+})();
+
+// Spotify's official web player (Web Playback SDK), running inside the Kickgate window.
+// Spotify refuses librespot's audio keys for many newer accounts, so this is how
+// Kickgate plays music for them. It needs Widevine, which Windows' WebView2 has.
+const WebPlayer = (() => {
+  let player = null;
+  let deviceId = null;
+  let token = null;
+  let tokenUntil = 0;
+
+  async function getToken() {
+    if (token && Date.now() < tokenUntil - 60000) return token;
+    const t = await window.__TAURI__.core.invoke("web_token");
+    console.info("[Kickgate] web player token from", t.source);
+    token = t.access_token;
+    tokenUntil = Date.now() + t.expires_in_secs * 1000;
+    return token;
+  }
+
+  function loadSdk() {
+    return new Promise((resolve, reject) => {
+      if (window.Spotify) return resolve();
+      window.onSpotifyWebPlaybackSDKReady = resolve;
+      const s = document.createElement("script");
+      s.src = "https://sdk.scdn.co/spotify-player.js";
+      s.onerror = () => reject(new Error("Could not load Spotify's web player"));
+      document.head.appendChild(s);
+    });
+  }
+
+  // handlers: { state(sdkState), error(message) }
+  async function start(handlers) {
+    if (player && deviceId) return deviceId;
+    if (player) { player.disconnect(); player = null; }
+    token = null; // a new login may have changed the token
+    await getToken(); // fails fast with a clear message if the login has no web permission
+    if (!navigator.requestMediaKeySystemAccess) throw new Error("This window has no DRM support (EME)");
+    try {
+      await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+        audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
+      }]);
+    } catch (_) {
+      throw new Error("Widevine (Spotify's protection module) is not available in this window");
+    }
+    console.info("[Kickgate] Widevine OK, loading Spotify SDK");
+    await loadSdk();
+    console.info("[Kickgate] SDK loaded, connecting");
+    player = new Spotify.Player({
+      name: "Kickgate",
+      volume: 0.7,
+      getOAuthToken: (cb) => {
+        console.info("[Kickgate] SDK asked for a token");
+        getToken().then(cb).catch((e) => handlers.error("token: " + e));
+      },
+    });
+    for (const kind of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
+      player.addListener(kind, ({ message }) => { console.error("[Kickgate]", kind, message); handlers.error(`${kind.replace("_", " ")}: ${message}`); });
+    }
+    player.addListener("player_state_changed", (s) => s && handlers.state(s));
+    const ready = new Promise((resolve, reject) => {
+      player.addListener("ready", ({ device_id }) => { deviceId = device_id; transferred = false; console.info("[Kickgate] web player ready"); resolve(device_id); });
+      player.addListener("not_ready", ({ device_id }) => { console.warn("[Kickgate] not_ready", device_id); deviceId = null; });
+      player.addListener("autoplay_failed", () => console.warn("[Kickgate] autoplay_failed"));
+      setTimeout(() => reject(new Error("Spotify's web player did not start within 20 seconds")), 20000);
+    });
+    const connected = await player.connect();
+    console.info("[Kickgate] connect() returned", connected);
+    if (!connected) throw new Error("Spotify's web player could not connect");
+    return ready;
+  }
+
+  async function api(method, path, body) {
+    const res = await fetch("https://api.spotify.com/v1" + path, {
+      method,
+      headers: { Authorization: "Bearer " + (await getToken()), "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!res.ok) {
+      const err = new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
+    }
+  }
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Right after "ready", Spotify's servers may not know the new player yet ("Device not found").
+  // Make it the active device first, then retry a few times.
+  let transferred = false;
+  async function play(uri, positionMs = 0) {
+    const body = { uris: [uri], position_ms: positionMs };
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        if (!transferred) {
+          await api("PUT", "/me/player", { device_ids: [deviceId], play: false });
+          transferred = true;
+        }
+        return await api("PUT", `/me/player/play?device_id=${encodeURIComponent(deviceId)}`, body);
+      } catch (e) {
+        if (e.status !== 404 || attempt === 5) throw e;
+        console.warn("[Kickgate] device not known yet, retrying", attempt + 1);
+        transferred = false;
+        await wait(1000 * (attempt + 1));
+      }
+    }
+  }
+
+  return {
+    start,
+    get ready() { return !!deviceId; },
+    // Autoplay rules: call from a click so the browser allows sound.
+    unlock() { if (player && player.activateElement) player.activateElement(); },
+    play,
+    pause: () => player.pause(),
+    resume: () => player.resume(),
+    seek: (ms) => player.seek(ms),
+    volume: (v) => player.setVolume(v),
+  };
+})();

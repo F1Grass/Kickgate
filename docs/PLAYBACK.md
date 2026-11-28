@@ -5,7 +5,7 @@ This is the hardest part of the project, and we want to be honest about it.
 | Option | Plays inside Kickgate? | DJ crossfade | Beatmatching | Allowed by Spotify? |
 |---|---|---|---|---|
 | **Spotify Connect** (Kickgate is the remote, the official Spotify app plays the sound in the background) | Looks like it; sound comes from the Spotify app | Spotify's built-in crossfade only | No | Yes |
-| **Web Playback SDK** (official browser player) | Only in a real browser (Chrome/Edge), **not** inside Tauri/Electron: the DRM license request fails in embedded browsers | Basic volume fades | No | Yes |
+| **Web Playback SDK** (official browser player) | Yes on Windows: WebView2 has Widevine (confirmed 2026-11-28). Needs the user's own Spotify developer app Client ID | Basic volume fades | No | Yes |
 | **librespot** (open-source Rust implementation of the Spotify protocol) | Yes, a real built-in player | Yes | Yes | **No**: breaks Spotify's Developer Terms; accounts can be banned and the repo can get takedown notices |
 
 All backends implement the `PlaybackBackend` trait in `crates/kickgate-core/src/playback.rs`,
@@ -21,3 +21,17 @@ What this means for users and contributors:
 - Kickgate must still behave like a fair client: Premium only, streaming only, never save audio to disk,
   no ad or region bypasses, normal request rates.
 - Decrypted audio lives only in memory long enough to be played and mixed, then is discarded.
+
+## Update (2026-11-28): Web Playback SDK is the main player
+
+Spotify refuses librespot's audio keys (`error audio key 0 1`) for accounts that have not used an
+old eSDK device in the last year, which covers most newer accounts (librespot issue #1649, no fix).
+The owner's account is one of them.
+
+So Kickgate now starts Spotify's official **Web Playback SDK inside the Kickgate window** after login
+(WebView2 on Windows ships Widevine). The SDK only becomes ready with a token from the user's own
+Spotify developer app (Settings → Spotify account → Connect web player); tokens for Spotify's desktop
+client ID make it hang silently. librespot stays as a fallback for accounts it still works for.
+
+Trade-off: the SDK's audio is DRM-protected and cannot be processed, so true crossfade/beatmatching
+is limited to volume fades in this mode. Other platforms (Android, TV) need a separate check.

@@ -7,7 +7,20 @@ const tauri = window.__TAURI__ ? window.__TAURI__.core : null;
 const tauriEvents = window.__TAURI__ ? window.__TAURI__.event : null;
 
 // Real Spotify playback (librespot, in src-tauri/src/player.rs). Only available inside the app.
-const real = { account: null, loggingIn: false, testing: false, recent: [] };
+const real = { account: null, loggingIn: false, testing: false, recent: [], web: "off", lastPos: 0 };
+
+// Which player makes the sound: Spotify's web player inside this window when it is ready,
+// otherwise librespot (Spotify refuses librespot for many newer accounts).
+const engine = {
+  play(uri, positionMs = 0) {
+    if (WebPlayer.ready) return WebPlayer.play(uri, positionMs).catch((e) => toast(String(e)));
+    return call("play_track", { input: uri, positionMs }).catch(() => {});
+  },
+  pause() { return WebPlayer.ready ? WebPlayer.pause() : call("pause").catch(() => {}); },
+  resume() { return WebPlayer.ready ? WebPlayer.resume() : call("resume").catch(() => {}); },
+  seek(ms) { return WebPlayer.ready ? WebPlayer.seek(ms) : call("seek", { positionMs: ms }).catch(() => {}); },
+  volume(v) { return WebPlayer.ready ? WebPlayer.volume(v) : call("set_volume", { volume: v }).catch(() => {}); },
+};
 async function call(cmd, args) {
   try { return await tauri.invoke(cmd, args); }
   catch (err) { toast(String(err)); throw err; }
@@ -225,7 +238,7 @@ function testCard() {
   const inApp = !!tauri;
   const status = !inApp
     ? `Real playback works only inside the app. Run <code>cargo tauri dev</code>, this page is the browser preview.`
-    : real.account ? `Logged in as <b>${esc(real.account.username)}</b> · Premium` : `Log in first, then paste a song link.`;
+    : real.account ? `Logged in as <b>${esc(real.account.username)}</b> · Premium · Player: ${esc(real.web === "ready" ? "Spotify web player" : real.web === "starting" ? "starting…" : real.web === "off" ? "librespot" : "librespot (" + real.web + ")")}` : `Log in first, then paste a song link.`;
   return `
     <div class="banner" style="display:block;padding:16px 18px;margin-bottom:24px;background:var(--accent-soft)">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">${icon("speaker")}<b style="color:var(--text)">Test real Spotify playback</b><span class="spacer" style="flex:1"></span>
@@ -413,7 +426,11 @@ function settingsAccount() {
       <div class="setting" style="display:block">
         <label class="field" for="client-id" style="margin-top:0">Your Spotify app Client ID</label>
         <input class="input" id="client-id" placeholder="Paste it here" value="${esc(state.clientId)}">
-        <div class="s-desc" style="margin-top:6px">Each user needs their own free Spotify developer app. Step-by-step guide: docs/START-BG.md, section 4.</div>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+          <button class="btn primary" data-action="web-login" ${tauri && real.account ? "" : "disabled"}>Connect web player</button>
+          <span class="s-desc">Player: ${esc(real.web === "ready" ? "Spotify web player" : real.web)}</span>
+        </div>
+        <div class="s-desc" style="margin-top:6px">Each user needs their own free Spotify developer app (redirect URI http://127.0.0.1:8898/login, Web Playback SDK ticked). Step-by-step guide: docs/START-BG.md, section 4.</div>
       </div>
     </div>
     <div class="group-title">About</div>
@@ -593,7 +610,7 @@ async function replan() {
 // ---------- playback (simulated until librespot is wired up) ----------
 function playTrack(t, upcoming = []) {
   if (isHidden(t)) { toast("This song is hidden by the AI filter"); return; }
-  if (t.uri) call("play_track", { input: t.uri }).catch(() => {});
+  if (t.uri) { WebPlayer.unlock(); engine.play(t.uri); }
   if (state.current && state.current !== t) state.history.push(state.current);
   state.current = t;
   state.position = 0;
@@ -613,7 +630,7 @@ async function playList(list, startIndex = 0, forceDj = false) {
   playTrack(vis[startIndex], vis.slice(startIndex + 1));
 }
 function next(auto = false) {
-  if (auto && state.repeat) { state.position = 0; if (state.current.uri) call("play_track", { input: state.current.uri }).catch(() => {}); updateProgress(); return; }
+  if (auto && state.repeat) { state.position = 0; if (state.current.uri) engine.play(state.current.uri); updateProgress(); return; }
   if (!state.queue.length) { state.playing = false; state.position = 0; syncPlayer(); render(); return; }
   const i = state.shuffle ? Math.floor(Math.random() * state.queue.length) : 0;
   const [t] = state.queue.splice(i, 1);
@@ -621,24 +638,24 @@ function next(auto = false) {
   state.current = t;
   state.position = 0;
   state.playing = true;
-  if (t.uri) call("play_track", { input: t.uri }).catch(() => {});
-  else if (tauri && real.account) call("pause").catch(() => {});
+  if (t.uri) engine.play(t.uri);
+  else if (tauri && real.account) engine.pause();
   syncPlayer();
   render();
 }
 function prev() {
-  if (state.position > 3000 || !state.history.length) { state.position = 0; if (state.current.uri) call("seek", { positionMs: 0 }).catch(() => {}); updateProgress(); return; }
+  if (state.position > 3000 || !state.history.length) { state.position = 0; if (state.current.uri) engine.seek(0); updateProgress(); return; }
   state.queue.unshift(state.current);
   state.current = state.history.pop();
   state.position = 0;
-  if (state.current.uri) call("play_track", { input: state.current.uri }).catch(() => {});
+  if (state.current.uri) engine.play(state.current.uri);
   syncPlayer();
   render();
 }
 
 function togglePlay() {
   state.playing = !state.playing;
-  if (state.current.uri) call(state.playing ? "resume" : "pause").catch(() => {});
+  if (state.current.uri) state.playing ? engine.resume() : engine.pause();
   syncPlayer();
   render();
 }
@@ -724,6 +741,7 @@ document.addEventListener("click", (e) => {
     case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;
     case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
     case "login": login(); break;
+    case "web-login": webLogin(); break;
     case "logout": call("spotify_logout").then(() => { real.account = null; toast("Logged out"); render(); }).catch(() => {}); break;
     case "play-real": {
       const t = real.recent.find((x) => x.id === id);
@@ -742,7 +760,7 @@ document.addEventListener("change", (e) => {
     render();
   }
   if (e.target.id === "mix-source") { state.mixSource = e.target.value; replan(); }
-  if (e.target.id === "seek" && state.current && state.current.uri) call("seek", { positionMs: state.position }).catch(() => {});
+  if (e.target.id === "seek" && state.current && state.current.uri) engine.seek(state.position);
 });
 
 document.addEventListener("input", (e) => {
@@ -759,7 +777,7 @@ document.addEventListener("input", (e) => {
   if (el.id === "volume") {
     state.volume = +el.value;
     el.style.setProperty("--p", el.value + "%");
-    if (tauri && real.account) call("set_volume", { volume: state.volume / 100 }).catch(() => {});
+    if (tauri && real.account) engine.volume(state.volume / 100);
   }
   if (el.id === "client-id") state.clientId = el.value.trim();
 });
@@ -793,7 +811,7 @@ document.addEventListener("submit", async (e) => {
 async function login() {
   if (!tauri) { toast("Logging in works only inside the app (cargo tauri dev)"); return; }
   real.loggingIn = true; render();
-  try { real.account = await call("spotify_login"); toast(`Logged in as ${real.account.username}`); }
+  try { real.account = await call("spotify_login"); toast(`Logged in as ${real.account.username}`); startWebPlayer(); }
   catch (_) { /* toast already shown */ }
   real.loggingIn = false; render();
 }
@@ -808,8 +826,45 @@ function listenToPlayer() {
     else if (ev.kind === "paused") { state.playing = false; state.position = ev.position_ms; syncPlayer(); }
     else if (ev.kind === "position") { state.position = ev.position_ms; updateProgress(); }
     else if (ev.kind === "end_of_track") next(true);
-    else if (ev.kind === "unavailable") { toast("This song is not available in your country"); next(true); }
+    else if (ev.kind === "unavailable") { toast("Spotify refused to play this song on this account"); next(true); }
   });
+}
+
+async function webLogin() {
+  if (!state.clientId) { toast("Paste your Spotify app Client ID first"); return; }
+  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.web = "off"; startWebPlayer(); }
+  catch (_) { /* toast already shown */ }
+}
+
+// Starts Spotify's web player after login. If it fails, librespot is used instead.
+async function startWebPlayer() {
+  if (!tauri || real.web === "starting" || WebPlayer.ready) return;
+  real.web = "starting"; render();
+  try {
+    await WebPlayer.start({ state: onWebState, error: (m) => { console.warn("[Kickgate]", m); toast("Web player: " + m); } });
+    real.web = "ready";
+    toast("Spotify web player is ready");
+  } catch (e) {
+    real.web = "failed: " + (e && e.message ? e.message : e);
+    console.warn("[Kickgate]", real.web);
+    toast("Web player " + real.web);
+  }
+  render();
+}
+
+function onWebState(s) {
+  const cur = state.current;
+  if (!cur || !cur.uri) return;
+  const tr = s.track_window && s.track_window.current_track;
+  const id = cur.uri.split(":").pop();
+  const same = (x) => x && (x.uri === cur.uri || x.id === id || (x.linked_from && x.linked_from.uri === cur.uri));
+  if (tr && !same(tr)) return;
+  // The song ended: it stops at 0 right after being close to the end.
+  if (s.paused && s.position === 0 && real.lastPos > cur.duration_ms - 4000) { real.lastPos = 0; next(true); return; }
+  real.lastPos = s.position;
+  state.playing = !s.paused;
+  state.position = s.position;
+  syncPlayer();
 }
 
 // ---------- start ----------
@@ -819,7 +874,7 @@ async function start() {
     try { state.version = (await tauri.invoke("app_info")).version; } catch (err) { console.error(err); }
     listenToPlayer();
     // log in silently if this computer logged in before
-    tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); } }).catch((err) => console.warn(err));
+    tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
   }
   if (route().name === "dj") replan();
   syncPlayer();

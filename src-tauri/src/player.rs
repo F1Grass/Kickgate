@@ -250,6 +250,7 @@ pub async fn spotify_login(
         .get_access_token_async()
         .await
         .map_err(|e| format!("Login failed: {e}"))?;
+    remember_web_token(&app, LOGIN_CLIENT_ID, &token);
     connect(
         &app,
         &state,
@@ -351,6 +352,107 @@ pub async fn seek(position_ms: u32, state: State<'_, PlayerState>) -> Result<(),
 pub async fn set_volume(volume: f32, state: State<'_, PlayerState>) -> Result<(), String> {
     let v = (volume.clamp(0.0, 1.0) * u16::MAX as f32) as u16;
     with_engine(&state, |e| e.mixer.set_volume(v)).await
+}
+
+/// A short-lived access token for Spotify's official web player (Web Playback SDK),
+/// which plays inside the Kickgate window. Spotify refuses librespot's audio keys for
+/// many newer accounts, so this is the main way to hear music.
+#[derive(Serialize)]
+pub struct WebToken {
+    access_token: String,
+    expires_in_secs: u64,
+    source: &'static str,
+}
+
+/// The browser-login token works with the web player (it has the "streaming" permission).
+/// We keep it in memory and keep its refresh token next to the saved login, so the
+/// web player keeps working after restarts without logging in again.
+static WEB_OAUTH: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+fn refresh_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("spotify").join("web-refresh"))
+}
+
+/// Saved as two lines: the client ID the token belongs to, then the refresh token.
+fn remember_web_token(app: &AppHandle, client_id: &str, token: &librespot::oauth::OAuthToken) {
+    *WEB_OAUTH.lock().unwrap() = Some((token.access_token.clone(), token.expires_at));
+    if let Some(file) = refresh_file(app) {
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(file, format!("{client_id}\n{}", token.refresh_token));
+    }
+}
+
+async fn oauth_web_token(app: &AppHandle) -> Result<WebToken, String> {
+    if let Some((access, until)) = WEB_OAUTH.lock().unwrap().clone() {
+        if until > std::time::Instant::now() + Duration::from_secs(60) {
+            return Ok(WebToken {
+                expires_in_secs: (until - std::time::Instant::now()).as_secs(),
+                access_token: access,
+                source: "oauth",
+            });
+        }
+    }
+    let file = refresh_file(app).ok_or("no app folder")?;
+    let saved = std::fs::read_to_string(&file)
+        .map_err(|_| "No web player permission yet: log out and log in again once.".to_string())?;
+    let (client_id, refresh) = match saved.trim().split_once('\n') {
+        Some((id, r)) => (id.trim().to_string(), r.trim().to_string()),
+        None => (LOGIN_CLIENT_ID.to_string(), saved.trim().to_string()),
+    };
+    let client = OAuthClientBuilder::new(&client_id, LOGIN_REDIRECT, LOGIN_SCOPES.to_vec())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let token = client
+        .refresh_token_async(&refresh)
+        .await
+        .map_err(|e| format!("Could not refresh the web player login: {e}"))?;
+    remember_web_token(app, &client_id, &token);
+    Ok(WebToken {
+        expires_in_secs: token
+            .expires_at
+            .saturating_duration_since(std::time::Instant::now())
+            .as_secs(),
+        access_token: token.access_token,
+        source: "oauth-refreshed",
+    })
+}
+
+/// Spotify's web player accepts only the browser-login token (keymaster/login5 tokens
+/// make it hang silently), so there is no other fallback here.
+/// Logs in for the web player with the user's own Spotify developer app
+/// (developer.spotify.com/dashboard, redirect URI http://127.0.0.1:8898/login).
+#[tauri::command]
+pub async fn web_login(app: AppHandle, client_id: String) -> Result<(), String> {
+    let client_id = client_id.trim().to_string();
+    if client_id.len() != 32 || !client_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("A Client ID is 32 letters and digits, copy it from the Spotify dashboard.".into());
+    }
+    let client = OAuthClientBuilder::new(&client_id, LOGIN_REDIRECT, WEB_LOGIN_SCOPES.to_vec())
+        .open_in_browser()
+        .with_custom_message("Kickgate's web player is connected. You can close this tab.")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let token = client
+        .get_access_token_async()
+        .await
+        .map_err(|e| format!("Login failed: {e}"))?;
+    remember_web_token(&app, &client_id, &token);
+    Ok(())
+}
+
+const WEB_LOGIN_SCOPES: &[&str] = &[
+    "streaming",
+    "user-read-email",
+    "user-read-private",
+    "user-read-playback-state",
+    "user-modify-playback-state",
+];
+
+#[tauri::command]
+pub async fn web_token(app: AppHandle) -> Result<WebToken, String> {
+    oauth_web_token(&app).await
 }
 
 #[cfg(test)]
