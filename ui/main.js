@@ -1435,7 +1435,7 @@ async function loadFeatures(tracks) {
   need.forEach((t) => featuresAsked.add(t.id));
   for (let i = 0; i < need.length; i += 200) {
     const part = need.slice(i, i + 200);
-    const got = await tauri.invoke("track_features", { songs: part.map((t) => ({ id: t.id, isrc: t.isrc || null })) })
+    const got = await tauri.invoke("track_features", { songs: part.map((t) => ({ id: t.id, isrc: t.isrc || null, name: t.name, artist: (t.artists[0] && t.artists[0].name) || null })) })
       .catch((e) => { console.warn("[Kickgate] tempo lookup:", e); return {}; });
     for (const [id, f] of Object.entries(got)) featureMap.set(id, f);
     part.forEach((t) => { if (featureMap.has(t.id)) t.features = featureMap.get(t.id); });
