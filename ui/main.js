@@ -7,7 +7,7 @@ const tauri = window.__TAURI__ ? window.__TAURI__.core : null;
 const tauriEvents = window.__TAURI__ ? window.__TAURI__.event : null;
 
 // Real Spotify playback (librespot, in src-tauri/src/player.rs). Only available inside the app.
-const real = { account: null, loggingIn: false, web: "off", lastPos: 0, blocked: new Set(), results: { q: "", tracks: [], loading: false, error: "" } };
+const real = { account: null, loggingIn: false, web: "off", lastPos: 0, blocked: new Set(), results: { q: "", tracks: [], loading: false, error: "" }, playlists: null, liked: null, libraryError: "", needsReconnect: false };
 // Real Spotify search works once the web player is connected.
 const realSearch = () => !!tauri && !!real.account && real.web === "ready";
 
@@ -58,7 +58,10 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const artistNames = (t) => t.artists.map((a) => a.name).join(", ");
 const keyName = (k) => `${k.number}${k.major ? "B" : "A"}`;
-const playlistById = (id) => (id === "liked" ? likedPlaylist() : M.playlists.find((p) => p.id === id));
+const playlistById = (id) => (id === "liked" ? likedPlaylist() : id === "sp-liked" ? real.liked : M.playlists.find((p) => p.id === id) || (real.playlists || []).find((p) => p.id === id));
+// Your real Spotify playlists once they are loaded, otherwise the made-up ones.
+const usingReal = () => realSearch() && !!real.playlists;
+const allPlaylists = () => (usingReal() ? real.playlists : M.playlists);
 const likedPlaylist = () => ({ id: "liked", name: "Liked Songs", owner: "You", tracks: M.tracks.filter((t) => state.liked.has(t.id)) });
 
 function hash(str) { let h = 2166136261; for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -164,12 +167,12 @@ function sectionHead(title, right = "") {
 }
 
 function playlistCard(p) {
-  const n = visible(p.tracks).length;
+  const n = p.real && !p.loaded ? p.total : visible(p.tracks).length;
   return `
     <div class="card" data-action="open-playlist" data-id="${p.id}">
-      <div class="art">${cover(p.id)}
+      <div class="art">${coverFor(p)}
         <div class="actions">
-          <button class="dj" data-action="dj-play" data-id="${p.id}" title="Play as DJ mix" aria-label="Play ${esc(p.name)} as DJ mix">${icon("blend")}</button>
+          ${p.real ? "" : `<button class="dj" data-action="dj-play" data-id="${p.id}" title="Play as DJ mix" aria-label="Play ${esc(p.name)} as DJ mix">${icon("blend")}</button>`}
           <button class="round-play" data-action="play-list" data-id="${p.id}" title="Play" aria-label="Play ${esc(p.name)}">${icon("play")}</button>
         </div>
       </div>
@@ -291,8 +294,91 @@ function realSearchView() {
     <div class="section" style="margin-top:0">${sectionHead("Songs", `<span class="meta">${r.loading ? "searching…" : shown.length + " found"}</span>`)}${body}</div>`;
 }
 
-// Finds a song by id in the made-up data or the real search results.
-const findTrack = (id) => M.tracks.find((x) => x.id === id) || real.results.tracks.find((x) => x.id === id);
+// Finds a song by id in the made-up data, real search results or loaded playlists.
+const findTrack = (id) => M.tracks.find((x) => x.id === id) || real.results.tracks.find((x) => x.id === id)
+  || [real.liked, ...(real.playlists || [])].filter(Boolean).flatMap((p) => p.tracks).find((x) => x.id === id);
+
+// Runs fn with a playlist's songs, loading them from Spotify first if needed.
+async function withTracks(id, fn) {
+  const p = playlistById(id);
+  if (!p) return;
+  if (p.real && !p.loaded) { toast("Loading the playlist…"); await loadPlaylistTracks(p); }
+  if (!p.tracks.length) { toast(p.error ? "Could not load the songs" : "This playlist has no playable songs"); return; }
+  fn(p.tracks);
+}
+
+// ---------- your Spotify library ----------
+const bestImage = (images) => (images && images.length ? (images.find((i) => i.width && i.width <= 320) || images[0]).url : null);
+
+async function loadLibrary() {
+  if (!realSearch() || real.playlists) return;
+  real.libraryError = ""; real.needsReconnect = false;
+  try {
+    const lists = [];
+    let url = "/me/playlists?limit=50";
+    while (url && lists.length < 500) {
+      const page = await WebPlayer.get(url);
+      lists.push(...page.items.filter(Boolean));
+      url = page.next;
+    }
+    real.playlists = lists.map((p) => ({
+      id: "spl-" + p.id, spotifyId: p.id, real: true, loaded: false, tracks: [],
+      name: p.name, owner: p.owner ? p.owner.display_name || p.owner.id : "",
+      coverUrl: bestImage(p.images), total: (p.items || p.tracks || {}).total || 0,
+    }));
+    real.liked = { id: "sp-liked", real: true, loaded: false, tracks: [], name: "Liked Songs", owner: "You", coverUrl: null, total: 0, liked: true };
+    WebPlayer.get("/me/tracks?limit=1").then((d) => { real.liked.total = d.total; render(); }).catch(() => {});
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) real.needsReconnect = true;
+    real.libraryError = String(e.message || e);
+    console.warn("[Kickgate] library:", real.libraryError);
+  }
+  render();
+}
+
+async function loadPlaylistTracks(p) {
+  if (p.loading || p.loaded) return;
+  p.loading = true; p.error = "";
+  try {
+    const items = [];
+    let url = p.liked ? "/me/tracks?limit=50" : `/playlists/${p.spotifyId}/items?limit=100`;
+    let triedOld = false;
+    while (url && items.length < 1000) {
+      let page;
+      try { page = await WebPlayer.get(url); }
+      catch (e) {
+        // older API name for the same list
+        if (!p.liked && !triedOld && e.status === 404) { triedOld = true; url = `/playlists/${p.spotifyId}/tracks?limit=100`; continue; }
+        throw e;
+      }
+      items.push(...page.items);
+      url = page.next;
+      p.tracks = items.map((i) => i && (i.track || i.item)).filter((t) => t && t.type === "track" && !t.is_local && t.uri).map(spotifyTrack);
+      if (route().name === "playlist") render();
+    }
+    p.loaded = true;
+  } catch (e) {
+    if (e.status === 401 || e.status === 403) real.needsReconnect = true;
+    p.error = String(e.message || e);
+  }
+  p.loading = false;
+  render();
+}
+
+function realLibraryView() {
+  if (real.needsReconnect) return `
+    <div class="page-head"><div><h1>Library</h1></div></div>
+    <div class="banner">${icon("shield")}<span style="color:var(--text)">Kickgate needs permission to read your playlists. Reconnect the web player once.</span><span class="spacer"></span>
+      <button class="btn primary" data-action="web-login">Reconnect</button></div>`;
+  if (!real.playlists) {
+    loadLibrary();
+    return `<div class="page-head"><div><h1>Library</h1></div></div><p class="empty">${real.libraryError ? "Could not load your playlists: " + esc(real.libraryError) : "Loading your playlists from Spotify…"}</p>`;
+  }
+  const lists = [real.liked, ...real.playlists];
+  return `
+    <div class="page-head"><div><h1>Library</h1><p class="lede">${real.playlists.length} playlists · ${real.liked.total} liked songs</p></div></div>
+    <div class="cards">${lists.map(playlistCard).join("")}</div>`;
+}
 
 // ---------- views ----------
 const views = {
@@ -321,7 +407,7 @@ const views = {
           <div class="stat"><div class="label">Top artist</div><div class="value" style="font-size:20px;margin-top:7px">Nova Lights</div>${sparkline([3, 5, 4, 8, 6, 9, 7])}</div>
         </div>
       </div>` : ""}
-      ${f !== "dj" ? `<div class="section">${sectionHead("Made for you", `<a href="#/library">Show all</a>`)}<div class="cards">${M.playlists.map(playlistCard).join("")}</div></div>` : ""}
+      ${f !== "dj" ? `<div class="section">${sectionHead(usingReal() ? "Your playlists" : "Made for you", `<a href="#/library">Show all</a>`)}<div class="cards">${allPlaylists().slice(0, 12).map(playlistCard).join("")}</div></div>` : ""}
       ${f !== "playlists" ? `<div class="section">${sectionHead("DJ mixes", `<span class="meta">Blended by tempo, key and energy</span>`)}
         <div class="cards">${M.playlists.slice(0, 4).map((p) => `
           <div class="card" data-action="open-dj" data-id="${p.id}">
@@ -356,6 +442,7 @@ const views = {
   },
 
   library() {
+    if (realSearch()) return realLibraryView();
     const liked = likedPlaylist();
     const total = M.playlists.reduce((s, p) => s + visible(p.tracks).length, 0);
     return `
@@ -368,13 +455,14 @@ const views = {
   playlist(id) {
     const p = playlistById(id);
     if (!p) return `<p class="empty">Playlist not found.</p>`;
+    if (p.real && !p.loaded) { loadPlaylistTracks(p); }
     const shown = visible(p.tracks);
     const hidden = p.tracks.length - shown.length;
     const mins = Math.round(shown.reduce((s, t) => s + t.duration_ms, 0) / 60000);
-    const bpms = shown.map((t) => t.features.bpm);
+    const bpms = shown.filter((t) => t.features).map((t) => t.features.bpm);
     return `
       <div class="pl-head">
-        ${cover(p.id)}
+        ${coverFor(p)}
         <div style="min-width:0">
           <div class="eyebrow">Playlist</div>
           <h1>${esc(p.name)}</h1>
@@ -384,14 +472,14 @@ const views = {
       </div>
       <div class="toolbar">
         <button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button>
-        <button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>
+        ${p.real ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
         <button class="icon-btn" data-action="shuffle-list" data-id="${p.id}" title="Shuffle play" aria-label="Shuffle play">${icon("shuffle")}</button>
         <span class="spacer"></span>
-        <a class="btn" href="#/dj" data-action="open-dj" data-id="${p.id}">See the mix</a>
+        ${p.real ? "" : `<a class="btn" href="#/dj" data-action="open-dj" data-id="${p.id}">See the mix</a>`}
       </div>
       ${hidden ? `<div class="banner">${icon("shield")}${hidden} AI song${hidden > 1 ? "s" : ""} hidden from this playlist<span class="spacer"></span><button class="link" data-action="show-ai">Show</button></div>` : ""}
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
-      ${trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
+      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.error ? `<p class="empty">Could not load the songs: ${esc(p.error)}</p>` : trackTable(state.hideAi ? shown : p.tracks, p.id)}`;
   },
 
   dj() {
@@ -665,7 +753,9 @@ function playTrack(t, upcoming = []) {
 async function playList(list, startIndex = 0, forceDj = false) {
   let vis = visible(list);
   if (!vis.length) return;
-  if (state.djMode || forceDj) {
+  if ((state.djMode || forceDj) && vis.some((t) => !t.features)) {
+    if (forceDj) toast("DJ mixes need tempo data, which Spotify songs don't have yet");
+  } else if (state.djMode || forceDj) {
     vis = (await planMix(vis)).order; // Auto DJ: reorder so it flows like a DJ set
     startIndex = 0;
     if (forceDj) toast("Playing as a DJ mix");
@@ -764,9 +854,9 @@ document.addEventListener("click", (e) => {
       else playTrack(t);
       break;
     }
-    case "play-list": playList(playlistById(id).tracks); break;
-    case "dj-play": playList(playlistById(id).tracks, 0, true); break;
-    case "shuffle-list": state.shuffle = true; playList(playlistById(id).tracks); toast("Shuffle on"); break;
+    case "play-list": withTracks(id, (t) => playList(t)); break;
+    case "dj-play": withTracks(id, (t) => playList(t, 0, true)); break;
+    case "shuffle-list": state.shuffle = true; withTracks(id, (t) => playList(t)); toast("Shuffle on"); break;
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
     case "open-dj": e.preventDefault(); state.mixSource = id; state.mix = null; if (route().name === "dj") replan(); else location.hash = "#/dj"; break;
     case "play-mix": if (state.mix) { playTrack(state.mix.order[0], state.mix.order.slice(1)); toast("Playing DJ mix"); } break;
@@ -857,8 +947,7 @@ function listenToPlayer() {
 }
 
 async function webLogin() {
-  if (!state.clientId) { toast("Paste your Spotify app Client ID first"); return; }
-  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.web = "off"; startWebPlayer(); }
+  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.playlists = null; real.needsReconnect = false; if (WebPlayer.ready) { WebPlayer.resetToken(); loadLibrary(); } else { real.web = "off"; startWebPlayer(); } }
   catch (_) { /* toast already shown */ }
 }
 
@@ -871,6 +960,7 @@ async function startWebPlayer() {
     real.web = "ready";
     toast("Spotify web player is ready");
     if (state.search.trim()) runSearch(state.search.trim());
+    loadLibrary();
   } catch (e) {
     real.web = "failed: " + (e && e.message ? e.message : e);
     console.warn("[Kickgate]", real.web);

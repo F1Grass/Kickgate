@@ -434,7 +434,14 @@ async fn oauth_web_token(app: &AppHandle) -> Result<WebToken, String> {
 /// (developer.spotify.com/dashboard, redirect URI http://127.0.0.1:8898/login).
 #[tauri::command]
 pub async fn web_login(app: AppHandle, client_id: String) -> Result<(), String> {
-    let client_id = client_id.trim().to_string();
+    let mut client_id = client_id.trim().to_string();
+    if client_id.is_empty() {
+        // reconnecting: reuse the Client ID saved with the last web player login
+        client_id = refresh_file(&app)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+            .unwrap_or_default();
+    }
     if client_id.len() != 32 || !client_id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("A Client ID is 32 letters and digits, copy it from the Spotify dashboard.".into());
     }
@@ -457,6 +464,9 @@ const WEB_LOGIN_SCOPES: &[&str] = &[
     "user-read-private",
     "user-read-playback-state",
     "user-modify-playback-state",
+    "playlist-read-private",
+    "playlist-read-collaborative",
+    "user-library-read",
 ];
 
 #[tauri::command]

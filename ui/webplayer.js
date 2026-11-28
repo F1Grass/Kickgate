@@ -106,10 +106,13 @@ const WebPlayer = (() => {
 
   // GET from the Spotify Web API with the user's token, returns JSON.
   async function get(path) {
-    const res = await fetch("https://api.spotify.com/v1" + path, {
-      headers: { Authorization: "Bearer " + (await getToken()) },
-    });
-    if (!res.ok) throw new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const url = path.startsWith("https://") ? path : "https://api.spotify.com/v1" + path;
+    const res = await fetch(url, { headers: { Authorization: "Bearer " + (await getToken()) } });
+    if (!res.ok) {
+      const err = new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   }
 
@@ -142,6 +145,7 @@ const WebPlayer = (() => {
     // Autoplay rules: call from a click so the browser allows sound.
     unlock() { if (player && player.activateElement) player.activateElement(); },
     play,
+    resetToken() { token = null; },
     get,
     pause: () => player.pause(),
     resume: () => player.resume(),
