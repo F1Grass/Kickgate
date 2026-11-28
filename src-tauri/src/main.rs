@@ -1,9 +1,13 @@
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod features;
+mod home_load;
 mod listenbrainz;
 mod native;
 mod player;
+mod radio_build;
+mod spotify;
 mod storage;
 mod viz;
 
@@ -12,7 +16,7 @@ use kickgate_core::dj::{order_playlist, plan_transitions, Transition};
 use kickgate_core::model::Track;
 use serde::Serialize;
 
-const BLOCKLIST: &str = include_str!("../../blocklist/ai-artists.toml");
+pub(crate) const BLOCKLIST: &str = include_str!("../../blocklist/ai-artists.toml");
 
 #[derive(Serialize)]
 struct AppInfo {
@@ -76,20 +80,6 @@ fn radio_plan(
     kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, &taste, seed_artist.as_deref(), jitter, limit)
 }
 
-/// The home page's "Made for you" mixes (see kickgate-core/src/home.rs).
-#[tauri::command]
-fn home_mixes(
-    top_artists: Vec<String>,
-    pool: Vec<Track>,
-    recent: Vec<String>,
-    allowlist: Vec<String>,
-    storage: tauri::State<storage::Storage>,
-) -> Vec<kickgate_core::home::Mix> {
-    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
-    filter.user_allowlist = allowlist.into_iter().collect();
-    kickgate_core::home::mixes(&top_artists, &pool, &recent.into_iter().collect(), &filter, &storage.taste(), 6, 30)
-}
-
 #[derive(Serialize)]
 struct MixPlan {
     /// Track IDs in mix order.
@@ -117,6 +107,7 @@ fn ui_log(level: String, message: String) {
 fn main() {
     tauri::Builder::default()
         .manage(player::PlayerState::default())
+        .manage(features::FeatureState::default())
         .setup(|app| {
             // The window is made here (not from tauri.conf.json) so that everything
             // Kickgate saved is handed to the page before it starts.
@@ -132,12 +123,14 @@ fn main() {
             app_info,
             blocklist,
             radio_plan,
-            home_mixes,
+            radio_build::radio_build,
+            home_load::home_load,
             listenbrainz::lb_radio,
             listenbrainz::mb_artist_tags,
             listenbrainz::lb_set_token,
             listenbrainz::lb_has_token,
             plan_mix,
+            features::track_features,
             player::spotify_login,
             player::spotify_restore,
             player::spotify_logout,

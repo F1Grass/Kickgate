@@ -22,6 +22,15 @@ pub fn key_distance(a: CamelotKey, b: CamelotKey) -> u8 {
     }
 }
 
+/// Converts a key as music databases give it (pitch class 0 = C .. 11 = B,
+/// `major` or minor) to the Camelot wheel DJs use.
+pub fn camelot(pitch_class: u8, major: bool) -> CamelotKey {
+    // relative major of a minor key is 3 semitones up; both share a number
+    let pc = if major { pitch_class } else { pitch_class + 3 } % 12;
+    let number = ((pc as u16 * 7) % 12 + 7) % 12 + 1;
+    CamelotKey { number: number as u8, major }
+}
+
 /// Tempo difference in percent, also accepting half/double time (e.g. 70 vs 140 BPM).
 pub fn bpm_distance(a: f32, b: f32) -> f32 {
     [b, b * 2.0, b / 2.0]
@@ -33,7 +42,10 @@ pub fn bpm_distance(a: f32, b: f32) -> f32 {
 /// How rough the transition from `a` to `b` would sound. Lower is smoother.
 pub fn transition_cost(a: &AudioFeatures, b: &AudioFeatures) -> f32 {
     let tempo = bpm_distance(a.bpm, b.bpm); // ~0..50
-    let key = key_distance(a.key, b.key) as f32 * 4.0; // 0..32
+    let key = match (a.key, b.key) {
+        (Some(x), Some(y)) => key_distance(x, y) as f32 * 4.0, // 0..32
+        _ => 12.0, // unknown: count as an average match
+    };
     let energy = (a.energy - b.energy).abs() * 20.0; // 0..20
     tempo + key + energy
 }
@@ -115,7 +127,7 @@ mod tests {
             name: id.into(),
             artists: vec![],
             duration_ms: 200_000,
-            features: Some(AudioFeatures { bpm, key: k, energy }),
+            features: Some(AudioFeatures { bpm, key: Some(k), energy }),
         }
     }
 
@@ -126,6 +138,16 @@ mod tests {
         assert_eq!(key_distance(key(12, true), key(1, true)), 1);
         assert_eq!(key_distance(key(8, false), key(8, true)), 1);
         assert_eq!(key_distance(key(1, false), key(7, false)), 6);
+    }
+
+    #[test]
+    fn keys_convert_to_camelot() {
+        assert_eq!(camelot(0, true), key(8, true)); // C major = 8B
+        assert_eq!(camelot(9, false), key(8, false)); // A minor = 8A
+        assert_eq!(camelot(7, true), key(9, true)); // G major = 9B
+        assert_eq!(camelot(5, true), key(7, true)); // F major = 7B
+        assert_eq!(camelot(4, false), key(9, false)); // E minor = 9A
+        assert_eq!(camelot(1, true), key(3, true)); // Db major = 3B
     }
 
     #[test]

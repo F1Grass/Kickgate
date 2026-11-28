@@ -20,7 +20,9 @@ pub struct CamelotKey {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AudioFeatures {
     pub bpm: f32,
-    pub key: CamelotKey,
+    /// Unknown for some songs (only the tempo is known).
+    #[serde(default)]
+    pub key: Option<CamelotKey>,
     /// 0.0 (calm) ..= 1.0 (very energetic)
     pub energy: f32,
 }

@@ -161,6 +161,7 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
     let mut last_report = std::time::Instant::now();
     let mut last_device_check = std::time::Instant::now();
     let (mut max_kick, mut max_mix, mut max_others) = (0.0f32, 0.0f32, 0.0f32);
+    let mut outro = OutroDetector::default();
     while RUNNING.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(33));
         // Switched to headphones/other speakers (or unplugged)? Follow the new default device.
@@ -202,6 +203,12 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
             last_report = std::time::Instant::now();
             max_kick = 0.0;
             max_mix = 0.0;
+        }
+        if let Some(k) = kickgate {
+            if outro.feed(k, std::time::Instant::now()) {
+                // the song has gone quiet (its silent ending): the UI can move on now
+                let _ = app.emit("song-quiet", ());
+            }
         }
         let _ = app.emit(
             "viz-levels",
@@ -331,6 +338,40 @@ mod meter {
     }
 }
 
+/// Notices when Kickgate's song has gone silent after playing (a quiet ending),
+/// so the next song can start right away instead of after seconds of silence.
+#[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct OutroDetector {
+    heard_music: bool,
+    quiet_since: Option<std::time::Instant>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl OutroDetector {
+    const LOUD: f32 = 0.04;
+    const SILENT: f32 = 0.006;
+    const HOLD: Duration = Duration::from_millis(1200);
+
+    /// Feed Kickgate's current peak level; true once when the music has stopped.
+    pub fn feed(&mut self, peak: f32, now: std::time::Instant) -> bool {
+        if peak > Self::LOUD {
+            self.heard_music = true;
+            self.quiet_since = None;
+        } else if peak < Self::SILENT && self.heard_music {
+            let since = *self.quiet_since.get_or_insert(now);
+            if now.duration_since(since) >= Self::HOLD {
+                self.heard_music = false; // once per song
+                self.quiet_since = None;
+                return true;
+            }
+        } else {
+            self.quiet_since = None;
+        }
+        false
+    }
+}
+
 #[cfg(not(windows))]
 fn run(_app: AppHandle, _ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
     Err("listening to the speakers works only on Windows for now".into())
@@ -424,6 +465,30 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
             }
         }
         len <<= 1;
+    }
+}
+
+#[cfg(test)]
+mod outro_tests {
+    use super::*;
+
+    #[test]
+    fn quiet_after_music_is_reported_once() {
+        let mut d = OutroDetector::default();
+        let t0 = std::time::Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        assert!(!d.feed(0.0, at(0)), "silence before any music is not an ending");
+        assert!(!d.feed(0.3, at(100)));
+        assert!(!d.feed(0.001, at(200)));
+        assert!(!d.feed(0.001, at(1000)));
+        assert!(d.feed(0.001, at(1500)));
+        assert!(!d.feed(0.001, at(3000)), "only once");
+        // a short quiet bit in the middle of a song is not an ending
+        assert!(!d.feed(0.3, at(4000)));
+        assert!(!d.feed(0.001, at(4100)));
+        assert!(!d.feed(0.2, at(4600)));
+        assert!(!d.feed(0.001, at(5000)));
+        assert!(!d.feed(0.001, at(5900)));
     }
 }
 
