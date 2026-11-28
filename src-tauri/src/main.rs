@@ -43,6 +43,13 @@ fn plan_mix(tracks: Vec<Track>) -> MixPlan {
     }
 }
 
+/// Prints messages from the UI (console warnings, errors, blocked requests) to the terminal,
+/// so problems inside the window can be seen while debugging.
+#[tauri::command]
+fn ui_log(level: String, message: String) {
+    eprintln!("[ui {level}] {message}");
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(player::PlayerState::default())
@@ -59,6 +66,7 @@ fn main() {
             player::seek,
             player::set_volume,
             player::web_token,
+            ui_log,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kickgate");

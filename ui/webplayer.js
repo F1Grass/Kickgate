@@ -1,3 +1,21 @@
+// Copies console warnings/errors and blocked requests to the terminal (debugging).
+(() => {
+  const core = window.__TAURI__ && window.__TAURI__.core;
+  if (!core) return;
+  const send = (level, args) => {
+    const message = args.map((a) => (a instanceof Error ? a.stack || a.message : typeof a === "string" ? a : JSON.stringify(a))).join(" ");
+    core.invoke("ui_log", { level, message }).catch(() => {});
+  };
+  for (const level of ["info", "warn", "error"]) {
+    const orig = console[level].bind(console);
+    console[level] = (...args) => { orig(...args); send(level, args); };
+  }
+  window.addEventListener("error", (e) => send("error", [e.message, e.filename + ":" + e.lineno]));
+  window.addEventListener("unhandledrejection", (e) => send("error", ["unhandled:", String(e.reason)]));
+  document.addEventListener("securitypolicyviolation", (e) => send("csp", [e.violatedDirective, e.blockedURI]));
+  send("info", ["page origin " + location.origin + ", secure " + window.isSecureContext]);
+})();
+
 // Spotify's official web player (Web Playback SDK), running inside the Kickgate window.
 // Spotify refuses librespot's audio keys for many newer accounts, so this is how
 // Kickgate plays music for them. It needs Widevine, which Windows' WebView2 has.
@@ -38,22 +56,30 @@ const WebPlayer = (() => {
     } catch (_) {
       throw new Error("Widevine (Spotify's protection module) is not available in this window");
     }
+    console.info("[Kickgate] Widevine OK, loading Spotify SDK");
     await loadSdk();
+    console.info("[Kickgate] SDK loaded, connecting");
     player = new Spotify.Player({
       name: "Kickgate",
       volume: 0.7,
-      getOAuthToken: (cb) => getToken().then(cb).catch((e) => handlers.error(String(e))),
+      getOAuthToken: (cb) => {
+        console.info("[Kickgate] SDK asked for a token");
+        getToken().then(cb).catch((e) => handlers.error("token: " + e));
+      },
     });
     for (const kind of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
-      player.addListener(kind, ({ message }) => handlers.error(`${kind.replace("_", " ")}: ${message}`));
+      player.addListener(kind, ({ message }) => { console.error("[Kickgate]", kind, message); handlers.error(`${kind.replace("_", " ")}: ${message}`); });
     }
     player.addListener("player_state_changed", (s) => s && handlers.state(s));
     const ready = new Promise((resolve, reject) => {
       player.addListener("ready", ({ device_id }) => { deviceId = device_id; resolve(device_id); });
-      player.addListener("not_ready", () => { deviceId = null; });
+      player.addListener("not_ready", ({ device_id }) => { console.warn("[Kickgate] not_ready", device_id); deviceId = null; });
+      player.addListener("autoplay_failed", () => console.warn("[Kickgate] autoplay_failed"));
       setTimeout(() => reject(new Error("Spotify's web player did not start within 20 seconds")), 20000);
     });
-    if (!(await player.connect())) throw new Error("Spotify's web player could not connect");
+    const connected = await player.connect();
+    console.info("[Kickgate] connect() returned", connected);
+    if (!connected) throw new Error("Spotify's web player could not connect");
     return ready;
   }
 
