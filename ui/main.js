@@ -54,11 +54,12 @@ const state = {
   playerPos: "side", // "side" panel or "bottom" bar
   queueView: "open", // queue in the side panel: "open", "big" (fills the panel) or "closed"
   queuePop: false, // queue pop-up above the bottom bar
+  crossfade: 0, // seconds of fade between songs, 0 = off (like Spotify's Crossfade setting)
 };
 
 // Settings you choose are remembered on this computer.
 const SETTINGS_KEY = "kickgate-settings";
-const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos", "queueView"];
+const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos", "queueView", "crossfade"];
 try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(Store.get(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
 // What was playing (song, place in it, what comes next and where it came from)
 // is remembered, so Kickgate opens ready to carry on where you stopped.
@@ -1080,6 +1081,11 @@ function settingsPlayback() {
     </div>
     <div class="group-title">DJ</div>
     <div class="group">
+      <div class="setting">
+        <div><div class="s-title">Crossfade <span class="chip num" id="xfade-val">${state.crossfade ? state.crossfade + " s" : "Off"}</span></div>
+          <div class="s-desc">Fade each song into the next, like Spotify's Crossfade. Kickgate also skips the silence at the end of songs.</div></div>
+        <input type="range" id="crossfade" min="0" max="12" step="1" value="${state.crossfade}" style="--p:${(state.crossfade / 12) * 100}%;max-width:180px" aria-label="Crossfade seconds">
+      </div>
       ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered to flow, then blended with matched tempo. Same as the Auto DJ button in the player.")}
     </div>
 `;
@@ -1467,28 +1473,51 @@ const dj = { fading: false, timer: 0 };
 function setDjPlan(transitions) {
   state.djPlan = Object.fromEntries((transitions || []).map((t) => [t.from_id, t.crossfade_secs]));
 }
-function rampVolume(from, to, ms, done) {
+function rampVolume(from, to, ms, done, shape = "line") {
   clearInterval(dj.timer);
   const start = performance.now();
   dj.timer = setInterval(() => {
-    const k = Math.min(1, (performance.now() - start) / ms);
+    const x = ms > 0 ? Math.min(1, (performance.now() - start) / ms) : 1;
+    // equal-power curves sound smoother than straight lines
+    const k = shape === "out" ? 1 - Math.cos((x * Math.PI) / 2) : shape === "in" ? Math.sin((x * Math.PI) / 2) : x;
     if (tauri && real.account) engine.volume(Math.max(0, from + (to - from) * k) / 100);
-    if (k >= 1) { clearInterval(dj.timer); if (done) done(); }
+    if (x >= 1) { clearInterval(dj.timer); if (done) done(); }
   }, 60);
+}
+// How long the change into the next song takes: the Crossfade setting, or in a
+// DJ mix the blend Rust planned for these two songs.
+function fadeSecs(t) {
+  if (state.crossfade > 0) return state.crossfade;
+  return (state.djPlan && state.djPlan[t.id]) || 0;
+}
+const canBlend = (t) => t && t.uri && state.playing && !state.context && !dj.fading && state.queue.length && !state.repeat;
+// Spotify's player plays one song at a time, so a blend is: the end of the song
+// fades out (an equal-power curve, so it never sounds like a sudden drop), the
+// next song starts quietly and rises quickly.
+function blendNext(outMs) {
+  const t = state.current, secs = fadeSecs(t), vol = state.volume;
+  dj.fading = true;
+  rampVolume(vol, 0, Math.max(0, outMs), () => {
+    next(true);
+    rampVolume(0, vol, Math.min(2500, Math.max(600, secs * 300)), () => { dj.fading = false; }, "in");
+  }, "out");
 }
 function djTick() {
   const t = state.current;
-  if (!state.djPlan || !t || !state.playing || state.context || dj.fading || !state.queue.length || !t.uri) return;
-  const secs = state.djPlan[t.id];
+  if (!canBlend(t)) return;
+  const secs = fadeSecs(t);
   if (!secs) return;
-  const out = Math.min(7, secs * 0.6) * 1000;
+  const out = Math.min(8, secs * 0.65) * 1000;
   if (t.duration_ms - state.position > out) return;
-  dj.fading = true;
-  const vol = state.volume;
-  rampVolume(vol, 0, out - 300, () => {
-    next(true);
-    rampVolume(0, vol, Math.min(3000, secs * 400), () => { dj.fading = false; });
-  });
+  blendNext(out - 200);
+}
+// Rust heard the song go silent (a quiet ending): skip the silence and move on.
+function onSongQuiet() {
+  const t = state.current;
+  if (!canBlend(t) || !fadeSecs(t)) return;
+  if (t.duration_ms - state.position > 30000) return; // a quiet bit in the middle, not the end
+  console.info("[Kickgate] song went quiet, skipping its silent ending");
+  blendNext(0);
 }
 
 // ---------- playback (simulated until librespot is wired up) ----------
@@ -1889,10 +1918,11 @@ document.addEventListener("change", (e) => {
     saveSettings();
     if (s === "hideAi" || s === "strict") { state.mix = null; if (route().name === "dj") replan(); }
     if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
-    if (s === "viz") listenToSpeakers(state.viz);
+    if (s === "viz" || s === "djMode") listenToSpeakers(needSpeakers());
     syncPlayer();
     render();
   }
+  if (e.target.id === "crossfade") { saveSettings(); listenToSpeakers(needSpeakers()); }
   if (e.target.id === "mix-source") { state.mixSource = e.target.value; replan(); }
   if ((e.target.id === "seek" || e.target.id === "np-seek") && state.current && state.current.uri) engine.seek(state.position);
 });
@@ -1945,6 +1975,8 @@ async function login() {
 
 // Events from the Rust player keep the interface in sync with what you actually hear.
 // The visualizer follows the real sound: Rust listens to the speakers (see src-tauri/src/viz.rs).
+// Rust listens to the speakers for the visualizer and to hear when a song goes quiet (blends).
+const needSpeakers = () => !!(state.viz || state.djMode || state.crossfade > 0);
 function listenToSpeakers(on) {
   if (!tauri) return;
   if (!on) { tauri.invoke("viz_stop").catch(() => {}); return; }
@@ -1956,6 +1988,7 @@ function listenToSpeakers(on) {
 function listenToPlayer() {
   if (!tauriEvents) return;
   tauriEvents.listen("viz-levels", ({ payload }) => Viz.feed(payload));
+  tauriEvents.listen("song-quiet", onSongQuiet);
   tauriEvents.listen("player", ({ payload: ev }) => {
     const cur = state.current;
     if (!cur || !cur.uri || (ev.uri && ev.uri !== cur.uri)) return;
@@ -2078,7 +2111,7 @@ async function start() {
     tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
     tauri.invoke("rec_disliked").then((list) => list.forEach((d) => real.disliked.add(d.mix_artist + "|" + d.track_id))).catch(() => {});
     listenToPlayer();
-    if (state.viz) listenToSpeakers(true);
+    if (needSpeakers()) listenToSpeakers(true);
     // log in silently if this computer logged in before
     tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
   }
