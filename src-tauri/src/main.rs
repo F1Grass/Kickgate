@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod listenbrainz;
+mod native;
 mod player;
 mod viz;
 
@@ -98,6 +99,10 @@ fn ui_log(level: String, message: String) {
 fn main() {
     tauri::Builder::default()
         .manage(player::PlayerState::default())
+        .setup(|app| {
+            native::setup(app);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             viz::viz_start,
             viz::viz_stop,
@@ -124,6 +129,8 @@ fn main() {
             player::get_normalize,
             player::set_normalize,
             ui_log,
+            native::set_fullscreen,
+            native::is_fullscreen,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kickgate");

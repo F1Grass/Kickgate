@@ -95,6 +95,7 @@ const ICONS = {
   minus: '<path d="M5 12h14"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 function icon(name, extra = "") {
@@ -950,14 +951,14 @@ function renderStage() {
       <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
       <button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>
     </div>
-    <div class="stage-art">${coverFor(t)}</div>
+    <div class="stage-art">${coverFor(t)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div>
     <div class="stage-mini-art">${coverFor(t)}</div>
     <div class="stage-meta">
       <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
       ${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add to playlist">${icon("plus")}</button>` : ""}
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
     </div>
-    <div class="viz-wrap"><canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas>${state.viz ? `<button class="icon-btn viz-full-btn" data-action="viz-full" aria-label="Full-screen visualizer" title="Full-screen visualizer">${icon("expand")}</button>` : ""}</div>
+    <div class="viz-wrap"><canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas></div>
     <div class="scrub"><span id="t-cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"><span id="t-dur">${fmt(t.duration_ms)}</span></div>
     <div class="transport">
       <button class="icon-btn ${state.shuffle ? "on" : ""}" data-action="shuffle" aria-label="Shuffle" aria-pressed="${state.shuffle}">${icon("shuffle")}</button>
@@ -977,30 +978,89 @@ function renderStage() {
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "bars");
-  updateVizFull();
+  renderFull();
   updateProgress();
 }
 
-// Full-screen visualizer: a big ring of light around the cover, to sit back and watch.
-function openVizFull() {
-  if ($(".vizfull")) return;
-  const el = document.createElement("div");
-  el.className = "vizfull";
-  el.setAttribute("role", "dialog");
-  el.setAttribute("aria-label", "Visualizer");
-  el.innerHTML = `<canvas aria-hidden="true"></canvas><div class="vizfull-art"></div><div class="vizfull-meta"></div><div class="vizfull-hint">Esc or click to close</div>`;
-  el.addEventListener("click", closeVizFull);
-  document.body.appendChild(el);
-  Viz.attach(el.querySelector("canvas"), "radial");
-  updateVizFull();
-  setTimeout(() => el.querySelector(".vizfull-hint")?.classList.add("gone"), 2500);
+// ---------- full-screen player ----------
+// Big cover, song, controls and what's next, like a TV view. In the app it uses
+// real fullscreen (Rust: native.rs), so the Windows taskbar hides too. "Ring"
+// swaps the cover for the round visualizer. Controls fade out when the mouse rests.
+const np = { open: false, mode: "cover", idleTimer: 0 };
+async function openFull(mode = np.mode) {
+  np.mode = mode;
+  if (!np.open) {
+    np.open = true;
+    const el = document.createElement("div");
+    el.className = "np";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-label", "Now playing");
+    document.body.appendChild(el);
+    el.addEventListener("mousemove", npWake);
+    el.addEventListener("click", npWake);
+    try { tauri ? await tauri.invoke("set_fullscreen", { on: true }) : await document.documentElement.requestFullscreen(); } catch (_) { /* stays a full-window view */ }
+  }
+  renderFull();
+  npWake();
 }
-function closeVizFull() { $(".vizfull")?.remove(); }
-function updateVizFull() {
-  const el = $(".vizfull"), t = state.current;
-  if (!el || !t) return;
-  el.querySelector(".vizfull-art").innerHTML = coverFor(t);
-  el.querySelector(".vizfull-meta").innerHTML = `<div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div>`;
+async function closeFull() {
+  if (!np.open) return;
+  np.open = false;
+  clearTimeout(np.idleTimer);
+  $(".np")?.remove();
+  try { tauri ? await tauri.invoke("set_fullscreen", { on: false }) : document.fullscreenElement && (await document.exitFullscreen()); } catch (_) { /* ignore */ }
+}
+function npWake() {
+  const el = $(".np");
+  if (!el) return;
+  el.classList.remove("rest");
+  clearTimeout(np.idleTimer);
+  np.idleTimer = setTimeout(() => { if (!el.matches(":hover .np-bar:hover, :focus-within")) el.classList.add("rest"); }, 3000);
+}
+function renderFull() {
+  const el = $(".np"), t = state.current;
+  if (!el) return;
+  if (!t) { closeFull(); return; }
+  const liked = state.liked.has(t.id);
+  const nextUp = state.queue[0];
+  const from = state.context ? state.context.name : state.radio ? `Radio · ${state.radio.seed.name}` : "";
+  const pct = t.duration_ms ? (state.position / t.duration_ms) * 100 : 0;
+  el.dataset.mode = np.mode;
+  el.innerHTML = `
+    <canvas class="np-ring" aria-hidden="true"></canvas>
+    <div class="np-top">
+      <div class="np-from">${from ? `<span class="eyebrow">Playing from</span><b>${esc(from)}</b>` : ""}</div>
+      <div class="np-top-actions">
+        <button class="btn ${np.mode === "ring" ? "on" : ""}" data-action="np-mode" title="Switch between the cover and the visualizer">${icon("disc")}${np.mode === "ring" ? "Cover" : "Visualizer"}</button>
+        <button class="icon-btn" data-action="np-close" title="Exit full screen (Esc)" aria-label="Exit full screen">${icon("shrink")}</button>
+      </div>
+    </div>
+    <div class="np-main">
+      <div class="np-art">${coverFor(t)}</div>
+      <div class="np-info">
+        <div class="np-title">${esc(t.name)}</div>
+        <div class="np-artist">${esc(artistNames(t))}</div>
+        <div class="np-actions">
+          <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
+          ${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add to playlist">${icon("plus")}</button>` : ""}
+        </div>
+      </div>
+    </div>
+    <div class="np-bar">
+      <div class="scrub"><span id="np-cur">${fmt(state.position)}</span><input type="range" id="np-seek" min="0" max="1000" value="${Math.round(pct * 10)}" style="--p:${pct}%" aria-label="Seek"><span>${fmt(t.duration_ms)}</span></div>
+      <div class="np-controls">
+        <div class="np-next">${nextUp ? `${coverFor(nextUp)}<div><span class="eyebrow">Up next</span><div class="tname">${esc(nextUp.name)}</div></div>` : ""}</div>
+        <div class="transport">
+          <button class="icon-btn ${state.shuffle ? "on" : ""}" data-action="shuffle" aria-label="Shuffle" aria-pressed="${state.shuffle}">${icon("shuffle")}</button>
+          <button class="icon-btn keep" data-action="prev" aria-label="Previous">${icon("prev")}</button>
+          <button class="play-main" data-action="toggle-play" aria-label="${state.playing ? "Pause" : "Play"}">${icon(state.playing ? "pause" : "play")}</button>
+          <button class="icon-btn keep" data-action="next" aria-label="Next">${icon("next")}</button>
+          <button class="icon-btn ${state.repeat ? "on" : ""}" data-action="repeat" aria-label="Repeat song" aria-pressed="${state.repeat}">${icon("repeat")}</button>
+        </div>
+        <div class="vol">${icon("volume")}<input type="range" id="np-volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
+      </div>
+    </div>`;
+  if (np.mode === "ring") Viz.attach(el.querySelector(".np-ring"), "radial");
 }
 
 function updateProgress() {
@@ -1011,6 +1071,10 @@ function updateProgress() {
   if (seek && !seek.matches(":active")) { seek.value = Math.round(pct * 10); seek.style.setProperty("--p", pct + "%"); }
   const cur = $("#t-cur");
   if (cur) cur.textContent = fmt(state.position);
+  const ns = $("#np-seek");
+  if (ns && !ns.matches(":active")) { ns.value = Math.round(pct * 10); ns.style.setProperty("--p", pct + "%"); }
+  const nc = $("#np-cur");
+  if (nc) nc.textContent = fmt(state.position);
 }
 
 // Background colours follow the current song.
@@ -1386,7 +1450,10 @@ document.addEventListener("click", (e) => {
     case "remove-from": removeFromPlaylist(id, el.dataset.context); break;
     case "close-modal": closeModal(); break;
     case "toggle-play": togglePlay(); break;
-    case "viz-full": openVizFull(); break;
+    case "viz-full": openFull("ring"); break;
+    case "np-open": openFull("cover"); break;
+    case "np-close": e.stopPropagation(); closeFull(); break;
+    case "np-mode": e.stopPropagation(); np.mode = np.mode === "ring" ? "cover" : "ring"; renderFull(); break;
     case "next": next(); break;
     case "prev": prev(); break;
     case "shuffle": state.shuffle = !state.shuffle; renderStage(); break;
@@ -1419,7 +1486,7 @@ document.addEventListener("change", (e) => {
     render();
   }
   if (e.target.id === "mix-source") { state.mixSource = e.target.value; replan(); }
-  if (e.target.id === "seek" && state.current && state.current.uri) engine.seek(state.position);
+  if ((e.target.id === "seek" || e.target.id === "np-seek") && state.current && state.current.uri) engine.seek(state.position);
 });
 
 document.addEventListener("input", (e) => {
@@ -1434,12 +1501,12 @@ document.addEventListener("input", (e) => {
     }
     if (route().name !== "search") location.hash = "#/search"; else render();
   }
-  if (el.id === "seek" && state.current) {
+  if ((el.id === "seek" || el.id === "np-seek") && state.current) {
     state.position = Math.round((el.value / 1000) * state.current.duration_ms);
     el.style.setProperty("--p", el.value / 10 + "%");
-    $("#t-cur").textContent = fmt(state.position);
+    updateProgress();
   }
-  if (el.id === "volume") {
+  if (el.id === "volume" || el.id === "np-volume") {
     state.volume = +el.value;
     el.style.setProperty("--p", el.value + "%");
     if (tauri && real.account) engine.volume(state.volume / 100);
@@ -1452,7 +1519,8 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#top-search").focus(); }
   else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
   else if (e.key === "Escape" && document.querySelector(".modal-wrap")) closeModal();
-  else if (e.key === "Escape" && $(".vizfull")) closeVizFull();
+  else if (e.key === "Escape" && np.open) closeFull();
+  else if ((e.key === "f" || e.key === "F" || e.key === "F11") && !typing && !e.ctrlKey && !e.metaKey && state.current) { e.preventDefault(); np.open ? closeFull() : openFull(); }
   else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
   else if (e.key === "Enter" && document.activeElement.id === "pl-name") { const b = document.querySelector('.modal [data-action="create-playlist"], .modal [data-action="save-details"]'); if (b) b.click(); }
   else if (e.key === "Enter" && document.activeElement.id === "top-search") rememberQuery(document.activeElement.value);
