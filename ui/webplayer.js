@@ -49,6 +49,7 @@ const WebPlayer = (() => {
   async function start(handlers) {
     if (player && deviceId) return deviceId;
     if (player) { player.disconnect(); player = null; }
+    token = null; // a new login may have changed the token
     await getToken(); // fails fast with a clear message if the login has no web permission
     if (!navigator.requestMediaKeySystemAccess) throw new Error("This window has no DRM support (EME)");
     try {

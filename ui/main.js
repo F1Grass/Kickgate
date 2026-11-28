@@ -426,7 +426,11 @@ function settingsAccount() {
       <div class="setting" style="display:block">
         <label class="field" for="client-id" style="margin-top:0">Your Spotify app Client ID</label>
         <input class="input" id="client-id" placeholder="Paste it here" value="${esc(state.clientId)}">
-        <div class="s-desc" style="margin-top:6px">Each user needs their own free Spotify developer app. Step-by-step guide: docs/START-BG.md, section 4.</div>
+        <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+          <button class="btn primary" data-action="web-login" ${tauri && real.account ? "" : "disabled"}>Connect web player</button>
+          <span class="s-desc">Player: ${esc(real.web === "ready" ? "Spotify web player" : real.web)}</span>
+        </div>
+        <div class="s-desc" style="margin-top:6px">Each user needs their own free Spotify developer app (redirect URI http://127.0.0.1:8898/login, Web Playback SDK ticked). Step-by-step guide: docs/START-BG.md, section 4.</div>
       </div>
     </div>
     <div class="group-title">About</div>
@@ -737,6 +741,7 @@ document.addEventListener("click", (e) => {
     case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;
     case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
     case "login": login(); break;
+    case "web-login": webLogin(); break;
     case "logout": call("spotify_logout").then(() => { real.account = null; toast("Logged out"); render(); }).catch(() => {}); break;
     case "play-real": {
       const t = real.recent.find((x) => x.id === id);
@@ -823,6 +828,12 @@ function listenToPlayer() {
     else if (ev.kind === "end_of_track") next(true);
     else if (ev.kind === "unavailable") { toast("Spotify refused to play this song on this account"); next(true); }
   });
+}
+
+async function webLogin() {
+  if (!state.clientId) { toast("Paste your Spotify app Client ID first"); return; }
+  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.web = "off"; startWebPlayer(); }
+  catch (_) { /* toast already shown */ }
 }
 
 // Starts Spotify's web player after login. If it fails, librespot is used instead.

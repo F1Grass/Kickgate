@@ -66,6 +66,7 @@ fn main() {
             player::seek,
             player::set_volume,
             player::web_token,
+            player::web_login,
             ui_log,
         ])
         .run(tauri::generate_context!())
