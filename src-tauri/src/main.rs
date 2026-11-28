@@ -72,6 +72,19 @@ fn radio_plan(
     kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, jitter, limit)
 }
 
+/// The home page's "Made for you" mixes (see kickgate-core/src/home.rs).
+#[tauri::command]
+fn home_mixes(
+    top_artists: Vec<String>,
+    pool: Vec<Track>,
+    recent: Vec<String>,
+    allowlist: Vec<String>,
+) -> Vec<kickgate_core::home::Mix> {
+    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
+    filter.user_allowlist = allowlist.into_iter().collect();
+    kickgate_core::home::mixes(&top_artists, &pool, &recent.into_iter().collect(), &filter, 6, 30)
+}
+
 #[derive(Serialize)]
 struct MixPlan {
     /// Track IDs in mix order.
@@ -109,6 +122,7 @@ fn main() {
             app_info,
             blocklist,
             radio_plan,
+            home_mixes,
             listenbrainz::lb_radio,
             listenbrainz::mb_artist_tags,
             listenbrainz::lb_set_token,
