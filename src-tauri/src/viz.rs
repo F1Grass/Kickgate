@@ -77,18 +77,29 @@ pub fn viz_stop() {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
+/// One loopback capture on the current default speakers/headphones.
 #[cfg(windows)]
-fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+struct Capture {
+    _stream: cpal::Stream,
+    device: String,
+    rate: f32,
+    buf: Arc<Mutex<VecDeque<f32>>>,
+    broken: Arc<AtomicBool>,
+}
+
+#[cfg(windows)]
+fn open_capture(host: &cpal::Host) -> Result<Capture, String> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::SampleFormat;
 
-    let host = cpal::default_host();
     let device = host.default_output_device().ok_or("no speakers or headphones found")?;
+    let name = device.name().unwrap_or_default();
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     let rate = config.sample_rate().0 as f32;
     let channels = config.channels() as usize;
     let format = config.sample_format();
     let buf: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::with_capacity(FFT_SIZE * 2)));
+    let broken = Arc::new(AtomicBool::new(false));
 
     // Building an *input* stream on an *output* device makes WASAPI use loopback.
     let push = {
@@ -100,7 +111,13 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
             b.drain(..extra);
         }
     };
-    let err = |e| eprintln!("[viz] stream error: {e}");
+    let err = {
+        let broken = broken.clone();
+        move |e| {
+            eprintln!("[viz] stream error: {e}");
+            broken.store(true, Ordering::SeqCst); // e.g. the device was unplugged: open the new one
+        }
+    };
     let cfg: cpal::StreamConfig = config.into();
     let stream = match format {
         SampleFormat::F32 => {
@@ -126,18 +143,43 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
     }
     .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
-    let _ = ready.send(Ok(()));
-    eprintln!("[viz] listening to the speakers ({rate} Hz, {channels} ch)");
+    eprintln!("[viz] listening to \"{name}\" ({rate} Hz, {channels} ch)");
+    Ok(Capture { _stream: stream, device: name, rate, buf, broken })
+}
 
-    let mut analyser = Analyser::new(rate);
+#[cfg(windows)]
+fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let host = cpal::default_host();
+    let mut cap = open_capture(&host)?;
+    let _ = ready.send(Ok(()));
+
+    let mut analyser = Analyser::new(cap.rate);
     let mut samples = vec![0.0f32; FFT_SIZE];
     let mut meter = meter::KickgateMeter::new();
     let mut last_report = std::time::Instant::now();
+    let mut last_device_check = std::time::Instant::now();
     let (mut max_kick, mut max_mix, mut max_others) = (0.0f32, 0.0f32, 0.0f32);
     while RUNNING.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(33));
+        // Switched to headphones/other speakers (or unplugged)? Follow the new default device.
+        if cap.broken.load(Ordering::SeqCst) || last_device_check.elapsed() > Duration::from_secs(2) {
+            last_device_check = std::time::Instant::now();
+            let now = host.default_output_device().and_then(|d| d.name().ok());
+            if cap.broken.load(Ordering::SeqCst) || now.as_deref().is_some_and(|n| n != cap.device) {
+                eprintln!("[viz] sound output changed to {:?}, switching", now.unwrap_or_default());
+                match open_capture(&host) {
+                    Ok(c) => {
+                        cap = c;
+                        analyser = Analyser::new(cap.rate);
+                    }
+                    Err(e) => eprintln!("[viz] can't open the new device yet: {e}"), // try again in 2 s
+                }
+            }
+        }
         {
-            let b = buf.lock().unwrap();
+            let b = cap.buf.lock().unwrap();
             if b.len() < FFT_SIZE {
                 continue;
             }
@@ -146,7 +188,7 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
             }
         }
         // loudness of everything the speakers play (last ~33 ms) vs. Kickgate alone
-        let tail = (rate as usize / 30).min(FFT_SIZE);
+        let tail = (cap.rate as usize / 30).min(FFT_SIZE);
         let mix = samples[FFT_SIZE - tail..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
         let peaks = meter.peak();
         let kickgate = peaks.map(|p| p.0);
@@ -166,7 +208,7 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
             serde_json::json!({ "levels": analyser.levels(&samples), "mix": mix, "kickgate": kickgate, "others": others }),
         );
     }
-    drop(stream);
+    drop(cap);
     eprintln!("[viz] stopped");
     Ok(())
 }
