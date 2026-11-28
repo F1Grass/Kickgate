@@ -492,3 +492,9 @@ img, svg { -webkit-user-drag: none; }
 @keyframes vt-out { to { opacity: 0; } }
 @keyframes vt-in { from { opacity: 0; } }
 .stage-top-actions { margin-left: auto; margin-right: 6px; display: flex; }
+
+/* "Not for this mix" in the queue: shows on hover so the list stays calm */
+.q-row .q-ban { width: 28px; height: 28px; opacity: 0; flex: none; }
+.q-row:hover .q-ban, .q-row .q-ban:focus-visible { opacity: .75; }
+.q-row .q-ban:hover { opacity: 1; color: var(--danger, #ff6b6b); }
+@media (hover: none) { .q-row .q-ban { opacity: .6; } }

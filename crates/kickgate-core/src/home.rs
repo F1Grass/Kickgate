@@ -13,6 +13,7 @@ use serde::Serialize;
 
 use crate::ai_filter::AiFilter;
 use crate::model::Track;
+use crate::taste::Taste;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Mix {
@@ -31,6 +32,7 @@ pub fn mixes(
     pool: &[Track],
     recent: &HashSet<String>,
     filter: &AiFilter,
+    taste: &Taste,
     count: usize,
     length: usize,
 ) -> Vec<Mix> {
@@ -49,9 +51,11 @@ pub fn mixes(
         if out.len() >= count {
             break;
         }
+        // songs you removed from this mix ("Not for this mix") stay out of it only
+        let songs: Vec<&Track> = songs.iter().copied().filter(|t| !taste.is_disliked(&t.id, Some(seed))).collect();
         let own: Vec<&Track> = songs.iter().copied().filter(|t| by(t, seed)).collect();
-        if own.len() < 2 {
-            continue; // not enough songs to build around
+        if own.len() < 2 || taste.artist_affinity(seed) < -0.4 {
+            continue; // not enough songs to build around, or you keep skipping this artist
         }
         // artists who appear on the seed artist's songs (features) belong with it
         let friends: HashSet<&str> = own.iter().flat_map(|t| t.artists.iter().map(|a| a.id.as_str())).collect();
@@ -70,6 +74,8 @@ pub fn mixes(
                 s -= 1.2;
             }
             s -= 0.8 * *used.get(t.id.as_str()).unwrap_or(&0) as f32;
+            // what Kickgate learned from you (finished, skipped, liked, listened together)
+            s += 0.6 * taste.boost(t, Some(seed));
             s + jitter(mix_no, &t.id)
         };
 
@@ -139,7 +145,7 @@ mod tests {
             t("f1", &["f"]), t("x1", &["x"]), t("x2", &["x"]), t("x3", &["x"]), t("ai1", &["ai"]),
         ];
         let top = vec!["a".to_string(), "b".to_string(), "lonely".to_string()];
-        let m = mixes(&top, &pool, &HashSet::new(), &filter, 6, 8);
+        let m = mixes(&top, &pool, &HashSet::new(), &filter, &Taste::default(), 6, 8);
         assert_eq!(m.len(), 2, "no mix for an artist with fewer than 2 songs");
         assert_eq!(m[0].artist_name, "A");
         assert!(m[0].tracks[0].starts_with('a'), "starts with the seed artist");
