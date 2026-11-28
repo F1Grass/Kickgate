@@ -1,0 +1,230 @@
+//! Song radio: "keep playing songs like this one".
+//!
+//! Spotify removed recommendations, related artists and audio features for new
+//! apps, so Kickgate builds its own radio. The UI collects candidate songs from
+//! a few places and tells us *why* each one is a candidate (its signals); this
+//! module scores them, removes AI songs, and orders them so the same artist
+//! does not play twice in a row.
+//!
+//! Signals, strongest first:
+//! - `lb_rank`: position in ListenBrainz's radio for the seed artist (open data
+//!   from what listeners play together; 0 = closest match). Not from Spotify.
+//! - `spotify_rank`: position in Spotify's own song radio (what the official app
+//!   would play next). A song both Spotify and ListenBrainz suggest scores highest.
+//! - `top_artist`: the artist is one of your most played (from your Spotify stats)
+//! - `shared_playlists`: how many of your own playlists hold both this song's
+//!   artist and the seed's artist (people put songs of the same style together)
+//! - `shared_genres`: genres this artist shares with the seed artist
+//! - `collaborator`: this artist has made songs together with the seed artist
+//! - `same_artist`: a song by the seed artist itself (a little is nice, a lot is boring)
+
+use std::collections::{HashMap, HashSet};
+
+use serde::Deserialize;
+
+use crate::ai_filter::AiFilter;
+use crate::model::Track;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Signals {
+    /// Position in the ListenBrainz radio (0 = best), if the song came from there.
+    #[serde(default)]
+    pub lb_rank: Option<u32>,
+    /// Position in Spotify's own radio (0 = best), if Spotify suggested it.
+    #[serde(default)]
+    pub spotify_rank: Option<u32>,
+    /// The artist is among your most played artists on Spotify.
+    #[serde(default)]
+    pub top_artist: bool,
+    #[serde(default)]
+    pub shared_playlists: u32,
+    #[serde(default)]
+    pub shared_genres: u32,
+    #[serde(default)]
+    pub collaborator: bool,
+    #[serde(default)]
+    pub same_artist: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Candidate {
+    pub track: Track,
+    #[serde(default)]
+    pub signals: Signals,
+}
+
+/// How well a candidate matches the seed song. Higher is better.
+pub fn score(s: &Signals) -> f32 {
+    let mut v = 0.0;
+    if let Some(rank) = s.lb_rank {
+        v += 6.0 - (rank as f32 * 0.08).min(3.0);
+    }
+    if let Some(rank) = s.spotify_rank {
+        v += 5.5 - (rank as f32 * 0.08).min(3.0);
+    }
+    if s.top_artist {
+        v += 1.5;
+    }
+    v += 2.0 * (1.0 + s.shared_playlists as f32).ln() * 2.0;
+    v += 1.5 * s.shared_genres.min(4) as f32;
+    if s.collaborator {
+        v += 2.0;
+    }
+    if s.same_artist {
+        v += 1.0;
+    }
+    v
+}
+
+/// Most songs by the seed artist allowed in one radio batch.
+pub const MAX_SAME_ARTIST: usize = 2;
+
+/// Returns track IDs in play order: AI songs, already-heard songs and duplicates
+/// removed, best matches first, never the same artist twice in a row.
+/// `jitter` adds a small per-track random value so every radio feels a bit different.
+pub fn plan(
+    candidates: Vec<Candidate>,
+    exclude_ids: &HashSet<String>,
+    filter: &AiFilter,
+    jitter: impl Fn(&str) -> f32,
+    limit: usize,
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut pool: Vec<(f32, Candidate)> = candidates
+        .into_iter()
+        .filter(|c| !exclude_ids.contains(&c.track.id))
+        .filter(|c| !filter.hides(&c.track))
+        // the same song often exists several times (single, album, remaster)
+        .filter(|c| seen.insert(song_key(&c.track)))
+        .map(|c| (score(&c.signals) + jitter(&c.track.id), c))
+        .collect();
+    pool.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut out = Vec::new();
+    let mut same_artist = 0;
+    let mut per_artist: HashMap<String, usize> = HashMap::new();
+    let mut last_artist: Option<String> = None;
+    while out.len() < limit && !pool.is_empty() {
+        // best song whose main artist did not just play
+        let pick = pool
+            .iter()
+            .position(|(_, c)| main_artist(&c.track) != last_artist.as_deref())
+            .unwrap_or(0);
+        let (_, c) = pool.remove(pick);
+        let artist = main_artist(&c.track).unwrap_or_default().to_string();
+        if c.signals.same_artist {
+            if same_artist >= MAX_SAME_ARTIST {
+                continue;
+            }
+            same_artist += 1;
+        }
+        let n = per_artist.entry(artist.clone()).or_default();
+        if *n >= 3 {
+            continue;
+        }
+        *n += 1;
+        last_artist = Some(artist);
+        out.push(c.track.id);
+    }
+    out
+}
+
+fn main_artist(t: &Track) -> Option<&str> {
+    t.artists.first().map(|a| a.id.as_str())
+}
+
+fn song_key(t: &Track) -> String {
+    let name = t.name.to_lowercase();
+    let cut = [" - ", " (", " ["]
+        .iter()
+        .filter_map(|sep| name.find(sep))
+        .min()
+        .unwrap_or(name.len());
+    let base = name[..cut].trim();
+    format!("{}|{}", main_artist(t).unwrap_or_default(), base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai_filter::Blocklist;
+    use crate::model::Artist;
+
+    fn c(id: &str, name: &str, artist: &str, s: Signals) -> Candidate {
+        Candidate {
+            track: Track {
+                id: id.into(),
+                name: name.into(),
+                artists: vec![Artist { id: artist.into(), name: artist.into() }],
+                duration_ms: 1,
+                features: None,
+            },
+            signals: s,
+        }
+    }
+
+    fn filter() -> AiFilter {
+        AiFilter::new(Blocklist::from_toml("[[artist]]\nid = \"ai\"\nname = \"AI\"\nevidence = \"x\"\n").unwrap())
+    }
+
+    #[test]
+    fn style_matches_beat_same_artist_and_ai_is_removed() {
+        let list = vec![
+            c("same1", "A", "seed", Signals { same_artist: true, ..Default::default() }),
+            c("pl", "B", "x", Signals { shared_playlists: 3, ..Default::default() }),
+            c("gen", "C", "y", Signals { shared_genres: 2, ..Default::default() }),
+            c("ai1", "D", "ai", Signals { shared_playlists: 9, ..Default::default() }),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        assert_eq!(out, vec!["pl", "gen", "same1"]);
+    }
+
+    #[test]
+    fn no_artist_twice_in_a_row_and_same_artist_capped() {
+        let s = || Signals { same_artist: true, shared_genres: 4, ..Default::default() };
+        let list = vec![
+            c("s1", "One", "seed", s()),
+            c("s2", "Two", "seed", s()),
+            c("s3", "Three", "seed", s()),
+            c("o1", "Other", "o", Signals { shared_genres: 1, ..Default::default() }),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        assert_eq!(out, vec!["s1", "o1", "s2"]);
+    }
+
+    #[test]
+    fn listenbrainz_matches_lead_in_their_order() {
+        let lb = |r| Signals { lb_rank: Some(r), ..Default::default() };
+        let list = vec![
+            c("late", "L", "b", lb(20)),
+            c("pl", "P", "c", Signals { shared_playlists: 1, ..Default::default() }),
+            c("first", "F", "a", lb(0)),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        assert_eq!(out, vec!["first", "late", "pl"]);
+    }
+
+    #[test]
+    fn songs_both_spotify_and_listenbrainz_suggest_win() {
+        let list = vec![
+            c("lb", "A", "a", Signals { lb_rank: Some(0), ..Default::default() }),
+            c("both", "B", "b", Signals { lb_rank: Some(5), spotify_rank: Some(5), ..Default::default() }),
+            c("sp", "C", "c", Signals { spotify_rank: Some(0), ..Default::default() }),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), |_| 0.0, 10);
+        assert_eq!(out, vec!["both", "lb", "sp"]);
+    }
+
+    #[test]
+    fn duplicates_and_excluded_songs_are_skipped() {
+        let s = || Signals { shared_genres: 1, ..Default::default() };
+        let list = vec![
+            c("a", "Song", "x", s()),
+            c("b", "Song - Remastered 2011", "x", s()),
+            c("seed", "Seed", "z", s()),
+        ];
+        let exclude: HashSet<String> = ["seed".to_string()].into();
+        let out = plan(list, &exclude, &filter(), |_| 0.0, 10);
+        assert_eq!(out, vec!["a"]);
+    }
+}

@@ -1,6 +1,7 @@
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod listenbrainz;
 mod player;
 
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
@@ -26,10 +27,47 @@ fn app_info() -> AppInfo {
     }
 }
 
-/// Spotify artist IDs on the community AI blocklist, used to hide search results.
+#[derive(Serialize)]
+struct BlockedArtist {
+    id: String,
+    name: String,
+    evidence: String,
+}
+
+/// The community AI blocklist, used to hide songs and to list it in Settings.
 #[tauri::command]
-fn blocked_artist_ids() -> Vec<String> {
-    Blocklist::from_toml(BLOCKLIST).unwrap_or_default().ids()
+fn blocklist() -> Vec<BlockedArtist> {
+    let list = Blocklist::from_toml(BLOCKLIST).unwrap_or_default();
+    list.ids()
+        .into_iter()
+        .filter_map(|id| list.get(&id).cloned())
+        .map(|e| BlockedArtist { id: e.id, name: e.name, evidence: e.evidence })
+        .collect()
+}
+
+/// Orders radio candidates (see kickgate-core/src/radio.rs). Returns track IDs.
+#[tauri::command]
+fn radio_plan(
+    candidates: Vec<kickgate_core::radio::Candidate>,
+    exclude: Vec<String>,
+    allowlist: Vec<String>,
+    limit: usize,
+) -> Vec<String> {
+    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
+    filter.user_allowlist = allowlist.into_iter().collect();
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    // small random nudge per song, so every radio is a bit different
+    let jitter = |id: &str| {
+        let mut h = seed ^ 0x9E37_79B9_7F4A_7C15;
+        for b in id.bytes() {
+            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01B3);
+        }
+        (h % 1000) as f32 / 1000.0
+    };
+    kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, jitter, limit)
 }
 
 #[derive(Serialize)]
@@ -61,7 +99,12 @@ fn main() {
         .manage(player::PlayerState::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
-            blocked_artist_ids,
+            blocklist,
+            radio_plan,
+            listenbrainz::lb_radio,
+            listenbrainz::mb_artist_tags,
+            listenbrainz::lb_set_token,
+            listenbrainz::lb_has_token,
             plan_mix,
             player::spotify_login,
             player::spotify_restore,
@@ -74,6 +117,9 @@ fn main() {
             player::set_volume,
             player::web_token,
             player::web_login,
+            player::spotify_radio,
+            player::get_normalize,
+            player::set_normalize,
             ui_log,
         ])
         .run(tauri::generate_context!())

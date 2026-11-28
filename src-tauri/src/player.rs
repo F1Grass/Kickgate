@@ -131,7 +131,11 @@ async fn connect(
         .map_err(|e| e.to_string())?;
     let backend = audio_backend::find(None).ok_or("no audio output found")?;
     let player = Player::new(
-        PlayerConfig::default(),
+        PlayerConfig {
+            // "Normalize volume" setting, off unless the user turned it on
+            normalisation: normalize_enabled(app),
+            ..PlayerConfig::default()
+        },
         session.clone(),
         mixer.get_soft_volume(),
         move || backend(None, AudioFormat::default()),
@@ -434,7 +438,14 @@ async fn oauth_web_token(app: &AppHandle) -> Result<WebToken, String> {
 /// (developer.spotify.com/dashboard, redirect URI http://127.0.0.1:8898/login).
 #[tauri::command]
 pub async fn web_login(app: AppHandle, client_id: String) -> Result<(), String> {
-    let client_id = client_id.trim().to_string();
+    let mut client_id = client_id.trim().to_string();
+    if client_id.is_empty() {
+        // reconnecting: reuse the Client ID saved with the last web player login
+        client_id = refresh_file(&app)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
+            .unwrap_or_default();
+    }
     if client_id.len() != 32 || !client_id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("A Client ID is 32 letters and digits, copy it from the Spotify dashboard.".into());
     }
@@ -457,11 +468,153 @@ const WEB_LOGIN_SCOPES: &[&str] = &[
     "user-read-private",
     "user-read-playback-state",
     "user-modify-playback-state",
+    "playlist-read-private",
+    "playlist-read-collaborative",
+    "user-library-read",
+    "user-top-read",
+    "user-read-recently-played",
 ];
 
 #[tauri::command]
 pub async fn web_token(app: AppHandle) -> Result<WebToken, String> {
     oauth_web_token(&app).await
+}
+
+
+// ---------------- "Normalize volume" setting ----------------
+
+fn normalize_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("normalize-volume"))
+}
+
+fn normalize_enabled(app: &AppHandle) -> bool {
+    normalize_file(app).map(|f| f.exists()).unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn get_normalize(app: AppHandle) -> bool {
+    normalize_enabled(&app)
+}
+
+/// Turns volume normalization on or off. It applies to Kickgate's own player
+/// (librespot) from the next start; Spotify's web player has no such option.
+#[tauri::command]
+pub fn set_normalize(app: AppHandle, on: bool) -> Result<(), String> {
+    let file = normalize_file(&app).ok_or("no app folder")?;
+    if on {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(file, "on").map_err(|e| e.to_string())
+    } else {
+        let _ = std::fs::remove_file(file);
+        Ok(())
+    }
+}
+
+// ---------------- Spotify's own radio (via the librespot session) ----------------
+
+/// A song suggested by Spotify's radio, with what the UI needs to show and play it.
+#[derive(Serialize)]
+pub struct RadioSong {
+    uri: String,
+    id: String,
+    name: String,
+    artists: Vec<RadioArtist>,
+    album: String,
+    duration_ms: u32,
+    cover_url: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct RadioArtist {
+    id: String,
+    name: String,
+}
+
+fn collect_track_uris(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) if s.starts_with("spotify:track:") => {
+            if !out.contains(s) {
+                out.push(s.clone());
+            }
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_track_uris(x, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| collect_track_uris(x, out)),
+        _ => {}
+    }
+}
+
+/// Spotify's own song radio for a track (what the official app plays after it),
+/// in Spotify's order. Used as one signal among others by Kickgate's radio.
+#[tauri::command]
+pub async fn spotify_radio(
+    input: String,
+    count: Option<usize>,
+    state: State<'_, PlayerState>,
+) -> Result<Vec<RadioSong>, String> {
+    let uri = parse_track(&input).ok_or("That is not a Spotify track link.")?;
+    let session = with_engine(&state, |e| e.session.clone()).await?;
+    let seed = uri.to_uri().map_err(|e| e.to_string())?;
+    let count = count.unwrap_or(40).min(50);
+    let body = match session
+        .spclient()
+        .get_apollo_station("stations", &seed, Some(count), vec![], false)
+        .await
+    {
+        Ok(b) => b,
+        Err(first) => session
+            .spclient()
+            .get_radio_for_track(&uri)
+            .await
+            .map_err(|second| format!("Spotify radio is not available: {first}; {second}"))?,
+    };
+    let json: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|e| format!("Unexpected Spotify radio answer: {e}"))?;
+    let mut uris = Vec::new();
+    collect_track_uris(&json, &mut uris);
+    uris.retain(|u| u != &seed);
+    uris.truncate(count);
+
+    let mut songs = Vec::new();
+    for u in uris {
+        let Some(track_uri) = parse_track(&u) else { continue };
+        let Ok(t) = SpotifyTrack::get(&session, &track_uri).await else { continue };
+        let id = match &track_uri {
+            SpotifyUri::Track { id } => id.to_base62().unwrap_or_default(),
+            _ => continue,
+        };
+        let artists = t
+            .artists
+            .iter()
+            .filter_map(|a| match &a.id {
+                SpotifyUri::Artist { id } => Some(RadioArtist {
+                    id: id.to_base62().ok()?,
+                    name: a.name.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let cover_url = t
+            .album
+            .covers
+            .iter()
+            .filter(|c| c.width <= 320)
+            .max_by_key(|c| c.width)
+            .or_else(|| t.album.covers.first())
+            .and_then(|c| c.id.to_base16().ok())
+            .map(|hex| format!("https://i.scdn.co/image/{hex}"));
+        songs.push(RadioSong {
+            uri: u,
+            id,
+            name: t.name,
+            artists,
+            album: t.album.name,
+            duration_ms: t.duration.max(0) as u32,
+            cover_url,
+        });
+    }
+    Ok(songs)
 }
 
 #[cfg(test)]
