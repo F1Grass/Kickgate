@@ -58,8 +58,12 @@ const state = {
 
 // Settings you choose are remembered on this computer.
 const SETTINGS_KEY = "kickgate-settings";
+// DJ Mix is paused for now (Nikolay, 2026-11-28): Spotify forbids apps to mix
+// its songs, so the page shows "Coming soon" until mixing your own files is built.
+const DJ_SOON = true;
 const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos", "queueView"];
 try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(Store.get(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
+if (DJ_SOON) state.djMode = false;
 // What was playing (song, place in it, what comes next and where it came from)
 // is remembered, so Kickgate opens ready to carry on where you stopped.
 const SESSION_KEY = "kickgate-session";
@@ -230,7 +234,7 @@ function playlistCard(p) {
     <div class="card" data-action="open-playlist" data-id="${p.id}">
       <div class="art">${coverFor(p)}
         <div class="actions">
-          ${p.real ? "" : `<button class="dj" data-action="dj-play" data-id="${p.id}" title="Play as DJ mix" aria-label="Play ${esc(p.name)} as DJ mix">${icon("blend")}</button>`}
+          ${p.real || DJ_SOON ? "" : `<button class="dj" data-action="dj-play" data-id="${p.id}" title="Play as DJ mix" aria-label="Play ${esc(p.name)} as DJ mix">${icon("blend")}</button>`}
           <button class="round-play" data-action="play-list" data-id="${p.id}" title="Play" aria-label="Play ${esc(p.name)}">${icon("play")}</button>
         </div>
       </div>
@@ -940,7 +944,7 @@ const views = {
       </div>
       <div class="toolbar">
         <button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button>
-        ${p.real || p.isMix ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
+        ${p.real || p.isMix || DJ_SOON ? "" : `<button class="btn" data-action="dj-play" data-id="${p.id}">${icon("blend")}Play as DJ mix</button>`}
         ${p.locked ? "" : `<button class="icon-btn" data-action="shuffle-list" data-id="${p.id}" title="Shuffle play" aria-label="Shuffle play">${icon("shuffle")}</button>`}
         <span class="spacer"></span>
         ${canEdit(p) ? `<button class="btn" data-action="edit-playlist" data-id="${p.id}">${icon("pencil")}Edit</button>` : ""}
@@ -957,6 +961,7 @@ const views = {
   },
 
   dj() {
+    if (DJ_SOON) return `<div class="soon">${icon("disc")}<div class="eyebrow">DJ Mix</div><h1>Coming soon</h1><p class="lede">Real DJ mixing with your own music files: songs that overlap, matched tempo and smooth blends. Spotify doesn't allow apps to mix its songs, so this comes with your own files.</p></div>`;
     const lists = djLists();
     if (!lists.length) return `<div class="page-head"><div><div class="eyebrow">DJ Mix</div><h1>DJ Mix</h1><p class="lede">Connect Spotify to mix your playlists.</p></div></div>`;
     if (!state.mixSource) { state.mixSource = lists[0].id; setTimeout(replan); }
@@ -1076,10 +1081,10 @@ function settingsPlayback() {
     <div class="group">
       ${toggle("normalize", "Normalize volume", "Make quiet and loud songs play at a similar volume. Off by default, so songs sound the way they were mastered. Works with Kickgate's built-in player (from the next start); Spotify's web player, which most accounts use, does not allow it.")}
     </div>
-    <div class="group-title">DJ</div>
+    ${DJ_SOON ? "" : `<div class="group-title">DJ</div>
     <div class="group">
       ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered so tempo, key and energy flow, and silent endings are skipped. Same as the Auto DJ button in the player.")}
-    </div>
+    </div>`}
 `;
 }
 
@@ -1141,7 +1146,7 @@ function renderStage() {
     <div class="stage-top">
       <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${state.from || (state.radio && state.radio.label) ? ` · <span style="color:var(--accent)">${esc(state.from || state.radio.label)}</span>` : t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
       <span class="stage-top-actions"><button class="icon-btn dock-btn" data-action="player-pos" data-id="bottom" title="Move the player to the bottom" aria-label="Move the player to the bottom">${icon("dock")}</button></span>
-      <button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>
+      ${DJ_SOON ? "" : `<button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>`}
     </div>
     <div class="stage-art">${coverFor(t)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div>
     <div class="stage-mini-art">${coverFor(t)}</div>
@@ -1615,7 +1620,7 @@ async function playList(list, startIndex = 0, forceDj = false) {
   let vis = visible(list);
   if (!vis.length) return;
   let plan = null;
-  if (state.djMode || forceDj) {
+  if (!DJ_SOON && (state.djMode || forceDj)) {
     await loadFeatures(vis);
     if (vis.filter((t) => t.features).length >= 3) {
       plan = await planMix(vis); // Auto DJ: reorder so it flows like a DJ set
@@ -1748,7 +1753,7 @@ function render() {
 
 window.addEventListener("hashchange", () => {
   $("#view").scrollTop = 0;
-  if (route().name === "dj" && !state.mix && !state.mixLoading) replan();
+  if (!DJ_SOON && route().name === "dj" && !state.mix && !state.mixLoading) replan();
   render();
 });
 
@@ -2053,7 +2058,7 @@ async function start() {
     // log in silently if this computer logged in before
     tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
   }
-  if (route().name === "dj") replan();
+  if (!DJ_SOON && route().name === "dj") replan();
   syncPlayer();
   render();
 }
