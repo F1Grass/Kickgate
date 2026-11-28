@@ -49,6 +49,7 @@ const state = {
   viz: true,
   homeFilter: "all",
   search: "",
+  normalize: false, // "Normalize volume", off by default
   radio: null, // { seed, loading } while playing "songs like this one"
 };
 
@@ -522,6 +523,10 @@ function settingsPlayback() {
         </div>
       </div>
     </div>
+    <div class="group-title">Sound</div>
+    <div class="group">
+      ${toggle("normalize", "Normalize volume", "Make quiet and loud songs play at a similar volume. Off by default, so songs sound the way they were mastered. Works with Kickgate's built-in player (from the next start); Spotify's web player, which most accounts use, does not allow it.")}
+    </div>
     <div class="group-title">DJ</div>
     <div class="group">
       ${toggle("djMode", "Auto DJ", "Every playlist you play becomes a DJ mix: songs are reordered to flow, then blended with matched tempo. Same as the Auto DJ button in the player.")}
@@ -917,6 +922,7 @@ document.addEventListener("change", (e) => {
   if (s) {
     state[s] = e.target.checked;
     if (s === "hideAi" || s === "strict") state.mix = null;
+    if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
     syncPlayer();
     render();
   }
@@ -1020,6 +1026,7 @@ async function start() {
   document.querySelectorAll("[data-icon]").forEach((el) => (el.outerHTML = icon(el.dataset.icon)));
   if (tauri) {
     try { state.version = (await tauri.invoke("app_info")).version; } catch (err) { console.error(err); }
+    tauri.invoke("get_normalize").then((on) => { state.normalize = on; }).catch(() => {});
     tauri.invoke("lb_has_token").then((has) => { real.lbToken = has; }).catch(() => {});
     tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
     listenToPlayer();

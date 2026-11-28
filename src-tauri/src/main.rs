@@ -118,6 +118,8 @@ fn main() {
             player::web_token,
             player::web_login,
             player::spotify_radio,
+            player::get_normalize,
+            player::set_normalize,
             ui_log,
         ])
         .run(tauri::generate_context!())

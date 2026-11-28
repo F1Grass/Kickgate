@@ -131,7 +131,11 @@ async fn connect(
         .map_err(|e| e.to_string())?;
     let backend = audio_backend::find(None).ok_or("no audio output found")?;
     let player = Player::new(
-        PlayerConfig::default(),
+        PlayerConfig {
+            // "Normalize volume" setting, off unless the user turned it on
+            normalisation: normalize_enabled(app),
+            ..PlayerConfig::default()
+        },
         session.clone(),
         mixer.get_soft_volume(),
         move || backend(None, AudioFormat::default()),
@@ -476,6 +480,37 @@ pub async fn web_token(app: AppHandle) -> Result<WebToken, String> {
     oauth_web_token(&app).await
 }
 
+
+// ---------------- "Normalize volume" setting ----------------
+
+fn normalize_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("normalize-volume"))
+}
+
+fn normalize_enabled(app: &AppHandle) -> bool {
+    normalize_file(app).map(|f| f.exists()).unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn get_normalize(app: AppHandle) -> bool {
+    normalize_enabled(&app)
+}
+
+/// Turns volume normalization on or off. It applies to Kickgate's own player
+/// (librespot) from the next start; Spotify's web player has no such option.
+#[tauri::command]
+pub fn set_normalize(app: AppHandle, on: bool) -> Result<(), String> {
+    let file = normalize_file(&app).ok_or("no app folder")?;
+    if on {
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(file, "on").map_err(|e| e.to_string())
+    } else {
+        let _ = std::fs::remove_file(file);
+        Ok(())
+    }
+}
 
 // ---------------- Spotify's own radio (via the librespot session) ----------------
 
