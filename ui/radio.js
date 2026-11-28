@@ -58,14 +58,39 @@ const Radio = (() => {
       new Promise((r) => setTimeout(r, 5000)),
     ]);
 
-    // 1. ListenBrainz
-    let lbSongs = [], lbError = "";
-    try { lbSongs = await window.__TAURI__.core.invoke("lb_radio", { artist: main.name, mode: "easy" }); }
-    catch (e) {
-      lbError = String(e);
-      console.warn("[Kickgate] radio: ListenBrainz:", lbError);
-      if (lbError.includes("NO_TOKEN") && ctx.onNeedToken) ctx.onNeedToken();
-    }
+    // 1. ListenBrainz. Smaller artists may have no data there, so try, in order:
+    //    the main artist, the other artists on the song, a wider search, then the
+    //    artist's style tags from MusicBrainz (also open data).
+    let lbSongs = [], lbError = "", lbVia = "";
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let calls = 0;
+    const tryLb = async (name, kind, mode) => {
+      if (calls++) await sleep(1100); // ListenBrainz allows 1 request per second
+      try { return await window.__TAURI__.core.invoke("lb_radio", { artist: name, mode, kind }); }
+      catch (e) {
+        lbError = String(e);
+        if (lbError.includes("NO_TOKEN")) { if (ctx.onNeedToken) ctx.onNeedToken(); throw e; }
+        return [];
+      }
+    };
+    try {
+      const attempts = [
+        ...seed.artists.slice(0, 3).map((a) => [a.name, "artist", "easy"]),
+        [main.name, "artist", "medium"],
+      ];
+      for (const [name, kind, mode] of attempts) {
+        lbSongs = await tryLb(name, kind, mode);
+        if (lbSongs.length) { lbVia = `${name} (${mode})`; break; }
+      }
+      if (!lbSongs.length) {
+        const tags = await window.__TAURI__.core.invoke("mb_artist_tags", { artist: main.name }).catch((e) => { console.warn("[Kickgate] radio: MusicBrainz:", String(e)); return []; });
+        for (const tag of tags) {
+          lbSongs = await tryLb(tag, "tag", "easy");
+          if (lbSongs.length) { lbVia = `style "${tag}"`; break; }
+        }
+      }
+    } catch (_) { /* no token: playlists only */ }
+    if (!lbSongs.length && lbError) console.warn("[Kickgate] radio: ListenBrainz:", lbError);
     const wanted = lbSongs.slice(0, 30);
     const matched = await pool(wanted, 5, findOnSpotify);
     matched.forEach((raw, rank) => { if (raw) add(ctx.toTrack(raw), { lb_rank: rank, same_artist: raw.artists.some((a) => seedIds.has(a.id)) }); });
@@ -82,7 +107,7 @@ const Radio = (() => {
 
     const candidates = [...cands.values()];
     const fromLb = candidates.filter((c) => c.signals.lb_rank !== null).length;
-    console.info(`[Kickgate] radio for "${seed.name}": ListenBrainz ${lbSongs.length} songs (${fromLb} found on Spotify)${lbError ? " [" + lbError + "]" : ""}, ${withSeed.length} of your playlists, ${candidates.length} candidates`);
+    console.info(`[Kickgate] radio for "${seed.name}": ListenBrainz ${lbSongs.length} songs via ${lbVia || "nothing"} (${fromLb} found on Spotify), ${withSeed.length} of your playlists, ${candidates.length} candidates`);
     const ids = await window.__TAURI__.core.invoke("radio_plan", {
       candidates: candidates.map((c) => ({
         track: { id: c.track.id, name: c.track.name, artists: c.track.artists, duration_ms: c.track.duration_ms, features: null },

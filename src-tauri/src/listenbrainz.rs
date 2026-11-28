@@ -78,10 +78,62 @@ struct JspfTrack {
     creator: String,
 }
 
-/// Songs in the style of `artist` (LB Radio: the artist and similar artists).
-/// `mode` is "easy" (close to the artist), "medium" or "hard" (more adventurous).
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Genre/style tags for an artist from MusicBrainz (open data, no account needed),
+/// most-voted first. Used when ListenBrainz knows too little about the artist itself.
 #[tauri::command]
-pub async fn lb_radio(app: AppHandle, artist: String, mode: Option<String>) -> Result<Vec<LbSong>, String> {
+pub async fn mb_artist_tags(artist: String) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    struct Search {
+        #[serde(default)]
+        artists: Vec<MbArtist>,
+    }
+    #[derive(Deserialize)]
+    struct MbArtist {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        tags: Vec<Tag>,
+    }
+    #[derive(Deserialize)]
+    struct Tag {
+        name: String,
+        #[serde(default)]
+        count: i64,
+    }
+    let name: String = artist.chars().filter(|c| !"\\\"():[]{}^~*?+-!/&|".contains(*c)).collect();
+    let res = client()?
+        .get("https://musicbrainz.org/ws/2/artist")
+        .query(&[("query", format!("artist:\"{}\"", name.trim()).as_str()), ("fmt", "json"), ("limit", "3")])
+        .send()
+        .await
+        .map_err(|e| format!("MusicBrainz is not reachable: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("MusicBrainz said {}", res.status()));
+    }
+    let data: Search = res.json().await.map_err(|e| e.to_string())?;
+    let wanted = name.trim().to_lowercase();
+    let artist = data
+        .artists
+        .into_iter()
+        .find(|a| a.name.to_lowercase() == wanted)
+        .ok_or("MusicBrainz does not know this artist")?;
+    let mut tags = artist.tags;
+    tags.sort_by(|a, b| b.count.cmp(&a.count));
+    Ok(tags.into_iter().filter(|t| t.count > 0).map(|t| t.name).take(3).collect())
+}
+
+/// Songs for an LB Radio prompt. `kind` is "artist" (the artist and similar
+/// artists) or "tag" (a genre/style). `mode` is "easy" (close), "medium" or "hard".
+#[tauri::command]
+pub async fn lb_radio(app: AppHandle, artist: String, mode: Option<String>, kind: Option<String>) -> Result<Vec<LbSong>, String> {
     let token = token(&app).ok_or("NO_TOKEN: add your free ListenBrainz token in Settings → Playback.")?;
     let mode = match mode.as_deref() {
         Some("medium") => "medium",
@@ -90,13 +142,11 @@ pub async fn lb_radio(app: AppHandle, artist: String, mode: Option<String>) -> R
     };
     // artist names with parentheses would break the prompt syntax
     let name: String = artist.chars().filter(|c| *c != '(' && *c != ')').collect();
-    let prompt = format!("artist:({})", name.trim());
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let res = client
+    let prompt = match kind.as_deref() {
+        Some("tag") => format!("tag:({})", name.trim()),
+        _ => format!("artist:({})", name.trim()),
+    };
+    let res = client()?
         .get("https://api.listenbrainz.org/1/explore/lb-radio")
         .query(&[("prompt", prompt.as_str()), ("mode", mode)])
         .header("Authorization", format!("Token {token}"))

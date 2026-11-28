@@ -102,6 +102,7 @@ fn main() {
             blocklist,
             radio_plan,
             listenbrainz::lb_radio,
+            listenbrainz::mb_artist_tags,
             listenbrainz::lb_set_token,
             listenbrainz::lb_has_token,
             plan_mix,
