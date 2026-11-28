@@ -619,7 +619,7 @@ function settingsAppearance() {
     <div class="group-title">Effects</div>
     <div class="group">
       ${toggle("blur", "Glass blur", "Live blur behind the panels. Turn it off on slower computers.")}
-      ${toggle("tint", "Background follows the music", "The soft background colours change with the song that is playing.")}
+      ${toggle("tint", "Background follows the cover", "The soft moving background takes its colours from the album cover of the song that is playing.")}
       ${toggle("viz", "Visualizer", "Show the audio visualizer in the player. On Windows it follows the real music by listening to your speakers while Kickgate plays (nothing is recorded or saved), so other sounds playing at the same time move it too.")}
     </div>`;
 }
@@ -693,10 +693,66 @@ function applyTint() {
   const root = document.documentElement.style;
   const t = state.current;
   if (!state.tint || !t) { ["--c1", "--c2", "--c3"].forEach((v) => root.removeProperty(v)); return; }
+  const set = ([a, b, c]) => {
+    root.setProperty("--c1", a); root.setProperty("--c2", b); root.setProperty("--c3", c);
+  };
+  const cached = coverColors.get(t.coverUrl || t.id);
+  if (cached) { set(cached); return; }
+  // until the cover is read (or if it can't be), use colours made from the song id
   const h = hue(t.id);
-  root.setProperty("--c1", `hsl(${h} 55% 30%)`);
-  root.setProperty("--c2", `hsl(${(h + 50) % 360} 50% 26%)`);
-  root.setProperty("--c3", `hsl(${(h + 320) % 360} 45% 24%)`);
+  set([`hsl(${h} 55% 30%)`, `hsl(${(h + 50) % 360} 50% 26%)`, `hsl(${(h + 320) % 360} 45% 24%)`]);
+  if (t.coverUrl) readCoverColors(t.coverUrl).then((cols) => {
+    if (cols && state.current === t && state.tint) set(cols);
+  });
+}
+
+// ---- background colours from the album cover ----
+const coverColors = new Map();
+async function readCoverColors(url) {
+  if (coverColors.has(url)) return coverColors.get(url);
+  try {
+    const img = new Image();
+    img.crossOrigin = "anonymous"; // Spotify's image servers allow this, so we may read the pixels
+    img.src = url;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, 32, 32);
+    const px = ctx.getImageData(0, 0, 32, 32).data;
+    // group pixels by hue, weighted by how colourful they are; keep the 3 strongest groups
+    const bins = Array.from({ length: 24 }, () => ({ w: 0, h: 0, s: 0, l: 0 }));
+    let grey = { w: 0, l: 0 };
+    for (let i = 0; i < px.length; i += 4) {
+      const [h, s, l] = rgbToHsl(px[i], px[i + 1], px[i + 2]);
+      if (s < 0.18 || l < 0.08 || l > 0.92) { grey.w++; grey.l += l; continue; }
+      const b = bins[Math.floor(h / 15) % 24];
+      const w = s * (1 - Math.abs(l - 0.5));
+      b.w += w; b.h += h * w; b.s += s * w; b.l += l * w;
+    }
+    const top = bins.filter((b) => b.w > 0.5).sort((a, b) => b.w - a.w).slice(0, 3)
+      .map((b) => ({ h: b.h / b.w, s: b.s / b.w, l: b.l / b.w }));
+    let cols;
+    if (!top.length) cols = null; // black-and-white cover: keep the default colours
+    else {
+      while (top.length < 3) top.push({ ...top[0], h: (top[0].h + 25 * top.length) % 360 });
+      // dark enough that white text stays readable
+      cols = top.map((c, i) => `hsl(${Math.round(c.h)} ${Math.round(Math.min(70, c.s * 100))}% ${Math.round(Math.min(34, Math.max(18, c.l * 50)) - i * 3)}%)`);
+    }
+    coverColors.set(url, cols);
+    return cols;
+  } catch (e) {
+    coverColors.set(url, null);
+    return null;
+  }
+}
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min, s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
 }
 
 function syncPlayer() {
