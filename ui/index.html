@@ -7,37 +7,41 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <aside class="sidebar">
-    <div class="logo"><span class="logo-mark"></span>Kickgate</div>
-    <nav id="nav">
-      <a href="#/home" data-route="home"><span class="ico">⌂</span>Home</a>
-      <a href="#/search" data-route="search"><span class="ico">⌕</span>Search</a>
-      <a href="#/library" data-route="library"><span class="ico">▤</span>Library</a>
-      <a href="#/dj" data-route="dj"><span class="ico">◎</span>DJ Mix</a>
-      <a href="#/filter" data-route="filter"><span class="ico">⛨</span>AI filter</a>
-      <a href="#/settings" data-route="settings"><span class="ico">⚙</span>Settings</a>
+  <!-- Moving colour field behind everything. Its colours follow the song that is playing. -->
+  <div class="aurora" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><i class="b4"></i></div>
+  <div class="grain" aria-hidden="true"></div>
+
+  <header class="topbar glass">
+    <a class="logo" href="#/home"><span class="logo-mark"></span><span>Kickgate</span></a>
+    <nav id="nav" class="pills">
+      <a href="#/home" data-route="home">Home</a>
+      <a href="#/search" data-route="search">Search</a>
+      <a href="#/library" data-route="library">Library</a>
+      <a href="#/dj" data-route="dj">DJ Mix</a>
+      <a href="#/now" data-route="now">Now playing</a>
     </nav>
-    <div class="side-title">Your playlists</div>
-    <ul id="side-playlists" class="side-playlists"></ul>
-    <div class="shield" id="shield"></div>
-  </aside>
+    <div class="top-right">
+      <a href="#/settings/ai" class="shield-chip" id="shield" title="AI filter"></a>
+      <a href="#/settings" class="avatar" data-route="settings" title="Settings">⚙</a>
+    </div>
+  </header>
 
   <main id="view" tabindex="-1"></main>
 
-  <aside id="queue" class="queue" hidden>
+  <aside id="queue" class="queue glass" hidden>
     <div class="queue-head"><h3>Up next</h3><button class="icon-btn" data-action="toggle-queue" title="Close">✕</button></div>
     <ol id="queue-list"></ol>
   </aside>
 
-  <footer class="player">
-    <div class="now" id="now"></div>
+  <footer class="dock glass">
+    <a class="now" id="now" href="#/now"></a>
     <div class="center">
       <div class="controls">
         <button class="icon-btn" data-action="shuffle" id="btn-shuffle" title="Shuffle">⤮</button>
         <button class="icon-btn" data-action="prev" title="Previous">⏮</button>
         <button class="play-btn" data-action="toggle-play" id="btn-play" title="Play">▶</button>
         <button class="icon-btn" data-action="next" title="Next">⏭</button>
-        <button class="icon-btn" data-action="dj-mode" id="btn-dj" title="DJ blend">◎</button>
+        <button class="icon-btn" data-action="dj-mode" id="btn-dj" title="Auto DJ: play every playlist as a DJ mix">◎ <small>Auto DJ</small></button>
       </div>
       <div class="progress">
         <span id="time-cur">0:00</span>
@@ -46,15 +50,16 @@
       </div>
     </div>
     <div class="right">
+      <canvas id="viz-dock" class="viz-dock" width="180" height="44" aria-hidden="true"></canvas>
       <button class="icon-btn" data-action="toggle-queue" title="Queue">☰</button>
-      <span class="ico-vol">🔊</span>
       <input type="range" id="volume" min="0" max="100" value="70" aria-label="Volume">
     </div>
   </footer>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast glass" hidden></div>
 
   <script src="mock.js"></script>
+  <script src="visualizer.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

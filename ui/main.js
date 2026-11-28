@@ -13,7 +13,7 @@ const state = {
   queue: [],
   history: [],
   shuffle: false,
-  djMode: true,
+  djMode: false, // Auto DJ: every playlist plays as a DJ mix (reordered + blended)
   hideAi: true,
   strict: false,
   liked: new Set(["t1", "t4", "t8"]),
@@ -21,6 +21,9 @@ const state = {
   mix: null,
   mixSource: "p1",
   clientId: "",
+  blur: true,
+  tint: true,
+  viz: true,
 };
 
 // ---------- helpers ----------
@@ -62,21 +65,29 @@ const views = {
     const hour = new Date().getHours();
     const greet = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
     const blocked = M.tracks.filter((t) => t.ai === "blocked").length;
+    const t = state.current || M.recent[0];
     return `
-      <section class="hero">
+      <section class="hero glass">
         <div>
           <span class="chip ok">● Premium</span>
-          <h1>${greet}, ${esc(M.user.name)}</h1>
+          <h1 class="grad" style="margin-top:12px">${greet}, ${esc(M.user.name)}</h1>
           <p class="sub">Real music only. ${blocked} AI songs kept out of your feed this week.</p>
+          <div class="hero-actions">
+            <button class="btn glow" data-action="play-list" data-id="p4">▶ Play Kickgate Discover</button>
+            <button class="btn ghost" data-action="open-dj" data-id="p1">◎ DJ mix Night Drive</button>
+          </div>
         </div>
-        <button class="btn teal" data-action="play-list" data-id="p4">▶ Play Kickgate Discover</button>
+        <a class="hero-viz" href="#/now" title="Now playing">
+          <canvas id="viz-hero"></canvas>
+          ${cover(t.id, t.name)}
+        </a>
       </section>
       <h2>Recently played</h2>
-      <div class="grid">${M.recent.map(trackCard).join("")}</div>
+      <div class="row">${M.recent.map(trackCard).join("")}</div>
       <h2>Made for you</h2>
-      <div class="grid">${M.playlists.map(playlistCard).join("")}</div>
+      <div class="row">${M.playlists.map(playlistCard).join("")}</div>
       <h2>Mix it like a DJ</h2>
-      <div class="grid">${M.playlists.slice(0, 3).map((p) => `
+      <div class="row">${M.playlists.slice(0, 3).map((p) => `
         <div class="card" data-action="open-dj" data-id="${p.id}">
           ${cover(p.id + "dj", "◎ " + p.name)}
           <div class="title">${esc(p.name)} · DJ Mix</div>
@@ -91,27 +102,28 @@ const views = {
       const found = visible(M.tracks).filter((t) => (t.name + " " + artistNames(t) + " " + t.album).toLowerCase().includes(q));
       const hiddenCount = M.tracks.filter((t) => isHidden(t) && (t.name + " " + artistNames(t)).toLowerCase().includes(q)).length;
       results = `
-        ${hiddenCount ? `<div class="notice">⛨ ${hiddenCount} AI result${hiddenCount > 1 ? "s" : ""} hidden<span class="spacer"></span><a href="#/filter" class="dim">Manage</a></div>` : ""}
-        ${found.length ? trackTable(found) : `<p class="empty">No songs found for “${esc(query)}”.</p>`}`;
+        ${hiddenCount ? `<div class="notice">⛨ ${hiddenCount} AI result${hiddenCount > 1 ? "s" : ""} hidden<span class="spacer"></span><a href="#/settings/ai" class="dim">Manage</a></div>` : ""}
+        ${found.length ? `<div class="panel glass">${trackTable(found)}</div>` : `<p class="empty">No songs found for “${esc(query)}”.</p>`}`;
     } else {
       const genres = ["Pop", "Hip-Hop", "Electronic", "Rock", "Chill", "Focus", "Workout", "Indie", "Balkan", "Jazz", "Party", "Sleep"];
-      results = `<h2>Browse</h2><div class="genres">${genres.map((g) => `<div class="genre" style="background:linear-gradient(135deg,hsl(${hue(g)} 60% 42%),hsl(${(hue(g) + 40) % 360} 60% 26%))">${g}</div>`).join("")}</div>`;
+      results = `<h2>Browse</h2><div class="genres">${genres.map((g) => `<div class="genre" style="background:linear-gradient(135deg,hsl(${hue(g)} 75% 55% / .85),hsl(${(hue(g) + 50) % 360} 70% 30% / .85))">${g}</div>`).join("")}</div>`;
     }
     return `
-      <h1>Search</h1>
-      <p class="sub" style="margin-bottom:16px">Songs, artists and albums. AI songs never show up here.</p>
-      <input class="search-box" id="search-input" placeholder="What do you want to listen to?" value="${esc(query)}" autocomplete="off">
+      <h1 class="grad">Search</h1>
+      <p class="sub">Songs, artists and albums. AI songs never show up here.</p>
+      <div class="search-wrap glass"><span class="dim">⌕</span><input class="search-box" id="search-input" placeholder="What do you want to listen to?" value="${esc(query)}" autocomplete="off"></div>
       <div id="search-results" style="margin-top:20px">${results}</div>`;
   },
 
   library() {
     const liked = M.tracks.filter((t) => state.liked.has(t.id));
     return `
-      <h1>Your Library</h1>
+      <h1 class="grad">Your Library</h1>
+      <p class="sub">${M.playlists.length + 1} playlists · ${liked.length} liked songs</p>
       <h2>Playlists</h2>
       <div class="grid">
         <div class="card" data-action="open-liked">
-          <div class="cover" style="aspect-ratio:1;margin-bottom:10px;background:linear-gradient(135deg,#7c5cff,#20d3a4);font-size:40px">♥</div>
+          <div class="cover" style="aspect-ratio:1;margin-bottom:12px;border-radius:16px;background:linear-gradient(135deg,#b388ff,#ff6bb5 55%,#4df0c4);font-size:44px">♥</div>
           <div class="title">Liked Songs</div>
           <div class="meta">${liked.length} songs</div>
         </div>
@@ -124,26 +136,27 @@ const views = {
       ? { id: "liked", name: "Liked Songs", owner: "You", tracks: M.tracks.filter((t) => state.liked.has(t.id)) }
       : M.playlists.find((x) => x.id === id);
     if (!p) return `<p class="empty">Playlist not found.</p>`;
-    const shown = visible(p.tracks);
+    const shown = state.hideAi ? visible(p.tracks) : p.tracks;
     const hidden = p.tracks.length - shown.length;
     const mins = Math.round(shown.reduce((s, t) => s + t.duration_ms, 0) / 60000);
     return `
-      <div class="playlist-head">
+      <div class="playlist-head glass">
         ${cover(p.id, p.name)}
         <div>
           <div class="kind">Playlist</div>
-          <h1>${esc(p.name)}</h1>
+          <h1 class="grad">${esc(p.name)}</h1>
           <p class="sub">${esc(p.owner)} · ${shown.length} songs · ${mins} min</p>
+          <div class="actions">
+            <button class="btn glow" data-action="play-list" data-id="${p.id}">▶ Play</button>
+            <button class="btn ghost" data-action="dj-play" data-id="${p.id}">◎ Play as DJ mix</button>
+            <button class="btn ghost" data-action="open-dj" data-id="${p.id}">See the mix</button>
+            <button class="btn ghost" data-action="shuffle-list" data-id="${p.id}">⤮ Shuffle</button>
+          </div>
         </div>
-      </div>
-      <div class="actions">
-        <button class="btn teal" data-action="play-list" data-id="${p.id}">▶ Play</button>
-        <button class="btn ghost" data-action="open-dj" data-id="${p.id}">◎ DJ Mix</button>
-        <button class="btn ghost" data-action="shuffle-list" data-id="${p.id}">⤮ Shuffle</button>
       </div>
       ${hidden ? `<div class="notice">⛨ ${hidden} AI song${hidden > 1 ? "s" : ""} hidden from this playlist<span class="spacer"></span><button class="btn ghost" data-action="show-ai">Show anyway</button></div>` : ""}
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="notice">⛨ The AI filter is off. AI songs are shown faded.<span class="spacer"></span><button class="btn ghost" data-action="hide-ai">Hide them</button></div>` : ""}
-      ${trackTable(shown, p.id)}`;
+      <div class="panel glass">${trackTable(shown, p.id)}</div>`;
   },
 
   dj() {
@@ -165,11 +178,11 @@ const views = {
         </li>`;
     }).join("") : "";
     return `
-      <h1>DJ Mix</h1>
+      <h1 class="grad">DJ Mix</h1>
       <p class="sub">Kickgate reorders your playlist so every song flows into the next, like a DJ set.</p>
-      <div class="dj-panel" style="margin-top:22px">
+      <div class="dj-panel">
         <div>${mix ? `<ol class="mix-list">${items}</ol>` : `<p class="empty">Planning the mix…</p>`}</div>
-        <div class="box">
+        <div class="box glass">
           <h3>Mix settings</h3>
           <label class="field">Playlist</label>
           <select id="mix-source">${options}</select>
@@ -180,7 +193,7 @@ const views = {
             <label class="switch"><input type="checkbox" checked disabled><span></span></label>
           </div>
           <div style="display:flex;gap:10px;margin-top:18px">
-            <button class="btn teal" data-action="play-mix" ${mix ? "" : "disabled"}>▶ Play mix</button>
+            <button class="btn glow" data-action="play-mix" ${mix ? "" : "disabled"}>▶ Play mix</button>
             <button class="btn ghost" data-action="replan">↻ Re-plan</button>
           </div>
           <p class="sub" style="margin-top:12px;font-size:12px">${source ? `${visible(source.tracks).length} songs, AI songs already removed.` : ""}</p>
@@ -188,74 +201,127 @@ const views = {
       </div>`;
   },
 
-  filter() {
-    const blockedCount = M.tracks.filter((t) => t.ai === "blocked").length;
+  now() {
+    const t = state.current;
+    if (!t) {
+      return `<div class="np"><div class="np-art"><canvas id="viz-now"></canvas>${cover("idle", "♪")}</div>
+        <div><h1 class="grad">Nothing playing</h1><p class="artist">Pick a song or a playlist to start.</p>
+        <button class="btn glow" data-action="play-list" data-id="p4">▶ Play Kickgate Discover</button></div></div>`;
+    }
+    const f = t.features;
+    const next = state.queue[0];
     return `
-      <h1>AI filter</h1>
-      <p class="sub">Kickgate keeps AI-generated songs out of everything you hear.</p>
-      <div class="stats" style="margin-top:22px">
-        <div class="stat"><b>${M.blocklist.length}</b><span>artists on the community blocklist</span></div>
-        <div class="stat"><b>${blockedCount}</b><span>AI songs hidden from your playlists</span></div>
-        <div class="stat"><b>${M.suspicious.length}</b><span>suspicious artists to review</span></div>
-      </div>
-      <div class="settings">
-        <div class="toggle-row">
-          <div><b>Hide AI songs</b><p>Remove blocklisted AI songs everywhere: search, playlists, radio and DJ mixes.</p></div>
-          <label class="switch"><input type="checkbox" data-setting="hideAi" ${state.hideAi ? "checked" : ""}><span></span></label>
+      <div class="np">
+        <div class="np-art"><canvas id="viz-now"></canvas>${cover(t.id, t.name)}</div>
+        <div>
+          <div class="kind dim" style="font-size:11px;letter-spacing:.12em;text-transform:uppercase">Now playing${state.djMode ? " · Auto DJ on" : ""}</div>
+          <h1 class="grad">${esc(t.name)}</h1>
+          <p class="artist">${esc(artistNames(t))} · ${esc(t.album)}</p>
+          <div class="np-stats">
+            <span class="chip">${Math.round(f.bpm)} BPM</span><span class="chip">Key ${keyName(f.key)}</span><span class="chip">⚡ Energy ${Math.round(f.energy * 100)}</span>
+            <button class="icon-btn like ${state.liked.has(t.id) ? "on" : ""}" data-action="like" data-id="${t.id}" title="Like" style="font-size:20px">${state.liked.has(t.id) ? "♥" : "♡"}</button>
+          </div>
+          ${next ? `<div class="dim" style="font-size:12px">Up next</div>
+            <div class="next-up glass">${cover(next.id, next.name)}<div style="min-width:0"><div class="tname">${esc(next.name)}</div><div class="tartist">${esc(artistNames(next))}</div></div></div>` : ""}
         </div>
-        <div class="toggle-row">
-          <div><b>Strict mode</b><p>Also hide artists that look AI-generated but are not confirmed yet.</p></div>
-          <label class="switch"><input type="checkbox" data-setting="strict" ${state.strict ? "checked" : ""}><span></span></label>
-        </div>
-      </div>
-      <h2>Suspicious artists</h2>
-      ${M.suspicious.map((s) => `
-        <div class="list-row">
-          ${cover(s.id, s.name)}
-          <div class="grow"><b>${esc(s.name)}</b><div class="dim" style="font-size:12px">${s.reasons.map(esc).join(" · ")}</div></div>
-          <span class="chip warn">${Math.round(s.score * 100)}% likely AI</span>
-          ${state.allowlist.has(s.id)
-            ? `<span class="chip ok">Marked real</span>`
-            : `<button class="btn ghost" data-action="allow" data-id="${s.id}">It's a real artist</button>`}
-          <button class="btn ghost" data-action="report" data-id="${s.id}">Report as AI</button>
-        </div>`).join("")}
-      <h2>Community blocklist</h2>
-      ${M.blocklist.map((b) => `
-        <div class="list-row">
-          ${cover(b.id, b.name)}
-          <div class="grow"><b>${esc(b.name)}</b><div class="dim" style="font-size:12px">${b.tracks} songs hidden · <a href="${esc(b.evidence)}" target="_blank" rel="noopener" style="text-decoration:underline">evidence</a></div></div>
-          <span class="chip bad">Blocked</span>
-          ${state.allowlist.has(b.id) ? `<span class="chip ok">Allowed by you</span>` : `<button class="btn ghost" data-action="allow" data-id="${b.id}">Allow anyway</button>`}
-        </div>`).join("")}`;
-  },
-
-  settings() {
-    return `
-      <h1>Settings</h1>
-      <div class="settings">
-        <h2>Spotify account</h2>
-        <div class="list-row">
-          ${cover("user", M.user.name)}
-          <div class="grow"><b>${esc(M.user.name)}</b><div class="dim" style="font-size:12px">Not connected yet. This is example data.</div></div>
-          <span class="chip ok">Premium</span>
-          <button class="btn" data-action="login">Log in with Spotify</button>
-        </div>
-        <label class="field">Your Spotify app Client ID (see docs/START-BG.md, section 4)</label>
-        <input class="input" id="client-id" placeholder="e.g. 3f2a…" value="${esc(state.clientId)}">
-        <h2>Playback</h2>
-        <div class="toggle-row">
-          <div><b>DJ blend between songs</b><p>Crossfade and match tempo when one song ends and the next begins.</p></div>
-          <label class="switch"><input type="checkbox" data-setting="djMode" ${state.djMode ? "checked" : ""}><span></span></label>
-        </div>
-        <div class="toggle-row">
-          <div><b>Audio quality</b><p>Lossless will come later.</p></div>
-          <select style="width:180px"><option>Very high (320 kbps)</option><option>High (160 kbps)</option><option>Normal (96 kbps)</option><option disabled>Lossless (coming later)</option></select>
-        </div>
-        <h2>About</h2>
-        <p class="sub" id="about">Kickgate · open source (GPL-3.0) · streaming only, no downloads.</p>
       </div>`;
   },
+
+  settings(tab = "account") {
+    const tabs = [["account", "Account"], ["playback", "Playback"], ["ai", "AI filter"], ["appearance", "Appearance"]];
+    const body = { account: settingsAccount, playback: settingsPlayback, ai: settingsAi, appearance: settingsAppearance }[tab] || settingsAccount;
+    return `
+      <h1 class="grad">Settings</h1>
+      <div class="tabs glass">${tabs.map(([id, label]) => `<a href="#/settings/${id}" class="${id === tab ? "active" : ""}">${label}</a>`).join("")}</div>
+      <div class="settings">${body()}</div>`;
+  },
 };
+
+function settingsAccount() {
+  return `
+    <div class="section glass">
+      <div class="toggle-row">
+        <div class="tcell">${cover("user", M.user.name)}<div><b>${esc(M.user.name)}</b><p>Not connected yet. This is example data.</p></div></div>
+        <div style="display:flex;gap:10px;align-items:center"><span class="chip ok">Premium</span><button class="btn" data-action="login">Log in with Spotify</button></div>
+      </div>
+      <div style="padding:6px 0 18px">
+        <label class="field">Your Spotify app Client ID (see docs/START-BG.md, section 4)</label>
+        <input class="input" id="client-id" placeholder="e.g. 3f2a…" value="${esc(state.clientId)}">
+      </div>
+    </div>
+    <div class="section glass"><div class="toggle-row"><div><b>About</b><p>Kickgate · open source (GPL-3.0) · streaming only, no downloads.</p></div></div></div>`;
+}
+
+function settingsPlayback() {
+  return `
+    <div class="section glass">
+      <div class="toggle-row">
+        <div><b>Auto DJ (always on)</b><p>Every playlist you play becomes a DJ mix: songs are reordered to flow, then crossfaded with matched tempo. Same as the ◎ button in the player.</p></div>
+        <label class="switch"><input type="checkbox" data-setting="djMode" ${state.djMode ? "checked" : ""}><span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div><b>Audio quality</b><p>Lossless will come later.</p></div>
+        <select style="width:200px"><option>Very high (320 kbps)</option><option>High (160 kbps)</option><option>Normal (96 kbps)</option><option disabled>Lossless (coming later)</option></select>
+      </div>
+    </div>`;
+}
+
+function settingsAi() {
+  const blockedCount = M.tracks.filter((t) => t.ai === "blocked").length;
+  return `
+    <div class="stats">
+      <div class="stat glass"><b>${M.blocklist.length}</b><span>artists on the community blocklist</span></div>
+      <div class="stat glass"><b>${blockedCount}</b><span>AI songs hidden from your playlists</span></div>
+      <div class="stat glass"><b>${M.suspicious.length}</b><span>suspicious artists to review</span></div>
+    </div>
+    <div class="section glass">
+      <div class="toggle-row">
+        <div><b>Hide AI songs</b><p>Remove blocklisted AI songs everywhere: search, playlists, radio and DJ mixes.</p></div>
+        <label class="switch"><input type="checkbox" data-setting="hideAi" ${state.hideAi ? "checked" : ""}><span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div><b>Strict mode</b><p>Also hide artists that look AI-generated but are not confirmed yet.</p></div>
+        <label class="switch"><input type="checkbox" data-setting="strict" ${state.strict ? "checked" : ""}><span></span></label>
+      </div>
+    </div>
+    <h2>Suspicious artists</h2>
+    ${M.suspicious.map((s) => `
+      <div class="list-row">
+        ${cover(s.id, s.name)}
+        <div class="grow"><b>${esc(s.name)}</b><div class="dim" style="font-size:12px">${s.reasons.map(esc).join(" · ")}</div></div>
+        <span class="chip warn">${Math.round(s.score * 100)}% likely AI</span>
+        ${state.allowlist.has(s.id)
+          ? `<span class="chip ok">Marked real</span>`
+          : `<button class="btn ghost" data-action="allow" data-id="${s.id}">It's a real artist</button>`}
+        <button class="btn ghost" data-action="report" data-id="${s.id}">Report as AI</button>
+      </div>`).join("")}
+    <h2>Community blocklist</h2>
+    ${M.blocklist.map((b) => `
+      <div class="list-row">
+        ${cover(b.id, b.name)}
+        <div class="grow"><b>${esc(b.name)}</b><div class="dim" style="font-size:12px">${b.tracks} songs hidden · <a href="${esc(b.evidence)}" target="_blank" rel="noopener" style="text-decoration:underline">evidence</a></div></div>
+        <span class="chip bad">Blocked</span>
+        ${state.allowlist.has(b.id) ? `<span class="chip ok">Allowed by you</span>` : `<button class="btn ghost" data-action="allow" data-id="${b.id}">Allow anyway</button>`}
+      </div>`).join("")}`;
+}
+
+function settingsAppearance() {
+  return `
+    <div class="section glass">
+      <div class="toggle-row">
+        <div><b>Glass blur</b><p>Live blur behind panels. Turn off on slower computers.</p></div>
+        <label class="switch"><input type="checkbox" data-setting="blur" ${state.blur ? "checked" : ""}><span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div><b>Background follows the music</b><p>The moving colours take on the colours of the song that is playing.</p></div>
+        <label class="switch"><input type="checkbox" data-setting="tint" ${state.tint ? "checked" : ""}><span></span></label>
+      </div>
+      <div class="toggle-row">
+        <div><b>Visualizer</b><p>Show the audio visualizer in the player and on Now playing.</p></div>
+        <label class="switch"><input type="checkbox" data-setting="viz" ${state.viz ? "checked" : ""}><span></span></label>
+      </div>
+    </div>`;
+}
 
 function playlistById(id) { return M.playlists.find((p) => p.id === id); }
 
@@ -274,7 +340,8 @@ function playlistCard(p) {
       ${cover(p.id, p.name)}
       <div class="title">${esc(p.name)}</div>
       <div class="meta">${visible(p.tracks).length} songs · ${esc(p.owner)}</div>
-      <button class="play-fab" data-action="play-list" data-id="${p.id}" tabindex="-1">▶</button>
+      <button class="play-fab dj-fab" data-action="dj-play" data-id="${p.id}" tabindex="-1" title="Play as DJ mix">◎</button>
+      <button class="play-fab" data-action="play-list" data-id="${p.id}" tabindex="-1" title="Play">▶</button>
     </div>`;
 }
 
@@ -286,8 +353,8 @@ function trackTable(list, contextId = "") {
         const ai = aiStatus(t);
         const playing = state.current && state.current.id === t.id;
         return `
-          <tr class="row ${playing ? "playing" : ""} ${ai ? "ai" : ""}" data-action="play-track" data-id="${t.id}" data-context="${contextId}">
-            <td class="num">${playing && state.playing ? "♪" : i + 1}</td>
+          <tr class="row-t ${playing ? "playing" : ""} ${ai ? "ai" : ""}" data-action="play-track" data-id="${t.id}" data-context="${contextId}">
+            <td class="num">${playing && state.playing ? `<span class="eq"><i></i><i></i><i></i></span>` : i + 1}</td>
             <td><div class="tcell">${cover(t.id, t.name)}<div><div class="tname">${esc(t.name)} ${ai === "blocked" ? `<span class="chip bad">AI</span>` : ai === "suspicious" ? `<span class="chip warn">Maybe AI</span>` : ""}</div><div class="tartist">${esc(artistNames(t))}</div></div></div></td>
             <td class="dim">${esc(t.album)}</td>
             <td><button class="icon-btn like ${state.liked.has(t.id) ? "on" : ""}" data-action="like" data-id="${t.id}" title="Like">${state.liked.has(t.id) ? "♥" : "♡"}</button></td>
@@ -367,9 +434,15 @@ function playTrack(t, upcoming = []) {
   updatePlayer();
   render();
 }
-function playList(list, startIndex = 0) {
-  const vis = visible(list);
+async function playList(list, startIndex = 0, forceDj = false) {
+  let vis = visible(list);
   if (!vis.length) return;
+  if (state.djMode || forceDj) {
+    // Auto DJ: reorder the whole playlist so it flows like a DJ set.
+    vis = (await planMix(vis)).order;
+    startIndex = 0;
+    if (forceDj) toast("Playing as a DJ mix");
+  }
   playTrack(vis[startIndex], vis.slice(startIndex + 1));
 }
 function next() {
@@ -392,8 +465,25 @@ function prev() {
   render();
 }
 
+// Moving background colours follow the current song.
+function applyTint() {
+  const root = document.documentElement.style;
+  const t = state.current;
+  if (!state.tint || !t) { ["--c1", "--c2", "--c3", "--c4"].forEach((v) => root.removeProperty(v)); return; }
+  const h = hue(t.id);
+  root.setProperty("--c1", `hsl(${h} 70% 50%)`);
+  root.setProperty("--c2", `hsl(${(h + 60) % 360} 70% 52%)`);
+  root.setProperty("--c3", `hsl(${(h + 150) % 360} 55% 40%)`);
+  root.setProperty("--c4", `hsl(${(h + 220) % 360} 65% 48%)`);
+}
+
 function updatePlayer() {
   const t = state.current;
+  document.body.classList.toggle("playing", state.playing);
+  document.body.classList.toggle("no-blur", !state.blur);
+  Viz.setPlaying(state.playing && state.viz);
+  if (t) Viz.setTrack(t.features);
+  if (updatePlayer.lastId !== (t && t.id)) { updatePlayer.lastId = t && t.id; applyTint(); }
   $("#now").innerHTML = t
     ? `${cover(t.id, t.name)}<div style="min-width:0"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
        <button class="icon-btn like ${state.liked.has(t.id) ? "on" : ""}" data-action="like" data-id="${t.id}">${state.liked.has(t.id) ? "♥" : "♡"}</button>`
@@ -420,7 +510,8 @@ setInterval(() => {
 
 // ---------- routing ----------
 function route() {
-  const [name, arg] = (location.hash.replace(/^#\//, "") || "home").split("/");
+  let [name, arg] = (location.hash.replace(/^#\//, "") || "home").split("/");
+  if (name === "filter") { name = "settings"; arg = "ai"; }
   return { name: views[name] || name === "playlist" ? name : "home", arg: arg ? decodeURIComponent(arg) : "" };
 }
 let searchQuery = "";
@@ -428,12 +519,18 @@ function render() {
   const r = route();
   const main = $("#view");
   const scroll = main.scrollTop;
-  main.innerHTML = r.name === "playlist" ? views.playlist(r.arg) : r.name === "search" ? views.search(searchQuery) : views[r.name]();
+  main.innerHTML = r.name === "playlist" ? views.playlist(r.arg)
+    : r.name === "search" ? views.search(searchQuery)
+    : r.name === "settings" ? views.settings(r.arg || "account")
+    : views[r.name]();
   main.scrollTop = scroll;
-  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === r.name));
-  $("#side-playlists").innerHTML = M.playlists.map((p) => `<li><a href="#/playlist/${p.id}">${esc(p.name)}</a></li>`).join("");
+  document.querySelectorAll("[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === r.name));
   const blocked = M.tracks.filter((t) => t.ai === "blocked").length;
-  $("#shield").innerHTML = state.hideAi ? `<b>${blocked}</b>AI songs blocked${state.strict ? " · strict mode" : ""}` : `<b style="color:var(--warn)">Off</b>AI filter is turned off`;
+  const shield = $("#shield");
+  shield.classList.toggle("off", !state.hideAi);
+  shield.textContent = state.hideAi ? `⛨ ${blocked} AI blocked${state.strict ? " · strict" : ""}` : "⛨ AI filter off";
+  Viz.attach($("#viz-hero"), "radial");
+  Viz.attach($("#viz-now"), "radial");
   if (r.name === "search") {
     const input = $("#search-input");
     input.focus();
@@ -451,7 +548,7 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el) return;
   const { action, id } = el.dataset;
-  if (el.closest(".play-fab") || action === "like") e.stopPropagation();
+  if (el.closest(".play-fab") || action === "like") { e.stopPropagation(); e.preventDefault(); }
   switch (action) {
     case "play-track": {
       const t = M.tracks.find((x) => x.id === id);
@@ -464,14 +561,15 @@ document.addEventListener("click", (e) => {
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
     case "open-liked": location.hash = "#/playlist/liked"; break;
     case "open-dj": state.mixSource = id; state.mix = null; location.hash = "#/dj"; if (route().name === "dj") replan(); break;
-    case "play-mix": if (state.mix) { state.djMode = true; playTrack(state.mix.order[0], state.mix.order.slice(1)); toast("Playing DJ mix"); } break;
+    case "play-mix": if (state.mix) { playTrack(state.mix.order[0], state.mix.order.slice(1)); toast("Playing DJ mix"); } break;
     case "replan": replan(); break;
     case "like": state.liked.has(id) ? state.liked.delete(id) : state.liked.add(id); updatePlayer(); render(); break;
     case "toggle-play": if (!state.current) { playList(M.recent); break; } state.playing = !state.playing; updatePlayer(); render(); break;
     case "next": next(); break;
     case "prev": prev(); break;
     case "shuffle": state.shuffle = !state.shuffle; updatePlayer(); break;
-    case "dj-mode": state.djMode = !state.djMode; updatePlayer(); toast(state.djMode ? "DJ blend on" : "DJ blend off"); break;
+    case "dj-mode": state.djMode = !state.djMode; updatePlayer(); render(); toast(state.djMode ? "Auto DJ on: every playlist plays as a DJ mix" : "Auto DJ off"); break;
+    case "dj-play": playList(id === "liked" ? M.tracks.filter((x) => state.liked.has(x.id)) : playlistById(id).tracks, 0, true); break;
     case "toggle-queue": $("#queue").hidden = !$("#queue").hidden; break;
     case "jump": { const i = +el.dataset.index; state.queue.splice(0, i); next(); break; }
     case "show-ai": state.hideAi = false; render(); break;
@@ -484,7 +582,7 @@ document.addEventListener("click", (e) => {
 
 document.addEventListener("change", (e) => {
   const s = e.target.dataset.setting;
-  if (s) { state[s] = e.target.checked; if (s === "hideAi" || s === "strict") state.mix = null; render(); updatePlayer(); }
+  if (s) { state[s] = e.target.checked; if (s === "hideAi" || s === "strict") state.mix = null; if (s === "tint") applyTint(); if (s === "viz") $("#viz-dock").style.visibility = state.viz ? "" : "hidden"; render(); updatePlayer(); }
   if (e.target.id === "mix-source") { state.mixSource = e.target.value; replan(); }
 });
 
@@ -510,6 +608,7 @@ async function start() {
       state.version = info.version;
     } catch (err) { console.error(err); }
   }
+  Viz.attach($("#viz-dock"), "bars");
   if (route().name === "dj") replan();
   render();
   updatePlayer();
