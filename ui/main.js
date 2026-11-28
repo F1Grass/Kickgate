@@ -52,11 +52,13 @@ const state = {
   normalize: false, // "Normalize volume", off by default
   radio: null, // { seed, loading } while playing "songs like this one"
   playerPos: "side", // "side" panel or "bottom" bar
+  queueView: "open", // queue in the side panel: "open", "big" (fills the panel) or "closed"
+  queuePop: false, // queue pop-up above the bottom bar
 };
 
 // Settings you choose are remembered on this computer.
 const SETTINGS_KEY = "kickgate-settings";
-const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos"];
+const SAVED = ["volume", "shuffle", "repeat", "djMode", "hideAi", "strict", "tint", "viz", "normalize", "playerPos", "queueView"];
 try { Object.assign(state, Object.fromEntries(Object.entries(JSON.parse(Store.get(SETTINGS_KEY) || "{}")).filter(([k]) => SAVED.includes(k)))); } catch (_) { /* first start */ }
 // What was playing (song, place in it, what comes next and where it came from)
 // is remembered, so Kickgate opens ready to carry on where you stopped.
@@ -97,7 +99,9 @@ const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const artistNames = (t) => t.artists.map((a) => a.name).join(", ");
-const keyName = (k) => `${k.number}${k.major ? "B" : "A"}`;
+const keyName = (k) => (k ? `${k.number}${k.major ? "B" : "A"}` : "–");
+// Camelot wheel distance; an unknown key counts as an average match
+const keyDistance = (a, b) => { if (!a || !b) return 3; const d = ((a.number - b.number) % 12 + 12) % 12; const r = Math.min(d, 12 - d); return a.major === b.major ? r : r === 0 ? 1 : r + 2; };
 const playlistById = (id) => (id === "sp-liked" ? real.liked : (real.playlists || []).find((p) => p.id === id) || (real.extra || []).find((p) => p.id === id) || ((real.home && real.home.mixes) || []).find((p) => p.id === id));
 // Your Spotify playlists, once they are loaded.
 const usingReal = () => realSearch() && !!real.playlists;
@@ -130,6 +134,8 @@ const ICONS = {
   speaker: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7.5h.01"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  chevron: '<path d="M7 10l5 5 5-5"/>',
+  queue: '<path d="M4 6.5h12M4 11.5h12M4 16.5h7"/><path d="M17 13.5v6l4-3z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   ban: '<circle cx="12" cy="12" r="8"/><path d="M6.4 6.4l11.2 11.2"/>',
@@ -418,7 +424,8 @@ function spotifyTrack(t) {
     artists: t.artists.map((a) => ({ id: a.id, name: a.name })),
     album: t.album ? t.album.name : "", duration_ms: t.duration_ms,
     coverUrl: t.album && t.album.images && t.album.images.length ? (t.album.images[1] || t.album.images[0]).url : null,
-    features: null,
+    isrc: (t.external_ids && t.external_ids.isrc) || null,
+    features: featureMap.get("sp-" + t.id) || null,
     ai: t.artists.some((a) => real.blocked.has(a.id)) ? "blocked" : null,
   };
 }
@@ -906,16 +913,18 @@ const views = {
     const quick = [real.liked, ...lists].slice(0, 6);
     loadHome();
     const h = real.home;
-    const songRow = (title, list, sub = "") => list && list.length ? `<div class="section">${sectionHead(title, sub)}<div class="songs-grid">${visible(list).slice(0, 9).map(songChip).join("")}</div></div>` : "";
+    const songRow = (title, list, sub = "") => list && list.length ? `<div class="section">${sectionHead(title, sub)}<div class="songs-grid">${visible(list).slice(0, 15).map(songChip).join("")}</div></div>` : "";
     return head + `
       <div class="quick">${quick.map(playlistTile).join("")}</div>
+      <div class="shelves">
       ${h.state === "loading" ? `<div class="section">${sectionHead("Made for you")}<div class="cards">${Array.from({ length: 4 }, () => `<div class="card skeleton"><div class="art"><div class="cover"></div></div><div class="name">&nbsp;</div></div>`).join("")}</div></div>` : ""}
       ${h.mixes && h.mixes.length ? `<div class="section">${sectionHead("Made for you", `<span class="meta">Mixed by Kickgate from what you play</span>`)}<div class="cards">${h.mixes.map(mixCard).join("")}</div></div>` : ""}
       ${songRow("On repeat", h.onRepeat, `<span class="meta">Your most played lately</span>`)}
       ${songRow("Jump back in", h.recent)}
       ${h.artists && h.artists.length ? `<div class="section">${sectionHead("Your top artists", `<span class="meta">Press one for a radio</span>`)}<div class="artists">${h.artists.slice(0, 10).map(artistBubble).join("")}</div></div>` : ""}
       ${songRow("Forgotten favourites", h.forgotten, `<span class="meta">Liked songs you haven't played in a while</span>`)}
-      ${lists.length > 5 ? `<div class="section">${sectionHead("Your playlists", `<a href="#/library">Show all</a>`)}<div class="cards">${lists.slice(5, 17).map(playlistCard).join("")}</div></div>` : ""}`;
+      ${lists.length > 5 ? `<div class="section">${sectionHead("Your playlists", `<a href="#/library">Show all</a>`)}<div class="cards">${lists.slice(5, 17).map(playlistCard).join("")}</div></div>` : ""}
+      </div>`;
   },
 
   search() {
@@ -966,11 +975,52 @@ const views = {
   },
 
   dj() {
+    const lists = djLists();
+    if (!lists.length) return `<div class="page-head"><div><div class="eyebrow">DJ Mix</div><h1>DJ Mix</h1><p class="lede">Connect Spotify to mix your playlists.</p></div></div>`;
+    if (!state.mixSource) { state.mixSource = lists[0].id; setTimeout(replan); }
+    const source = playlistById(state.mixSource);
+    const mix = state.mix;
+    const options = lists.map((p) => `<option value="${esc(p.id)}" ${p.id === state.mixSource ? "selected" : ""}>${esc(p.name)}</option>`).join("");
+    const known = mix ? mix.order.filter((t) => t.features) : [];
+    const bpms = known.map((t) => t.features.bpm);
+    const totalMin = mix ? Math.round(mix.order.reduce((s, t) => s + (t.duration_ms || 0), 0) / 60000) : 0;
+    const rows = mix ? mix.order.map((t, i) => {
+      const tr = mix.transitions[i];
+      const f = t.features;
+      return `
+        <li>
+          <div class="mix-row ${state.current && state.current.id === t.id ? "playing" : ""}" data-action="play-mix-from" data-index="${i}">
+            <span class="n">${i + 1}</span>${coverFor(t)}
+            <div style="min-width:0"><div class="tname" style="font-weight:600">${esc(t.name)}</div><div class="faint" style="font-size:12px">${esc(artistNames(t))}</div></div>
+            <div class="chips">${f ? `<span class="chip num">${Math.round(f.bpm)} BPM</span>${f.key ? `<span class="chip">${keyName(f.key)}</span>` : ""}` : `<span class="chip faint">no tempo yet</span>`}</div>
+          </div>
+          ${tr && tr.to_id === (mix.order[i + 1] || {}).id ? `<div class="blend">${icon("blend")}${tr.crossfade_secs.toFixed(0)}s blend</div>` : ""}
+        </li>`;
+    }).join("") : "";
     return `
-      <div class="page-head"><div><div class="eyebrow">DJ Mix</div><h1>DJ mixes are coming</h1>
-        <p class="lede">A DJ mix reorders a playlist so every song flows into the next by tempo, key and energy, then blends them.</p></div></div>
-      <div class="banner" style="display:block;line-height:1.5">Spotify no longer gives apps the tempo, key and energy of songs, so Kickgate has to work them out itself.
-        That analysis is the next big piece of work. Until then, playlists play normally.</div>`;
+      <div class="page-head">
+        <div><div class="eyebrow">DJ Mix</div><h1>${esc(source ? source.name : "DJ Mix")}</h1>
+        <p class="lede">Reordered so every song flows into the next by tempo, key and energy, then blended.</p></div>
+        <div class="toolbar" style="margin:0">
+          <button class="btn primary" data-action="play-mix" ${mix && mix.order.length ? "" : "disabled"}>${icon("play")}Play mix</button>
+        </div>
+      </div>
+      <div class="dj-layout">
+        <div>${mix ? (mix.order.length ? `<ol class="mix">${rows}</ol>` : `<p class="empty">No songs in this playlist.</p>`)
+          : `<p class="empty">${state.mixLoading ? `Finding tempo and key of the songs… ${esc(state.mixProgress || "")}` : "Pick a playlist."}</p>`}</div>
+        <div class="side-card">
+          <h3>Mix</h3>
+          <div class="faint" style="font-size:12px">${mix ? `${mix.order.length} songs · ${totalMin} min${known.length < mix.order.length ? ` · tempo known for ${known.length}` : ""}${bpms.length ? ` · ${Math.round(Math.min(...bpms))}–${Math.round(Math.max(...bpms))} BPM` : ""}` : ""}</div>
+          <label class="field" for="mix-source">Playlist</label>
+          <select id="mix-source">${options}</select>
+          ${known.length > 1 ? `<label class="field">Energy across the mix</label>${energySvg(known)}` : ""}
+          <div class="setting" style="border:0;padding-bottom:0">
+            <div><div class="s-title">Auto DJ</div><div class="s-desc">Play every playlist like this: reordered and blended.</div></div>
+            <label class="switch"><input type="checkbox" data-setting="djMode" ${state.djMode ? "checked" : ""}><span></span></label>
+          </div>
+          <p class="dj-note">Tempo and key come from ReccoBeats and Deezer (open music data). Spotify's player plays one song at a time, so blends fade one song out and the next in.</p>
+        </div>
+      </div>`;
   },
 
   settings(tab) {
@@ -1091,7 +1141,7 @@ function settingsAppearance() {
 // ---------- the player panel on the right ----------
 function blendFor(a, b) {
   const fa = a.features, fb = b.features;
-  const keyDist = (x, y) => { const d = ((x.number - y.number) % 12 + 12) % 12; const r = Math.min(d, 12 - d); return x.major === y.major ? r : r === 0 ? 1 : r + 2; };
+  const keyDist = keyDistance;
   const bpmDist = Math.min(...[fb.bpm, fb.bpm * 2, fb.bpm / 2].map((c) => Math.abs(fa.bpm - c) / fa.bpm * 100));
   const cost = bpmDist + keyDist(fa.key, fb.key) * 4 + Math.abs(fa.energy - fb.energy) * 20;
   return Math.min(12, Math.max(4, 12 - cost / 4));
@@ -1099,7 +1149,11 @@ function blendFor(a, b) {
 
 function renderStage() {
   const t = state.current;
-  $("#stage").classList.toggle("is-empty", !t);
+  const st = $("#stage");
+  st.classList.toggle("is-empty", !t);
+  st.classList.toggle("q-big", state.queueView === "big");
+  st.classList.toggle("q-closed", state.queueView === "closed");
+  st.classList.toggle("q-pop", state.queuePop);
   if (!t) {
     $("#stage").innerHTML = `
       <div class="stage-top"><div class="eyebrow">Nothing playing</div></div>
@@ -1108,7 +1162,8 @@ function renderStage() {
     return;
   }
   const liked = t && state.liked.has(t.id);
-  const queue = state.queue.slice(0, 30);
+  const queue = state.queue.slice(0, state.queueView === "big" || state.queuePop ? 100 : 30);
+  const editable = !state.context; // Spotify decides the order of its own playlists
   $("#stage").innerHTML = `
     <div class="stage-top">
       <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${state.from || (state.radio && state.radio.label) ? ` · <span style="color:var(--accent)">${esc(state.from || state.radio.label)}</span>` : t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
@@ -1133,15 +1188,19 @@ function renderStage() {
       <button class="icon-btn ${state.repeat ? "on" : ""}" data-action="repeat" aria-label="Repeat song" aria-pressed="${state.repeat}">${icon("repeat")}</button>
     </div>
     <button class="icon-btn undock-btn" data-action="player-pos" data-id="side" title="Open the player panel" aria-label="Open the player panel">${icon("undock")}</button>
+    <button class="icon-btn queue-btn-bar ${state.queuePop ? "on" : ""}" data-action="q-pop" title="Up next" aria-label="Up next" aria-pressed="${state.queuePop}">${icon("queue")}</button>
     <button class="icon-btn full-btn-bar" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button>
     <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
     <div class="upnext">
-      <div class="upnext-head"><b>${state.context ? `Playing “${esc(state.context.name)}” · Spotify's order` : state.radio ? (state.radio.label ? esc(state.radio.label) : `Radio · songs like “${esc(state.radio.seed.name)}”`) : "Up next"}</b><span class="faint" style="font-size:12px">${state.radio && state.radio.loading && !state.queue.length ? "finding…" : state.queue.length ? `${state.queue.length} songs` : ""}</span></div>
+      <div class="upnext-head"><b class="q-title" data-action="q-view" data-id="${state.queueView === "closed" ? "open" : "closed"}">${icon("chevron")}${state.context ? `Playing “${esc(state.context.name)}” · Spotify's order` : state.radio ? (state.radio.label ? esc(state.radio.label) : `Radio · songs like “${esc(state.radio.seed.name)}”`) : "Up next"}</b><span class="faint q-count">${state.radio && state.radio.loading && !state.queue.length ? "finding…" : state.queue.length ? `${state.queue.length} songs` : ""}</span>
+        <span class="q-tools">${editable && state.queue.length ? `<button class="link" data-action="q-clear" title="Remove every song from the queue">Clear</button>` : ""}
+          <button class="icon-btn q-side-only" data-action="q-view" data-id="${state.queueView === "big" ? "open" : "big"}" title="${state.queueView === "big" ? "Show the cover again" : "Make the queue bigger"}" aria-label="Queue size">${icon(state.queueView === "big" ? "shrink" : "expand")}</button>
+          <button class="icon-btn q-pop-only" data-action="q-pop" title="Close" aria-label="Close the queue">${icon("x")}</button></span></div>
       ${state.radio && state.radio.source ? `<div class="faint" style="font-size:11px;margin:-4px 0 6px">Picked by Kickgate from ${esc(state.radio.source)}</div>` : ""}
       <ol>${queue.length ? queue.map((q, i) => {
         const prev = i === 0 ? t : queue[i - 1];
         return `${state.djMode && prev.features && q.features ? `<li class="q-blend">${icon("blend")}${blendFor(prev, q).toFixed(0)}s blend</li>` : ""}
-          <li class="q-row" data-action="jump" data-index="${i}">${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
+          <li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "bars");
@@ -1159,22 +1218,47 @@ async function openFull(mode = np.mode) {
   if (!np.open) {
     np.open = true;
     const el = document.createElement("div");
-    el.className = "np";
+    el.className = "np entering";
     el.setAttribute("role", "dialog");
     el.setAttribute("aria-label", "Now playing");
     document.body.appendChild(el);
     el.addEventListener("mousemove", npWake);
     el.addEventListener("click", npWake);
+    // go fullscreen first and let the window settle, so nothing jumps mid-animation
     try { tauri ? await tauri.invoke("set_fullscreen", { on: true }) : await document.documentElement.requestFullscreen(); } catch (_) { /* stays a full-window view */ }
-  }
-  renderFull();
+    await new Promise((r) => setTimeout(r, 90));
+    if (!np.open) return;
+    const from = [...document.querySelectorAll(".stage-art .cover, .stage-mini-art .cover")].find((c) => c.offsetWidth);
+    const r0 = from && from.getBoundingClientRect();
+    renderFull();
+    el.classList.remove("entering");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const ease = "cubic-bezier(.2,.8,.2,1)";
+      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
+      // the cover flies from the player to its big spot
+      const art = el.querySelector(".np-art");
+      if (r0 && art) {
+        const r1 = art.getBoundingClientRect();
+        art.animate([{ transformOrigin: "0 0", transform: `translate(${r0.left - r1.left}px, ${r0.top - r1.top}px) scale(${r0.width / r1.width})` },
+          { transformOrigin: "0 0", transform: "none" }], { duration: 520, easing: ease });
+      }
+      el.querySelectorAll(".np-top, .np-info, .np-bar").forEach((n, i) =>
+        n.animate([{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], { duration: 420, delay: 140 + i * 70, easing: ease, fill: "backwards" }));
+    }
+  } else renderFull();
   npWake();
 }
 async function closeFull() {
   if (!np.open) return;
   np.open = false;
   clearTimeout(np.idleTimer);
-  $(".np")?.remove();
+  const el = $(".np");
+  if (el) {
+    el.style.pointerEvents = "none";
+    const fade = matchMedia("(prefers-reduced-motion: reduce)").matches ? null : el.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.985)" }], { duration: 200, easing: "ease-in", fill: "forwards" });
+    if (fade) await fade.finished.catch(() => {});
+    el.remove();
+  }
   try { tauri ? await tauri.invoke("set_fullscreen", { on: false }) : document.fullscreenElement && (await document.exitFullscreen()); } catch (_) { /* ignore */ }
 }
 function npWake() {
@@ -1335,10 +1419,11 @@ async function planMix(tracks) {
 
 // Browser-only copy of the Rust logic in crates/kickgate-core/src/dj.rs (for UI work without the app).
 function planMixFallback(tracks) {
-  const keyDist = (a, b) => { const d = ((a.number - b.number) % 12 + 12) % 12; const r = Math.min(d, 12 - d); return a.major === b.major ? r : r === 0 ? 1 : r + 2; };
+  const keyDist = keyDistance;
   const bpmDist = (a, b) => Math.min(...[b, b * 2, b / 2].map((c) => Math.abs(a - c) / a * 100));
   const cost = (a, b) => bpmDist(a.bpm, b.bpm) + keyDist(a.key, b.key) * 4 + Math.abs(a.energy - b.energy) * 20;
-  const pool = [...tracks];
+  const pool = tracks.filter((t) => t.features), unknown = tracks.filter((t) => !t.features);
+  if (!pool.length) return { order: unknown, transitions: [] };
   const order = [pool.shift()];
   while (pool.length) {
     const from = order[order.length - 1].features;
@@ -1346,7 +1431,9 @@ function planMixFallback(tracks) {
     pool.forEach((t, i) => { if (cost(from, t.features) < cost(from, pool[best].features)) best = i; });
     order.push(pool.splice(best, 1)[0]);
   }
-  const transitions = order.slice(1).map((b, i) => {
+  const known = order.length;
+  order.push(...unknown);
+  const transitions = order.slice(1, known).map((b, i) => {
     const fa = order[i].features, fb = b.features;
     const c = cost(fa, fb);
     const near = [fb.bpm, fb.bpm * 2, fb.bpm / 2].reduce((x, y) => (Math.abs(fa.bpm - y) < Math.abs(fa.bpm - x) ? y : x));
@@ -1355,13 +1442,71 @@ function planMixFallback(tracks) {
   return { order, transitions };
 }
 
+// Tempo, key and energy come from Rust (src-tauri/src/features.rs: ReccoBeats,
+// then Deezer), which remembers them on this computer.
+var featureMap = new Map(); // var: spotifyTrack may run before this line
+const featuresAsked = new Set();
+async function loadFeatures(tracks) {
+  tracks.forEach((t) => { if (!t.features && featureMap.has(t.id)) t.features = featureMap.get(t.id); });
+  const need = tracks.filter((t) => t.uri && !t.features && !featuresAsked.has(t.id));
+  if (!need.length || !tauri) return;
+  need.forEach((t) => featuresAsked.add(t.id));
+  for (let i = 0; i < need.length; i += 200) {
+    const part = need.slice(i, i + 200);
+    const got = await tauri.invoke("track_features", { songs: part.map((t) => ({ id: t.id, isrc: t.isrc || null })) })
+      .catch((e) => { console.warn("[Kickgate] tempo lookup:", e); return {}; });
+    for (const [id, f] of Object.entries(got)) featureMap.set(id, f);
+    part.forEach((t) => { if (featureMap.has(t.id)) t.features = featureMap.get(t.id); });
+    if (state.mixLoading) { state.mixProgress = Math.min(need.length, i + 200) + " / " + need.length; render(); }
+  }
+}
+const djLists = () => [real.liked, ...(real.playlists || []), ...((real.home && real.home.mixes) || [])].filter((p) => p && !p.locked);
 async function replan() {
+  if (!state.mixSource && djLists().length) state.mixSource = djLists()[0].id;
   const src = playlistById(state.mixSource);
+  if (state.mixLoading && replan.src === src) return; // already working on it
+  replan.src = src;
   state.mix = null;
+  if (!src) { render(); return; }
+  state.mixLoading = true; state.mixProgress = "";
   render();
-  if (!src || src.tracks.some((t) => !t.features)) return; // needs tempo/key/energy
-  state.mix = await planMix(visible(src.tracks));
+  if (src.real && !src.loaded) await loadPlaylistTracks(src).catch(() => {});
+  const vis = visible(src.tracks).slice(0, 300);
+  await loadFeatures(vis);
+  if (replan.src !== src) return; // another playlist was picked meanwhile
+  state.mix = await planMix(vis);
+  state.mixLoading = false;
   render();
+}
+
+// Auto DJ blends: Spotify's player plays one song at a time, so a blend is the
+// end of a song fading out and the next one fading in (no overlap is possible).
+const dj = { fading: false, timer: 0 };
+function setDjPlan(transitions) {
+  state.djPlan = Object.fromEntries((transitions || []).map((t) => [t.from_id, t.crossfade_secs]));
+}
+function rampVolume(from, to, ms, done) {
+  clearInterval(dj.timer);
+  const start = performance.now();
+  dj.timer = setInterval(() => {
+    const k = Math.min(1, (performance.now() - start) / ms);
+    if (tauri && real.account) engine.volume(Math.max(0, from + (to - from) * k) / 100);
+    if (k >= 1) { clearInterval(dj.timer); if (done) done(); }
+  }, 60);
+}
+function djTick() {
+  const t = state.current;
+  if (!state.djPlan || !t || !state.playing || state.context || dj.fading || !state.queue.length || !t.uri) return;
+  const secs = state.djPlan[t.id];
+  if (!secs) return;
+  const out = Math.min(7, secs * 0.6) * 1000;
+  if (t.duration_ms - state.position > out) return;
+  dj.fading = true;
+  const vol = state.volume;
+  rampVolume(vol, 0, out - 300, () => {
+    next(true);
+    rampVolume(0, vol, Math.min(3000, secs * 400), () => { dj.fading = false; });
+  });
 }
 
 // ---------- playback (simulated until librespot is wired up) ----------
@@ -1371,6 +1516,7 @@ function playTrack(t, upcoming = []) {
   state.radio = null;
   state.context = null;
   state.from = "";
+  state.djPlan = null;
   real.resume = false;
   if (t.uri) { WebPlayer.unlock(); engine.play(t.uri); }
   if (state.current && state.current !== t) state.history.push(state.current);
@@ -1508,14 +1654,18 @@ async function topUpRadio() {
 async function playList(list, startIndex = 0, forceDj = false) {
   let vis = visible(list);
   if (!vis.length) return;
-  if ((state.djMode || forceDj) && vis.some((t) => !t.features)) {
-    if (forceDj) toast("DJ mixes need tempo data, which Spotify songs don't have yet");
-  } else if (state.djMode || forceDj) {
-    vis = (await planMix(vis)).order; // Auto DJ: reorder so it flows like a DJ set
-    startIndex = 0;
-    if (forceDj) toast("Playing as a DJ mix");
+  let plan = null;
+  if (state.djMode || forceDj) {
+    await loadFeatures(vis);
+    if (vis.filter((t) => t.features).length >= 3) {
+      plan = await planMix(vis); // Auto DJ: reorder so it flows like a DJ set
+      vis = plan.order;
+      startIndex = 0;
+      if (forceDj) toast("Playing as a DJ mix");
+    } else if (forceDj) toast("Not enough tempo data for these songs yet, playing normally");
   }
   playTrack(vis[startIndex], vis.slice(startIndex + 1));
+  if (plan) setDjPlan(plan.transitions);
 }
 function next(auto = false) {
   if (!state.current) return;
@@ -1575,6 +1725,7 @@ function togglePlay() {
 
 setInterval(() => {
   trackListen();
+  djTick();
   if (!state.playing || !state.current) return;
   if (listen.t === state.current) listen.played += 1000;
   state.position += 1000;
@@ -1639,7 +1790,7 @@ function render() {
 
 window.addEventListener("hashchange", () => {
   $("#view").scrollTop = 0;
-  if (route().name === "dj" && !state.mix) replan();
+  if (route().name === "dj" && !state.mix && !state.mixLoading) replan();
   render();
 });
 
@@ -1673,11 +1824,15 @@ document.addEventListener("click", (e) => {
     case "shuffle-list": state.shuffle = true; withTracks(id, (t) => playList(t)); toast("Shuffle on"); break;
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
     case "open-dj": e.preventDefault(); state.mixSource = id; state.mix = null; if (route().name === "dj") replan(); else location.hash = "#/dj"; break;
-    case "play-mix": if (state.mix) { playTrack(state.mix.order[0], state.mix.order.slice(1)); toast("Playing DJ mix"); } break;
-    case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); } break;
+    case "play-mix": if (state.mix && state.mix.order.length) { playTrack(state.mix.order[0], state.mix.order.slice(1)); setDjPlan(state.mix.transitions); state.from = "DJ mix"; renderStage(); toast("Playing DJ mix"); } break;
+    case "play-mix-from": if (state.mix) { const i = +el.dataset.index; playTrack(state.mix.order[i], state.mix.order.slice(i + 1)); setDjPlan(state.mix.transitions); state.from = "DJ mix"; renderStage(); } break;
     case "replan": replan(); break;
     case "home-filter": state.homeFilter = id; render(); break;
     case "like": toggleLike(id); break;
+    case "q-remove": e.stopPropagation(); state.queue.splice(+el.dataset.index, 1); renderStage(); break;
+    case "q-clear": state.queue = []; if (state.radio) state.radio.loading = false; renderStage(); break;
+    case "q-view": state.queueView = id; saveSettings(); renderStage(); break;
+    case "q-pop": state.queuePop = !state.queuePop; renderStage(); break;
     case "not-for-mix": e.stopPropagation(); notForMix(id, el.dataset.scope || mixScope()); break;
     case "new-playlist": openNewPlaylist(el.dataset.add || ""); break;
     case "create-playlist": createPlaylist(); break;
@@ -1742,7 +1897,7 @@ document.addEventListener("change", (e) => {
   if (s) {
     state[s] = e.target.checked;
     saveSettings();
-    if (s === "hideAi" || s === "strict") state.mix = null;
+    if (s === "hideAi" || s === "strict") { state.mix = null; if (route().name === "dj") replan(); }
     if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
     if (s === "viz") listenToSpeakers(state.viz);
     syncPlayer();
@@ -1868,6 +2023,41 @@ function onWebState(s) {
 // No browser right-click menu outside text fields (Rust also turns it off in WebView2).
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea")) e.preventDefault(); });
 document.addEventListener("dragstart", (e) => { if (e.target.tagName === "IMG") e.preventDefault(); });
+
+// Reorder the queue by dragging songs.
+let qDrag = null;
+const qRow = (e) => e.target.closest && e.target.closest(".upnext .q-row[draggable]");
+document.addEventListener("dragstart", (e) => {
+  const r = qRow(e);
+  if (!r) return;
+  qDrag = +r.dataset.index;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", String(qDrag));
+  requestAnimationFrame(() => r.classList.add("dragging"));
+});
+document.addEventListener("dragover", (e) => {
+  const r = qRow(e);
+  if (qDrag === null || !r) return;
+  e.preventDefault();
+  const after = e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2;
+  document.querySelectorAll(".q-row.drop-before, .q-row.drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
+  r.classList.add(after ? "drop-after" : "drop-before");
+});
+document.addEventListener("drop", (e) => {
+  const r = qRow(e);
+  if (qDrag === null || !r) return;
+  e.preventDefault();
+  let to = +r.dataset.index + (r.classList.contains("drop-after") ? 1 : 0);
+  const [song] = state.queue.splice(qDrag, 1);
+  if (to > qDrag) to--;
+  state.queue.splice(to, 0, song);
+  qDrag = null;
+  renderStage();
+});
+document.addEventListener("dragend", () => {
+  qDrag = null;
+  document.querySelectorAll(".q-row.dragging, .q-row.drop-before, .q-row.drop-after").forEach((x) => x.classList.remove("dragging", "drop-before", "drop-after"));
+});
 
 // ---------- background drift ----------
 // The colour blobs drift very slowly. Moving them about 6 times a second (instead

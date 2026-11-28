@@ -1,6 +1,7 @@
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod features;
 mod listenbrainz;
 mod native;
 mod player;
@@ -117,6 +118,7 @@ fn ui_log(level: String, message: String) {
 fn main() {
     tauri::Builder::default()
         .manage(player::PlayerState::default())
+        .manage(features::FeatureState::default())
         .setup(|app| {
             // The window is made here (not from tauri.conf.json) so that everything
             // Kickgate saved is handed to the page before it starts.
@@ -138,6 +140,7 @@ fn main() {
             listenbrainz::lb_set_token,
             listenbrainz::lb_has_token,
             plan_mix,
+            features::track_features,
             player::spotify_login,
             player::spotify_restore,
             player::spotify_logout,
