@@ -31,7 +31,7 @@ const state = {
   current: null,
   playing: false,
   position: 0, // ms
-  volume: 70,
+  volume: 100,
   queue: [],
   history: [],
   shuffle: false,

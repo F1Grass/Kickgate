@@ -69,7 +69,7 @@ const WebPlayer = (() => {
     console.info("[Kickgate] SDK loaded, connecting");
     player = new Spotify.Player({
       name: "Kickgate",
-      volume: 0.7,
+      volume: 1.0,
       getOAuthToken: (cb) => {
         console.info("[Kickgate] SDK asked for a token");
         getToken().then(cb).catch((e) => handlers.error("token: " + e));
