@@ -104,6 +104,8 @@ const ICONS = {
   minus: '<path d="M5 12h14"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  dock: '<path d="M6 9l6 6 6-6"/>',
+  undock: '<path d="M6 15l6-6 6 6"/>',
   shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
@@ -1050,6 +1052,7 @@ function renderStage() {
   $("#stage").innerHTML = `
     <div class="stage-top">
       <div class="eyebrow">${state.playing ? "Now playing" : "Paused"}${t.uri ? ` · <span style="color:var(--accent)">Spotify</span>` : ""}</div>
+      <span class="stage-top-actions"><button class="icon-btn dock-btn" data-action="player-pos" data-id="bottom" title="Move the player to the bottom" aria-label="Move the player to the bottom">${icon("dock")}</button></span>
       <button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>
     </div>
     <div class="stage-art">${coverFor(t)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div>
@@ -1068,6 +1071,7 @@ function renderStage() {
       <button class="icon-btn keep" data-action="next" aria-label="Next">${icon("next")}</button>
       <button class="icon-btn ${state.repeat ? "on" : ""}" data-action="repeat" aria-label="Repeat song" aria-pressed="${state.repeat}">${icon("repeat")}</button>
     </div>
+    <button class="icon-btn undock-btn" data-action="player-pos" data-id="side" title="Open the player panel" aria-label="Open the player panel">${icon("undock")}</button>
     <button class="icon-btn full-btn-bar" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button>
     <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
     <div class="upnext">
@@ -1570,7 +1574,12 @@ document.addEventListener("click", (e) => {
       if (!t) { toast("Play something by this artist first"); break; }
       playTrack(t); startRadio(t); break;
     }
-    case "player-pos": state.playerPos = id; saveSettings(); syncPlayer(); render(); break;
+    case "player-pos": {
+      const go = () => { state.playerPos = id; saveSettings(); syncPlayer(); render(); };
+      // smooth morph between the two layouts where the browser supports it
+      document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches ? document.startViewTransition(go) : go();
+      break;
+    }
     case "np-close": e.stopPropagation(); closeFull(); break;
     case "np-mode": e.stopPropagation(); np.mode = np.mode === "ring" ? "cover" : "ring"; renderFull(); break;
     case "next": next(); break;

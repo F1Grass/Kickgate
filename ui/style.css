@@ -441,7 +441,11 @@ body.player-bottom .stage .play-main { width: 40px; height: 40px; }
 body.player-bottom .stage .scrub { grid-area: scrub; }
 body.player-bottom .stage .viz { grid-area: viz; height: 26px; }
 body.player-bottom .stage .vol { grid-area: vol; }
-body.player-bottom .full-btn-bar { display: grid; grid-area: full; }
+body.player-bottom .full-btn-bar { display: grid; }
+body.player-bottom .stage { grid-template-areas: "art meta transport viz dock" "art meta scrub vol full"; }
+.undock-btn { display: none; }
+body.player-bottom .undock-btn { display: grid; grid-area: dock; }
+body.player-bottom .full-btn-bar { grid-area: full; }
 @media (max-width: 1000px) { body.player-bottom .stage { display: flex; } body.player-bottom .stage .viz, body.player-bottom .full-btn-bar { display: none; } }
 
 /* ---------- home: Kickgate's picks ---------- */
@@ -476,3 +480,15 @@ body.player-bottom .full-btn-bar { display: grid; grid-area: full; }
 body { -webkit-user-select: none; user-select: none; }
 input, textarea, .lede, .s-desc, .selectable { -webkit-user-select: text; user-select: text; }
 img, svg { -webkit-user-drag: none; }
+
+/* side <-> bottom: the player and the page glide to their new places */
+#stage { view-transition-name: player; }
+#view { view-transition-name: page; }
+::view-transition-group(player), ::view-transition-group(page) { animation-duration: .45s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+/* the boxes glide; their contents don't stretch, they fade out and back in */
+::view-transition-old(player), ::view-transition-new(player), ::view-transition-old(page), ::view-transition-new(page) { height: 100%; width: 100%; object-fit: none; object-position: left top; overflow: hidden; }
+::view-transition-old(player), ::view-transition-old(page) { animation: vt-out .3s ease both; }
+::view-transition-new(player), ::view-transition-new(page) { animation: vt-in .3s ease both; }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; } }
+.stage-top-actions { margin-left: auto; margin-right: 6px; display: flex; }
