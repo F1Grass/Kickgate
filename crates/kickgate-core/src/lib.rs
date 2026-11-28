@@ -5,12 +5,14 @@
 //! - [`ai_filter`] blocks AI-generated songs (community blocklist + heuristics)
 //! - [`dj`]        orders a playlist and plans DJ-style transitions
 //! - [`recommend`] Kickgate's own recommendation algorithm (first version)
+//! - [`home`]      "Made for you" mixes for the home page
 //! - [`radio`]     "more songs like this one" from style signals
 //! - [`playback`]  the interface every audio backend must implement
 
 pub mod account;
 pub mod ai_filter;
 pub mod dj;
+pub mod home;
 pub mod model;
 pub mod playback;
 pub mod radio;

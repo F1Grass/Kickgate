@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod listenbrainz;
+mod native;
 mod player;
 mod viz;
 
@@ -71,6 +72,19 @@ fn radio_plan(
     kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, jitter, limit)
 }
 
+/// The home page's "Made for you" mixes (see kickgate-core/src/home.rs).
+#[tauri::command]
+fn home_mixes(
+    top_artists: Vec<String>,
+    pool: Vec<Track>,
+    recent: Vec<String>,
+    allowlist: Vec<String>,
+) -> Vec<kickgate_core::home::Mix> {
+    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
+    filter.user_allowlist = allowlist.into_iter().collect();
+    kickgate_core::home::mixes(&top_artists, &pool, &recent.into_iter().collect(), &filter, 6, 30)
+}
+
 #[derive(Serialize)]
 struct MixPlan {
     /// Track IDs in mix order.
@@ -98,12 +112,17 @@ fn ui_log(level: String, message: String) {
 fn main() {
     tauri::Builder::default()
         .manage(player::PlayerState::default())
+        .setup(|app| {
+            native::setup(app);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             viz::viz_start,
             viz::viz_stop,
             app_info,
             blocklist,
             radio_plan,
+            home_mixes,
             listenbrainz::lb_radio,
             listenbrainz::mb_artist_tags,
             listenbrainz::lb_set_token,
@@ -124,6 +143,8 @@ fn main() {
             player::get_normalize,
             player::set_normalize,
             ui_log,
+            native::set_fullscreen,
+            native::is_fullscreen,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kickgate");
