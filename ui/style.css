@@ -266,6 +266,19 @@ select option { background: #16171a; }
 .stage-meta .tname { font-size: 18px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-meta .tartist { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .viz { width: 100%; height: 40px; display: block; }
+.viz-wrap { position: relative; }
+.viz-full-btn { position: absolute; right: -6px; top: -6px; opacity: 0; transition: opacity .2s; }
+.viz-wrap:hover .viz-full-btn, .viz-full-btn:focus-visible { opacity: .8; }
+.vizfull { position: fixed; inset: 0; z-index: 55; background: radial-gradient(circle at 50% 45%, rgba(10,10,18,.72), rgba(4,4,8,.94)); backdrop-filter: blur(18px); cursor: pointer; animation: vizfull-in .35s ease; }
+.vizfull canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vizfull-art { position: absolute; left: 50%; top: 50%; width: 34vmin; height: 34vmin; transform: translate(-50%, -50%); border-radius: 50%; overflow: hidden; box-shadow: 0 0 60px rgba(0,0,0,.6); }
+.vizfull-art > * { width: 100% !important; height: 100% !important; border-radius: 50% !important; object-fit: cover; }
+.vizfull-meta { position: absolute; left: 0; right: 0; bottom: 7vh; text-align: center; }
+.vizfull-meta .tname { font-size: 22px; font-weight: 600; }
+.vizfull-meta .tartist { opacity: .7; margin-top: 4px; }
+.vizfull-hint { position: absolute; top: 18px; left: 0; right: 0; text-align: center; font-size: 12px; opacity: .5; transition: opacity 1s; }
+.vizfull-hint.gone { opacity: 0; }
+@keyframes vizfull-in { from { opacity: 0; } }
 .scrub { display: grid; grid-template-columns: 38px 1fr 38px; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .scrub span:last-child { text-align: right; }
 .transport { display: flex; align-items: center; justify-content: space-between; }

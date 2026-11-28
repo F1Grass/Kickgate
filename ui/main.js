@@ -94,6 +94,7 @@ const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 function icon(name, extra = "") {
@@ -910,7 +911,7 @@ function renderStage() {
       ${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add to playlist">${icon("plus")}</button>` : ""}
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
     </div>
-    <canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas>
+    <div class="viz-wrap"><canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas>${state.viz ? `<button class="icon-btn viz-full-btn" data-action="viz-full" aria-label="Full-screen visualizer" title="Full-screen visualizer">${icon("expand")}</button>` : ""}</div>
     <div class="scrub"><span id="t-cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"><span id="t-dur">${fmt(t.duration_ms)}</span></div>
     <div class="transport">
       <button class="icon-btn ${state.shuffle ? "on" : ""}" data-action="shuffle" aria-label="Shuffle" aria-pressed="${state.shuffle}">${icon("shuffle")}</button>
@@ -930,7 +931,30 @@ function renderStage() {
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "bars");
+  updateVizFull();
   updateProgress();
+}
+
+// Full-screen visualizer: a big ring of light around the cover, to sit back and watch.
+function openVizFull() {
+  if ($(".vizfull")) return;
+  const el = document.createElement("div");
+  el.className = "vizfull";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "Visualizer");
+  el.innerHTML = `<canvas aria-hidden="true"></canvas><div class="vizfull-art"></div><div class="vizfull-meta"></div><div class="vizfull-hint">Esc or click to close</div>`;
+  el.addEventListener("click", closeVizFull);
+  document.body.appendChild(el);
+  Viz.attach(el.querySelector("canvas"), "radial");
+  updateVizFull();
+  setTimeout(() => el.querySelector(".vizfull-hint")?.classList.add("gone"), 2500);
+}
+function closeVizFull() { $(".vizfull")?.remove(); }
+function updateVizFull() {
+  const el = $(".vizfull"), t = state.current;
+  if (!el || !t) return;
+  el.querySelector(".vizfull-art").innerHTML = coverFor(t);
+  el.querySelector(".vizfull-meta").innerHTML = `<div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div>`;
 }
 
 function updateProgress() {
@@ -1297,6 +1321,7 @@ document.addEventListener("click", (e) => {
     case "remove-from": removeFromPlaylist(id, el.dataset.context); break;
     case "close-modal": closeModal(); break;
     case "toggle-play": togglePlay(); break;
+    case "viz-full": openVizFull(); break;
     case "next": next(); break;
     case "prev": prev(); break;
     case "shuffle": state.shuffle = !state.shuffle; renderStage(); break;
@@ -1362,6 +1387,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#top-search").focus(); }
   else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
   else if (e.key === "Escape" && document.querySelector(".modal-wrap")) closeModal();
+  else if (e.key === "Escape" && $(".vizfull")) closeVizFull();
   else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
   else if (e.key === "Enter" && document.activeElement.id === "pl-name") { const b = document.querySelector('.modal [data-action="create-playlist"], .modal [data-action="save-details"]'); if (b) b.click(); }
   else if (e.key === "Enter" && document.activeElement.id === "top-search") rememberQuery(document.activeElement.value);
