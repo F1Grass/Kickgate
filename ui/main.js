@@ -90,6 +90,7 @@ const ICONS = {
   palette: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.6 0-1 .8-1.7 1.8-1.7h2.2a3.7 3.7 0 0 0 3.7-3.7c0-4-3.8-7.3-8.5-7.3z"/><circle cx="7.8" cy="11" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="8" r="1"/>',
   speaker: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7.5h.01"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
   external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 function icon(name, extra = "") {
@@ -298,6 +299,61 @@ async function runSearch(q) {
   if (route().name === "search") render();
 }
 
+// ---------- search history (kept only on this computer) ----------
+const HISTORY_KEY = "kickgate-search-history";
+const HISTORY_MAX = 12;
+const searchHistory = (() => {
+  try {
+    const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || "{}");
+    return { queries: Array.isArray(h.queries) ? h.queries : [], songs: Array.isArray(h.songs) ? h.songs : [] };
+  } catch { return { queries: [], songs: [] }; }
+})();
+function saveHistory() {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(searchHistory)); } catch { /* storage off: history lasts until restart */ }
+}
+function rememberQuery(q) {
+  q = (q || "").trim();
+  if (!q) return;
+  searchHistory.queries = [q, ...searchHistory.queries.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, HISTORY_MAX);
+  saveHistory();
+}
+function rememberSong(t) {
+  const { id, uri, name, artists, album, duration_ms, coverUrl } = t;
+  searchHistory.songs = [{ id, uri, name, artists, album, duration_ms, coverUrl, features: null, ai: null },
+    ...searchHistory.songs.filter((x) => x.id !== id)].slice(0, HISTORY_MAX);
+  saveHistory();
+}
+function searchFor(q) {
+  const input = $("#top-search");
+  if (input) input.value = q;
+  state.search = q;
+  if (realSearch()) runSearch(q);
+  if (route().name !== "search") location.hash = "#/search"; else render();
+}
+
+function historyTile(t) {
+  const playing = state.current && state.current.id === t.id;
+  return `
+    <div class="tile ${playing ? "playing" : ""}" data-action="play-track" data-id="${t.id}" data-context="search-history">
+      ${coverFor(t)}
+      <div class="t"><div class="name">${esc(t.name)}</div><div class="sub">${esc(artistNames(t))}</div></div>
+      <button class="icon-btn" data-action="forget-song" data-id="${t.id}" title="Remove from history" aria-label="Remove ${esc(t.name)} from history">${icon("x")}</button>
+    </div>`;
+}
+
+function searchHistoryView() {
+  if (!searchHistory.queries.length && !searchHistory.songs.length) {
+    return `<div class="page-head"><div><h1>Search</h1><p class="lede">Type in the search bar above. Songs by blocklisted AI artists never show up. Your recent searches will show here.</p></div></div>`;
+  }
+  return `
+    <div class="page-head"><div><h1>Search</h1><p class="lede">Your recent searches. They are saved only on this computer.</p></div>
+      <button class="btn" data-action="clear-history">Clear history</button></div>
+    ${searchHistory.queries.length ? `<div class="section" style="margin-top:0">${sectionHead("Recent searches")}
+      <div class="chips history">${searchHistory.queries.map((q, i) => `
+        <span class="chip history-chip"><button class="link" data-action="search-again" data-index="${i}">${esc(q)}</button><button class="x" data-action="forget-query" data-index="${i}" aria-label="Remove ${esc(q)}">${icon("x")}</button></span>`).join("")}</div></div>` : ""}
+    ${searchHistory.songs.length ? `<div class="section">${sectionHead("Songs you played from search")}<div class="quick">${searchHistory.songs.map(historyTile).join("")}</div></div>` : ""}`;
+}
+
 function realSearchView() {
   const r = real.results;
   const shown = visible(r.tracks);
@@ -313,6 +369,7 @@ function realSearchView() {
 
 // Finds a song by id in the made-up data, real search results or loaded playlists.
 const findTrack = (id) => real.results.tracks.find((x) => x.id === id)
+  || searchHistory.songs.find((x) => x.id === id)
   || [real.liked, ...(real.playlists || [])].filter(Boolean).flatMap((p) => p.tracks).find((x) => x.id === id);
 
 // Runs fn with a playlist's songs, loading them from Spotify first if needed.
@@ -425,7 +482,7 @@ const views = {
   search() {
     if (realSearch() && state.search.trim()) return realSearchView();
     if (!realSearch()) return emptyState("Search Spotify", notConnectedText());
-    return `<div class="page-head"><div><h1>Search</h1><p class="lede">Type in the search bar above. Songs by blocklisted AI artists never show up.</p></div></div>`;
+    return searchHistoryView();
   },
 
   library() {
@@ -879,11 +936,16 @@ document.addEventListener("click", (e) => {
   const { action, id } = el.dataset;
   if (["like", "dj-play", "play-list"].includes(action) && el.closest(".card, tr, .tile")) { e.stopPropagation(); e.preventDefault(); }
   switch (action) {
+    case "search-again": searchFor(searchHistory.queries[+el.dataset.index] || ""); break;
+    case "forget-query": e.stopPropagation(); searchHistory.queries.splice(+el.dataset.index, 1); saveHistory(); render(); break;
+    case "forget-song": e.stopPropagation(); searchHistory.songs = searchHistory.songs.filter((x) => x.id !== id); saveHistory(); render(); break;
+    case "clear-history": searchHistory.queries = []; searchHistory.songs = []; saveHistory(); render(); toast("Search history cleared"); break;
     case "play-track": {
       const t = findTrack(id);
       if (!t) break;
       if (state.current && state.current.id === id) { togglePlay(); break; }
-      if (el.dataset.context === "search") { playTrack(t); startRadio(t); break; }
+      if (el.dataset.context === "search") { rememberQuery(state.search); rememberSong(t); playTrack(t); startRadio(t); break; }
+      if (el.dataset.context === "search-history") { rememberSong(t); playTrack(t); startRadio(t); render(); break; }
       const ctx = el.dataset.context && playlistById(el.dataset.context)?.tracks;
       if (ctx) { const vis = visible(ctx); playTrack(t, vis.slice(vis.indexOf(t) + 1)); }
       else playTrack(t);
@@ -963,6 +1025,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); $("#top-search").focus(); }
   else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
   else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
+  else if (e.key === "Enter" && document.activeElement.id === "top-search") rememberQuery(document.activeElement.value);
 });
 
 async function login() {
