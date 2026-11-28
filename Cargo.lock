@@ -2340,6 +2340,7 @@ dependencies = [
 name = "kickgate"
 version = "0.1.0"
 dependencies = [
+ "cpal",
  "kickgate-core",
  "librespot",
  "reqwest 0.12.28",
@@ -2348,8 +2349,6 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tokio",
- "windows 0.61.3",
- "windows-core 0.61.2",
 ]
 
 [[package]]

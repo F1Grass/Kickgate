@@ -1,16 +1,20 @@
 //! Real audio visualizer data.
 //!
 //! Spotify's web player keeps its sound locked (DRM), so the page itself can't
-//! "hear" the song. Instead we ask Windows for a copy of the sound that only
-//! Kickgate plays ("process loopback", Windows 10 2004+), turn it into
-//! frequency levels and send them to the UI ~30 times a second. Other apps
-//! (YouTube, games…) don't move the bars.
+//! "hear" the song. Instead we listen to what the speakers play (Windows
+//! loopback), turn it into frequency levels and send them to the UI ~30 times a
+//! second. The UI only uses them while Kickgate is playing.
+//!
+//! Tried and dropped: Windows "process loopback" (only Kickgate's own sound).
+//! Windows mutes DRM-protected audio there, so it only ever delivered silence.
 //!
 //! Nothing is recorded or saved: each slice of sound is analysed in memory and
 //! thrown away immediately.
 
 #[cfg(windows)]
 use std::collections::VecDeque;
+#[cfg(windows)]
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -74,199 +78,74 @@ pub fn viz_stop() {
 
 #[cfg(windows)]
 fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
-    let capture = capture::ProcessLoopback::start().map_err(|e| {
-        format!("can't listen to Kickgate's own sound (needs Windows 10 version 2004 or newer): {e}")
-    })?;
-    let _ = ready.send(Ok(()));
-    eprintln!("[viz] listening to Kickgate's own sound only ({} Hz)", capture::RATE);
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::SampleFormat;
 
-    let mut analyser = Analyser::new(capture::RATE as f32);
-    let mut buf: VecDeque<f32> = VecDeque::from(vec![0.0; FFT_SIZE]);
+    let host = cpal::default_host();
+    let device = host.default_output_device().ok_or("no speakers or headphones found")?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    let rate = config.sample_rate().0 as f32;
+    let channels = config.channels() as usize;
+    let format = config.sample_format();
+    let buf: Arc<Mutex<VecDeque<f32>>> = Arc::new(Mutex::new(VecDeque::with_capacity(FFT_SIZE * 2)));
+
+    // Building an *input* stream on an *output* device makes WASAPI use loopback.
+    let push = {
+        let buf = buf.clone();
+        move |mono: &mut dyn Iterator<Item = f32>| {
+            let mut b = buf.lock().unwrap();
+            b.extend(mono);
+            let extra = b.len().saturating_sub(FFT_SIZE);
+            b.drain(..extra);
+        }
+    };
+    let err = |e| eprintln!("[viz] stream error: {e}");
+    let cfg: cpal::StreamConfig = config.into();
+    let stream = match format {
+        SampleFormat::F32 => {
+            let push = push.clone();
+            device.build_input_stream(
+                &cfg,
+                move |data: &[f32], _: &_| {
+                    push(&mut data.chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32))
+                },
+                err,
+                None,
+            )
+        }
+        SampleFormat::I16 => device.build_input_stream(
+            &cfg,
+            move |data: &[i16], _: &_| {
+                push(&mut data.chunks(channels).map(|f| f.iter().map(|&s| s as f32 / 32768.0).sum::<f32>() / channels as f32))
+            },
+            err,
+            None,
+        ),
+        other => return Err(format!("unsupported sound format {other:?}")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    let _ = ready.send(Ok(()));
+    eprintln!("[viz] listening to the speakers ({rate} Hz, {channels} ch)");
+
+    let mut analyser = Analyser::new(rate);
     let mut samples = vec![0.0f32; FFT_SIZE];
-    let mut quiet_since = std::time::Instant::now();
-    let mut last_report = std::time::Instant::now();
-    let (mut frames_since, mut peak_since) = (0usize, 0.0f32);
-    let mut last_emit = std::time::Instant::now();
     while RUNNING.load(Ordering::SeqCst) {
-        capture.wait(33); // Windows wakes us when new sound is ready
-        let before = buf.len();
-        let got = capture.read(&mut buf).map_err(|e| e.to_string())?;
-        frames_since += got;
-        peak_since = buf.iter().skip(before.min(buf.len())).fold(peak_since, |m, v| m.max(v.abs()));
-        if last_report.elapsed() > Duration::from_secs(5) {
-            eprintln!("[viz] last 5 s: {frames_since} samples from Kickgate, loudest {peak_since:.3}");
-            last_report = std::time::Instant::now();
-            frames_since = 0;
-            peak_since = 0.0;
-        }
-        if last_emit.elapsed() < Duration::from_millis(30) {
-            continue;
-        }
-        last_emit = std::time::Instant::now();
-        if got > 0 {
-            quiet_since = std::time::Instant::now();
-        } else if quiet_since.elapsed() > Duration::from_millis(150) {
-            // nothing playing: Windows simply sends no sound, so let the bars fall
-            buf.extend(std::iter::repeat(0.0).take(capture::RATE as usize / 30));
-        }
-        let extra = buf.len().saturating_sub(FFT_SIZE);
-        buf.drain(..extra);
-        for (dst, src) in samples.iter_mut().zip(buf.iter()) {
-            *dst = *src;
+        std::thread::sleep(Duration::from_millis(33));
+        {
+            let b = buf.lock().unwrap();
+            if b.len() < FFT_SIZE {
+                continue;
+            }
+            for (dst, src) in samples.iter_mut().zip(b.iter()) {
+                *dst = *src;
+            }
         }
         let _ = app.emit("viz-levels", analyser.levels(&samples));
     }
+    drop(stream);
     eprintln!("[viz] stopped");
     Ok(())
-}
-
-/// Windows "process loopback": hear only the sound made by Kickgate and the
-/// processes it started (the WebView2 web player), not the rest of the computer.
-#[cfg(windows)]
-mod capture {
-    use std::collections::VecDeque;
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    use windows::core::{implement, Interface, Ref, HRESULT};
-    use windows::Win32::Media::Audio::*;
-    use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-    use windows::Win32::System::Com::{CoInitializeEx, BLOB, COINIT_MULTITHREADED};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-    use windows::Win32::System::Variant::VT_BLOB;
-
-    pub const RATE: u32 = 48_000;
-    const CHANNELS: u16 = 2;
-
-    // `implement` already makes the object agile (IAgileObject), which Windows requires here.
-    #[implement(IActivateAudioInterfaceCompletionHandler)]
-    struct Done(mpsc::Sender<()>);
-    impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
-        fn ActivateCompleted(&self, _op: Ref<'_, IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
-            let _ = self.0.send(());
-            Ok(())
-        }
-    }
-
-    pub struct ProcessLoopback {
-        client: IAudioClient,
-        capture: IAudioCaptureClient,
-        event: HANDLE,
-    }
-
-    impl ProcessLoopback {
-        pub fn start() -> windows::core::Result<Self> {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
-                    ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
-                    Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
-                        ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-                            TargetProcessId: std::process::id(),
-                            ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
-                        },
-                    },
-                };
-                // ManuallyDrop: PROPVARIANT's Drop calls PropVariantClear, which would try to
-                // free our blob pointer (it points at `params` on the stack) and corrupt the heap.
-                let prop = core::mem::ManuallyDrop::new(PROPVARIANT {
-                    Anonymous: PROPVARIANT_0 {
-                        Anonymous: core::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
-                            vt: VT_BLOB,
-                            wReserved1: 0,
-                            wReserved2: 0,
-                            wReserved3: 0,
-                            Anonymous: PROPVARIANT_0_0_0 {
-                                blob: BLOB {
-                                    cbSize: std::mem::size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
-                                    pBlobData: &mut params as *mut _ as *mut u8,
-                                },
-                            },
-                        }),
-                    },
-                });
-                let (tx, rx) = mpsc::channel();
-                let handler: IActivateAudioInterfaceCompletionHandler = Done(tx).into();
-                let op = ActivateAudioInterfaceAsync(
-                    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-                    &IAudioClient::IID,
-                    Some(&*prop as *const PROPVARIANT),
-                    &handler,
-                )?;
-                rx.recv_timeout(Duration::from_secs(5)).map_err(|_| windows::core::Error::from(HRESULT(0x8000_000Au32 as i32)))?;
-                let mut hr = HRESULT(0);
-                let mut iface = None;
-                op.GetActivateResult(&mut hr, &mut iface)?;
-                hr.ok()?;
-                let client: IAudioClient = iface.ok_or_else(|| windows::core::Error::from(HRESULT(0x8000_4005u32 as i32)))?.cast()?;
-
-                // Process loopback can't tell us its format, so we ask for 32-bit float stereo.
-                let format = WAVEFORMATEX {
-                    wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
-                    nChannels: CHANNELS,
-                    nSamplesPerSec: RATE,
-                    wBitsPerSample: 32,
-                    nBlockAlign: CHANNELS * 4,
-                    nAvgBytesPerSec: RATE * CHANNELS as u32 * 4,
-                    cbSize: 0,
-                };
-                client.Initialize(
-                    AUDCLNT_SHAREMODE_SHARED,
-                    // event-driven, like Microsoft's ApplicationLoopback sample
-                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-                    2_000_000, // 200 ms buffer (in 100 ns units)
-                    0,
-                    &format,
-                    None,
-                )?;
-                let event = CreateEventW(None, false, false, None)?;
-                client.SetEventHandle(event)?;
-                let capture: IAudioCaptureClient = client.GetService()?;
-                client.Start()?;
-                Ok(Self { client, capture, event })
-            }
-        }
-
-        /// Waits until Windows has new sound (or `ms` milliseconds pass).
-        pub fn wait(&self, ms: u32) {
-            unsafe {
-                let _ = WaitForSingleObject(self.event, ms);
-            }
-        }
-
-        /// Moves new sound (as mono) into `out`. Returns how many samples arrived.
-        pub fn read(&self, out: &mut VecDeque<f32>) -> windows::core::Result<usize> {
-            let mut total = 0;
-            unsafe {
-                while self.capture.GetNextPacketSize()? > 0 {
-                    let mut data = std::ptr::null_mut();
-                    let mut frames = 0u32;
-                    let mut flags = 0u32;
-                    self.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
-                    let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-                    if silent || data.is_null() {
-                        out.extend(std::iter::repeat(0.0).take(frames as usize));
-                    } else {
-                        let s = std::slice::from_raw_parts(data as *const f32, frames as usize * CHANNELS as usize);
-                        out.extend(s.chunks(CHANNELS as usize).map(|f| (f[0] + f[1]) * 0.5));
-                    }
-                    self.capture.ReleaseBuffer(frames)?;
-                    total += frames as usize;
-                }
-            }
-            Ok(total)
-        }
-    }
-
-    impl Drop for ProcessLoopback {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = self.client.Stop();
-                let _ = CloseHandle(self.event);
-            }
-        }
-    }
 }
 
 #[cfg(not(windows))]

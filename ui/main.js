@@ -620,7 +620,7 @@ function settingsAppearance() {
     <div class="group">
       ${toggle("blur", "Glass blur", "Live blur behind the panels. Turn it off on slower computers.")}
       ${toggle("tint", "Background follows the music", "The soft background colours change with the song that is playing.")}
-      ${toggle("viz", "Visualizer", "Show the audio visualizer in the player. On Windows it follows the real music by listening only to Kickgate itself (nothing is recorded or saved).")}
+      ${toggle("viz", "Visualizer", "Show the audio visualizer in the player. On Windows it follows the real music by listening to your speakers while Kickgate plays (nothing is recorded or saved), so other sounds playing at the same time move it too.")}
     </div>`;
 }
 
