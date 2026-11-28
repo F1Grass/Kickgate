@@ -620,7 +620,7 @@ function settingsAppearance() {
     <div class="group">
       ${toggle("blur", "Glass blur", "Live blur behind the panels. Turn it off on slower computers.")}
       ${toggle("tint", "Background follows the music", "The soft background colours change with the song that is playing.")}
-      ${toggle("viz", "Visualizer", "Show the audio visualizer in the player.")}
+      ${toggle("viz", "Visualizer", "Show the audio visualizer in the player. On Windows it follows the real sound by listening to your speakers (nothing is recorded or saved), so other sounds on the computer move it too.")}
     </div>`;
 }
 
@@ -995,6 +995,7 @@ document.addEventListener("change", (e) => {
     state[s] = e.target.checked;
     if (s === "hideAi" || s === "strict") state.mix = null;
     if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
+    if (s === "viz") listenToSpeakers(state.viz);
     syncPlayer();
     render();
   }
@@ -1043,8 +1044,18 @@ async function login() {
 }
 
 // Events from the Rust player keep the interface in sync with what you actually hear.
+// The visualizer follows the real sound: Rust listens to the speakers (see src-tauri/src/viz.rs).
+function listenToSpeakers(on) {
+  if (!tauri) return;
+  if (!on) { tauri.invoke("viz_stop").catch(() => {}); return; }
+  tauri.invoke("viz_start")
+    .then(() => console.info("[Kickgate] visualizer follows the real sound"))
+    .catch((err) => console.warn("[Kickgate] visualizer can't hear the sound, using the simulated one:", err));
+}
+
 function listenToPlayer() {
   if (!tauriEvents) return;
+  tauriEvents.listen("viz-levels", ({ payload }) => Viz.feed(payload));
   tauriEvents.listen("player", ({ payload: ev }) => {
     const cur = state.current;
     if (!cur || !cur.uri || (ev.uri && ev.uri !== cur.uri)) return;
@@ -1107,6 +1118,7 @@ async function start() {
     tauri.invoke("lb_has_token").then((has) => { real.lbToken = has; }).catch(() => {});
     tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
     listenToPlayer();
+    if (state.viz) listenToSpeakers(true);
     // log in silently if this computer logged in before
     tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
   }

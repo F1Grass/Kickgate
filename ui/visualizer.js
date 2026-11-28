@@ -1,7 +1,8 @@
 // Audio visualizer.
-// Until the librespot backend sends real audio data, the spectrum is simulated:
-// it pulses on the beat using the song's BPM and energy, so it already "feels" right.
-// Later the backend will call `Viz.feed(levels)` with real frequency levels (0..1).
+// Inside the Windows app, Rust listens to the speakers and sends real frequency
+// levels (0..1) about 30 times a second through `Viz.feed(levels)` (src-tauri/src/viz.rs).
+// Without that (other systems, or a browser), it falls back to a simulated
+// spectrum that pulses on the beat using the song's BPM and energy.
 
 (function () {
   const BANDS = 48;
@@ -38,7 +39,8 @@
   function step(now) {
     if (playing) {
       if (real && now - realAt < 500) {
-        for (let i = 0; i < BANDS; i++) levels[i] += ((real[i] || 0) - levels[i]) * 0.5;
+        // jump up fast on a hit, fall back a little slower (looks like real meters)
+        for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
       } else simulate(now);
     } else {
       kick *= 0.9;

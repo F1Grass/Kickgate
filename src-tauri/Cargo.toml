@@ -18,3 +18,7 @@ tokio = { version = "1", features = ["sync", "time"] }
 # (mDNS) is included; rustls avoids needing OpenSSL on Windows.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
 librespot = { version = "0.8.0", default-features = false, features = ["rodio-backend", "rustls-tls-webpki-roots"] }
+
+# Listens to the speakers (Windows loopback) so the visualizer follows the real sound.
+[target.'cfg(windows)'.dependencies]
+cpal = "0.16"
