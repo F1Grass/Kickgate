@@ -24,10 +24,26 @@ const FFT_SIZE: usize = 2048;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+/// File that exists only while we are starting to listen. If Kickgate crashed
+/// during that moment, the file is still there next time and we don't try again.
+fn guard_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    use tauri::Manager;
+    app.path().app_data_dir().ok().map(|d| d.join("viz-starting"))
+}
+
+// async: runs off the main thread, so the window never freezes while Windows answers.
 #[tauri::command]
-pub fn viz_start(app: AppHandle) -> Result<(), String> {
+pub async fn viz_start(app: AppHandle) -> Result<(), String> {
+    let guard = guard_file(&app);
+    if guard.as_ref().is_some_and(|g| g.exists()) {
+        return Err("listening to Kickgate's sound crashed last time, so it stays off (delete the file viz-starting in Kickgate's app data folder to try again)".into());
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Ok(()); // already listening
+    }
+    if let Some(g) = &guard {
+        let _ = std::fs::create_dir_all(g.parent().unwrap());
+        let _ = std::fs::write(g, b"1");
     }
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     std::thread::spawn(move || {
@@ -36,9 +52,19 @@ pub fn viz_start(app: AppHandle) -> Result<(), String> {
         }
         RUNNING.store(false, Ordering::SeqCst);
     });
-    rx.recv_timeout(Duration::from_secs(5))
-        .unwrap_or_else(|_| Err("the sound device did not answer".into()))
-        .inspect_err(|_| RUNNING.store(false, Ordering::SeqCst))
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| Err("the sound device did not answer".into()))
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+    // We got this far without crashing: starting is safe on this computer.
+    if let Some(g) = &guard {
+        let _ = std::fs::remove_file(g);
+    }
+    if res.is_err() {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+    res
 }
 
 #[tauri::command]
@@ -89,13 +115,14 @@ mod capture {
     use windows::core::{implement, Interface, Ref, HRESULT};
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0};
-    use windows::Win32::System::Com::{CoInitializeEx, IAgileObject, IAgileObject_Impl, BLOB, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{CoInitializeEx, BLOB, COINIT_MULTITHREADED};
     use windows::Win32::System::Variant::VT_BLOB;
 
     pub const RATE: u32 = 48_000;
     const CHANNELS: u16 = 2;
 
-    #[implement(IActivateAudioInterfaceCompletionHandler, IAgileObject)]
+    // `implement` already makes the object agile (IAgileObject), which Windows requires here.
+    #[implement(IActivateAudioInterfaceCompletionHandler)]
     struct Done(mpsc::Sender<()>);
     impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
         fn ActivateCompleted(&self, _op: Ref<'_, IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
@@ -103,7 +130,6 @@ mod capture {
             Ok(())
         }
     }
-    impl IAgileObject_Impl for Done_Impl {}
 
     pub struct ProcessLoopback {
         client: IAudioClient,
