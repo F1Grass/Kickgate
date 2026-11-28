@@ -341,3 +341,24 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 .history-chip .x { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--text-2); }
 .history-chip .x:hover { background: var(--surface-3); color: var(--text); }
 .history-chip .x .i, .tile .icon-btn .i { width: 14px; height: 14px; }
+
+/* playlist editing */
+.tracks td.row-actions { width: 1%; white-space: nowrap; text-align: right; }
+.tracks td.row-actions .icon-btn[data-action="add-to"], .tracks td.row-actions .icon-btn[data-action="remove-from"] { opacity: 0; }
+.tracks tr:hover td.row-actions .icon-btn, .tracks td.row-actions .icon-btn:focus-visible { opacity: 1; }
+.modal-wrap { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .55); backdrop-filter: blur(6px); }
+.modal { width: min(440px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 22px; border-radius: var(--r-lg, 16px); background: #17191d; border: 1px solid var(--line-strong); box-shadow: 0 24px 60px rgba(0, 0, 0, .6); }
+.modal h2 { margin: 0 0 14px; font-size: 20px; }
+.modal .field { display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--text-2); }
+.modal .field input, .modal .field textarea { width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: var(--r-md); border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font: inherit; resize: vertical; }
+.modal .field input:focus, .modal .field textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.modal .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); margin-bottom: 4px; }
+.modal-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+.modal-actions .spacer { flex: 1; }
+.btn.danger { background: var(--coral, #ff7a66); border-color: transparent; color: #1b0d0a; }
+.btn.danger-text { border-color: transparent; background: none; color: var(--coral, #ff7a66); padding: 0 8px; }
+.pick-list { display: grid; gap: 4px; max-height: 300px; overflow: auto; }
+.pick { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-md); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.pick:hover { background: var(--surface-2); }
+.pick .cover { width: 36px; height: 36px; flex: none; border-radius: 6px; }
+.pick > svg { width: 36px; height: 20px; flex: none; }
