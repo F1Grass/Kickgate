@@ -31,6 +31,7 @@ const Radio = (() => {
   const norm = (s) => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
   async function search(q, limit = 10) {
+    if (q.length > 240) q = q.slice(0, 240); // Spotify refuses queries over 250 characters
     try {
       const d = await WebPlayer.get(`/search?type=track&limit=${limit}&market=from_token&q=${encodeURIComponent(q)}`);
       return (d.tracks ? d.tracks.items : []).filter((t) => t && t.uri && !t.is_local);
@@ -48,7 +49,10 @@ const Radio = (() => {
     const fits = (t) =>
       t.artists.some((a) => { const n = norm(a.name); return n && (artist.includes(n) || n.includes(artist)); }) &&
       (() => { const n = strip(t.name); return n && (n === title || n.startsWith(title) || title.startsWith(n)); })();
-    for (const q of [`track:"${song.title}" artist:"${song.artist.split(/ feat\.? | ft\.? | & |, /i)[0]}"`, `${song.title} ${song.artist}`]) {
+    // Medleys like "Song A / Song B / …" by 9 artists: search for the first song and artist only.
+    const t1 = song.title.split(" / ")[0].slice(0, 100);
+    const a1 = song.artist.split(/ feat\.? | ft\.? | & |, | \/ /i)[0].slice(0, 80);
+    for (const q of [`track:"${t1}" artist:"${a1}"`, `${t1} ${a1}`]) {
       const hit = (await search(q, 10)).find(fits);
       if (hit) return hit;
     }
