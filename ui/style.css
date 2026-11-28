@@ -48,11 +48,9 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .aurora i { position: absolute; width: 70vmax; height: 70vmax; margin: -5vmax; border-radius: 50%; opacity: .95; will-change: transform; }
 /* soft edges come from the gradient itself: a 120px CSS blur on three
    screen-sized moving blobs was re-blurred every frame and made big windows lag */
-.aurora .b1 { background: radial-gradient(closest-side, var(--c1), transparent); left: -15vmax; top: -25vmax; animation: float1 40s ease-in-out infinite alternate; }
-.aurora .b2 { background: radial-gradient(closest-side, var(--c2), transparent); right: -20vmax; top: 10vh; animation: float2 46s ease-in-out infinite alternate; }
-.aurora .b3 { background: radial-gradient(closest-side, var(--c3), transparent); left: 25vw; bottom: -35vmax; animation: float1 52s ease-in-out infinite alternate-reverse; }
-@keyframes float1 { to { transform: translate(14vw, 10vh); } }
-@keyframes float2 { to { transform: translate(-16vw, 14vh); } }
+.aurora .b1 { background: radial-gradient(closest-side, var(--c1), transparent); left: -15vmax; top: -25vmax; }
+.aurora .b2 { background: radial-gradient(closest-side, var(--c2), transparent); right: -20vmax; top: 10vh; }
+.aurora .b3 { background: radial-gradient(closest-side, var(--c3), transparent); left: 25vw; bottom: -35vmax; }
 
 /* ---------- Glass panels ---------- */
 .panel {
@@ -378,3 +376,9 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 .pick:hover { background: var(--surface-2); }
 .pick .cover { width: 36px; height: 36px; flex: none; border-radius: 6px; }
 .pick > svg { width: 36px; height: 20px; flex: none; }
+
+/* a playlist Spotify won't list for us, before it has played */
+.locked-empty { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 48px 16px; color: var(--text-2); }
+.locked-empty > svg.i { width: 40px; height: 40px; opacity: .6; }
+.locked-empty b { color: var(--text); font-size: 16px; }
+.locked-empty p { max-width: 420px; margin: 0 0 6px; line-height: 1.5; font-size: 13px; }

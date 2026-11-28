@@ -199,11 +199,13 @@ function quickTile(t) {
 function trackTable(list, contextId = "") {
   if (!list.length) return `<p class="empty">No songs here yet.${canEdit(playlistById(contextId)) ? " Search for a song and press + to add it." : ""}</p>`;
   const editable = canEdit(playlistById(contextId));
+  // Spotify no longer gives tempo/key, so only show those columns once Kickgate knows them
+  const feat = list.some((t) => t.features);
   return `
     <table class="tracks">
       <thead><tr>
         <th class="idx">#</th><th>Title</th><th class="col-album">Album</th>
-        <th class="col-num">BPM</th><th class="col-num col-hide-sm">Key</th><th></th><th class="col-num">Time</th>
+        ${feat ? `<th class="col-num">BPM</th><th class="col-num col-hide-sm">Key</th>` : ""}<th></th><th class="col-num">Time</th>
       </tr></thead>
       <tbody>${list.map((t, i) => {
         const ai = aiStatus(t);
@@ -216,8 +218,8 @@ function trackTable(list, contextId = "") {
               <div class="tname">${esc(t.name)} ${ai === "blocked" ? `<span class="chip bad">AI</span>` : ai === "suspicious" ? `<span class="chip warn">Maybe AI</span>` : ""}</div>
               <div class="tartist">${esc(artistNames(t))}</div></div></div></td>
             <td class="col-dim col-album">${esc(t.album)}</td>
-            <td class="col-num">${t.features ? Math.round(t.features.bpm) : "–"}</td>
-            <td class="col-num col-hide-sm">${t.features ? keyName(t.features.key) : "–"}</td>
+            ${feat ? `<td class="col-num">${t.features ? Math.round(t.features.bpm) : "–"}</td>
+            <td class="col-num col-hide-sm">${t.features ? keyName(t.features.key) : "–"}</td>` : ""}
             <td class="row-actions">${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add ${esc(t.name)} to a playlist">${icon("plus")}</button>` : ""}${editable ? `<button class="icon-btn" data-action="remove-from" data-id="${t.id}" data-context="${contextId}" title="Remove from this playlist" aria-label="Remove ${esc(t.name)} from this playlist">${icon("minus")}</button>` : ""}<button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
             <td class="col-num" style="width:64px">${fmt(t.duration_ms)}</td>
           </tr>`;
@@ -816,7 +818,7 @@ const views = {
       ${!state.hideAi && p.tracks.some((t) => aiStatus(t)) ? `<div class="banner">${icon("shield")}The AI filter is off, so AI songs are shown faded<span class="spacer"></span><button class="link" data-action="hide-ai">Hide them</button></div>` : ""}
       ${scopeBanner()}
       ${p.description ? `<p class="lede" style="margin:-4px 0 12px">${esc(p.description)}</p>` : ""}
-      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.locked && p.tracks.length ? `${p.total && p.tracks.length >= p.total ? "" : `<p class="faint" style="font-size:12px;margin:0 0 8px">Kickgate has seen ${p.tracks.length} of ${p.total || "?"} songs while this played. The rest show up as you keep listening.</p>`}${trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}`;
+      ${p.real && p.loading && !p.tracks.length ? `<p class="empty">Loading songs from Spotify…</p>` : p.locked && p.tracks.length ? `${p.total && p.tracks.length >= p.total ? "" : `<p class="faint" style="font-size:12px;margin:0 0 8px">Kickgate has seen ${p.tracks.length} of ${p.total || "?"} songs while this played. The rest show up as you keep listening.</p>`}${trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}` : p.locked ? `<div class="locked-empty">${icon("disc")}<b>Play it once to see the songs</b><p>Spotify keeps this playlist's song list to itself. Press Play: Kickgate picks the songs up from Spotify's queue while it plays and lists them here.</p><button class="btn primary" data-action="play-list" data-id="${p.id}">${icon("play")}Play</button></div>` : p.error ? `<p class="empty">${esc(p.error)}</p>` : trackTable(windowed(state.hideAi ? shown : p.tracks, p.id), p.id)}${moreRows(state.hideAi ? shown : p.tracks, p.id)}`;
   },
 
   dj() {
@@ -1530,6 +1532,25 @@ function onWebState(s) {
   state.position = s.position;
   syncPlayer();
 }
+
+// ---------- background drift ----------
+// The colour blobs drift very slowly. Moving them about 6 times a second (instead
+// of a 60 fps CSS animation) looks the same at this speed and lets the
+// computer rest; nothing moves while the window is hidden.
+(function drift() {
+  const blobs = [...document.querySelectorAll(".aurora i")];
+  const paths = [[14, 10, 80], [-16, 14, 92], [14, 10, 104]]; // x vw, y vh, seconds per round trip
+  if (!blobs.length || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+  setInterval(() => {
+    if (document.hidden) return;
+    const t = performance.now() / 1000;
+    blobs.forEach((b, i) => {
+      const [x, y, period] = paths[i];
+      const k = (1 - Math.cos((t / period) * Math.PI * 2 + i)) / 2; // eases back and forth
+      b.style.transform = `translate(${(x * k).toFixed(2)}vw, ${(y * k).toFixed(2)}vh)`;
+    });
+  }, 160);
+})();
 
 // ---------- start ----------
 async function start() {

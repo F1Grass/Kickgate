@@ -211,10 +211,15 @@
     ctx.globalAlpha = 1;
   }
 
-  let last = 0;
+  let last = 0, restedAt = null;
   function loop(now) {
     // with reduced motion, update about 8 times a second instead of 60
-    if (!reduceMotion || now - last > 120) {
+    // paused and already flat: nothing changes, so don't redraw 60 times a second
+    let resting = !playing && kick < 0.002 && levels.every((v) => v < 0.002);
+    if (resting && restedAt === null) restedAt = now;
+    if (!resting) restedAt = null;
+    const idle = resting && now - restedAt > 1500; // let the peak caps finish falling first
+    if (!idle && (!reduceMotion || now - last > 120)) {
       last = now;
       step(now);
       const full = [...canvases].some((c) => c.dataset.mode === "radial" && c.isConnected);
