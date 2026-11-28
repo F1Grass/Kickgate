@@ -353,6 +353,40 @@ pub async fn set_volume(volume: f32, state: State<'_, PlayerState>) -> Result<()
     with_engine(&state, |e| e.mixer.set_volume(v)).await
 }
 
+/// A short-lived access token for Spotify's official web player (Web Playback SDK),
+/// which plays inside the Kickgate window. Spotify refuses librespot's audio keys for
+/// many newer accounts, so this is the main way to hear music.
+#[derive(Serialize)]
+pub struct WebToken {
+    access_token: String,
+    expires_in_secs: u64,
+    source: &'static str,
+}
+
+const WEB_SCOPES: &str = "streaming,user-read-email,user-read-private,user-read-playback-state,user-modify-playback-state";
+
+#[tauri::command]
+pub async fn web_token(state: State<'_, PlayerState>) -> Result<WebToken, String> {
+    let session = with_engine(&state, |e| e.session.clone()).await?;
+    let keymaster = session.token_provider().get_token(WEB_SCOPES).await;
+    let (token, source) = match keymaster {
+        Ok(t) => (t, "keymaster"),
+        Err(first) => match session.login5().auth_token().await {
+            Ok(t) => (t, "login5"),
+            Err(second) => {
+                return Err(format!(
+                    "Could not get a token for the web player: {first}; {second}"
+                ))
+            }
+        },
+    };
+    Ok(WebToken {
+        access_token: token.access_token,
+        expires_in_secs: token.expires_in.as_secs(),
+        source,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_track;

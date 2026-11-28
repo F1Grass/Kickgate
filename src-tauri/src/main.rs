@@ -58,6 +58,7 @@ fn main() {
             player::resume,
             player::seek,
             player::set_volume,
+            player::web_token,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kickgate");

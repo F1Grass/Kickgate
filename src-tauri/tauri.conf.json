@@ -14,16 +14,19 @@
         "width": 1100,
         "height": 720,
         "minWidth": 800,
-        "minHeight": 540
+        "minHeight": 540,
+        "useHttpsScheme": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https://i.scdn.co data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; img-src 'self' https://i.scdn.co data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://sdk.scdn.co; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://api.spotify.com https://*.spotify.com wss://*.spotify.com https://*.scdn.co; frame-src https://sdk.scdn.co https://*.spotify.com; media-src 'self' blob: https://*.scdn.co https://*.spotify.com"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
