@@ -170,7 +170,7 @@ h1 { font-size: 28px; font-weight: 650; letter-spacing: -.025em; line-height: 1.
 .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .toolbar .spacer { flex: 1; }
 .banner { display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border-radius: var(--r-md); background: var(--surface-2); color: var(--text-2); margin-bottom: 12px; font-size: 13px; }
-.banner svg { color: var(--accent); width: 16px; height: 16px; }
+.banner > svg, .banner > div > svg:first-child { color: var(--accent); width: 16px; height: 16px; }
 .banner .spacer { flex: 1; }
 .banner .link { color: var(--text); font-weight: 600; background: none; border: 0; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
 .banner .link:hover { background: var(--surface-3); }

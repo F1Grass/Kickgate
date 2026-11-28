@@ -1,6 +1,8 @@
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod player;
+
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::dj::{order_playlist, plan_transitions, Transition};
 use kickgate_core::model::Track;
@@ -18,7 +20,10 @@ struct AppInfo {
 #[tauri::command]
 fn app_info() -> AppInfo {
     let filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
-    AppInfo { version: env!("CARGO_PKG_VERSION"), blocked_artists: filter.blocklist.len() }
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        blocked_artists: filter.blocklist.len(),
+    }
 }
 
 #[derive(Serialize)]
@@ -40,7 +45,20 @@ fn plan_mix(tracks: Vec<Track>) -> MixPlan {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![app_info, plan_mix])
+        .manage(player::PlayerState::default())
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            plan_mix,
+            player::spotify_login,
+            player::spotify_restore,
+            player::spotify_logout,
+            player::track_info,
+            player::play_track,
+            player::pause,
+            player::resume,
+            player::seek,
+            player::set_volume,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Kickgate");
 }
