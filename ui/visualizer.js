@@ -10,6 +10,9 @@
   const noise = new Float32Array(BANDS).map(() => Math.random());
   let real = null; // last real spectrum from the backend, if any
   let realAt = 0;
+  let mixPeak = 0; // how loud the speakers are right now (all apps)
+  let kickPeak = null; // how loud Kickgate alone is (Windows per-app meter), null = unknown
+  let env = 0, envAvg = 0; // Kickgate's loudness, fast and slow
   let playing = false;
   let features = { bpm: 120, energy: 0.6 };
   let kick = 0;
@@ -36,9 +39,36 @@
     }
   }
 
+  // Bars driven only by Kickgate's own loudness: used when another app is also
+  // making sound, so its spectrum can't be trusted. Beats come from loudness jumps.
+  function fromKickgateLoudness() {
+    const p = kickPeak || 0;
+    env += (p - env) * (p > env ? 0.6 : 0.15);
+    envAvg += (env - envAvg) * 0.02;
+    if (env > envAvg * 1.25 && env > 0.05) kick = Math.max(kick, Math.min(1, (env - envAvg) * 4));
+    kick *= 0.86;
+    const e = Math.min(1, env * 1.8);
+    for (let i = 0; i < BANDS; i++) {
+      const x = i / (BANDS - 1);
+      noise[i] += (Math.random() - noise[i]) * 0.12;
+      const body = Math.pow(1 - x, 0.7) * 0.6 + 0.1;
+      const low = x < 0.2 ? kick * (1 - x / 0.2) * 0.8 : 0;
+      const target = Math.min(1, (body * (0.45 + noise[i] * 0.8) + low) * e);
+      levels[i] += (target - levels[i]) * (target > levels[i] ? 0.6 : 0.2);
+    }
+  }
+
   function step(now) {
-    if (playing) {
-      if (real && now - realAt < 500) {
+    const fresh = real && now - realAt < 500;
+    if (playing && fresh && kickPeak !== null) {
+      if (kickPeak < 0.005) {
+        // Kickgate is silent: whatever the speakers play comes from other apps
+        for (let i = 0; i < BANDS; i++) levels[i] *= 0.85;
+        kick *= 0.85;
+      } else if (mixPeak > kickPeak * 1.6 + 0.03) fromKickgateLoudness(); // another app is loud too
+      else for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
+    } else if (playing) {
+      if (fresh) {
         // jump up fast on a hit, fall back a little slower (looks like real meters)
         for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
       } else simulate(now);
@@ -144,6 +174,11 @@
     attach(canvas, mode = "bars") { if (canvas) { canvas.dataset.mode = mode; canvases.add(canvas); } },
     setPlaying(p) { playing = p; },
     setTrack(f) { if (f) features = { bpm: f.bpm || 120, energy: f.energy ?? 0.6 }; },
-    feed(arr) { real = arr; realAt = performance.now(); },
+    // From Rust (src-tauri/src/viz.rs): { levels, mix, kickgate } or a plain levels array.
+    feed(d) {
+      if (Array.isArray(d)) real = d;
+      else { real = d.levels; mixPeak = d.mix || 0; kickPeak = d.kickgate ?? null; }
+      realAt = performance.now();
+    },
   };
 })();

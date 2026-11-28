@@ -3,7 +3,8 @@
 //! Spotify's web player keeps its sound locked (DRM), so the page itself can't
 //! "hear" the song. Instead we listen to what the speakers play (Windows
 //! loopback), turn it into frequency levels and send them to the UI ~30 times a
-//! second. The UI only uses them while Kickgate is playing.
+//! second, together with how loud Kickgate itself is (Windows' per-app meter),
+//! so the UI can ignore sound that comes from other apps.
 //!
 //! Tried and dropped: Windows "process loopback" (only Kickgate's own sound).
 //! Windows mutes DRM-protected audio there, so it only ever delivered silence.
@@ -130,6 +131,9 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
 
     let mut analyser = Analyser::new(rate);
     let mut samples = vec![0.0f32; FFT_SIZE];
+    let mut meter = meter::KickgateMeter::new();
+    let mut last_report = std::time::Instant::now();
+    let (mut max_kick, mut max_mix) = (0.0f32, 0.0f32);
     while RUNNING.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(33));
         {
@@ -141,11 +145,127 @@ fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> R
                 *dst = *src;
             }
         }
-        let _ = app.emit("viz-levels", analyser.levels(&samples));
+        // loudness of everything the speakers play (last ~33 ms) vs. Kickgate alone
+        let tail = (rate as usize / 30).min(FFT_SIZE);
+        let mix = samples[FFT_SIZE - tail..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let kickgate = meter.peak();
+        max_kick = max_kick.max(kickgate.unwrap_or(0.0));
+        max_mix = max_mix.max(mix);
+        if last_report.elapsed() > Duration::from_secs(10) {
+            eprintln!("[viz] last 10 s: speakers loudest {max_mix:.3}, Kickgate loudest {}", kickgate.map_or("unknown".into(), |_| format!("{max_kick:.3}")));
+            last_report = std::time::Instant::now();
+            max_kick = 0.0;
+            max_mix = 0.0;
+        }
+        let _ = app.emit(
+            "viz-levels",
+            serde_json::json!({ "levels": analyser.levels(&samples), "mix": mix, "kickgate": kickgate }),
+        );
     }
     drop(stream);
     eprintln!("[viz] stopped");
     Ok(())
+}
+
+/// How loud Kickgate itself is right now, from Windows' per-app meter (the green
+/// bar in the Volume Mixer). Works for DRM audio too, but it is one number, not
+/// a spectrum, so the UI uses it to tell Kickgate's sound apart from other apps.
+#[cfg(windows)]
+mod meter {
+    use std::collections::{HashMap, HashSet};
+    use std::time::{Duration, Instant};
+
+    use windows::core::Interface;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+
+    pub struct KickgateMeter {
+        meters: Vec<IAudioMeterInformation>,
+        scanned: Option<Instant>,
+        failed: bool,
+    }
+
+    impl KickgateMeter {
+        pub fn new() -> Self {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            Self { meters: Vec::new(), scanned: None, failed: false }
+        }
+
+        /// Peak 0..1 of Kickgate's sound, or None if Windows can't tell us.
+        pub fn peak(&mut self) -> Option<f32> {
+            if self.failed {
+                return None;
+            }
+            // the web player may open its sound session later, so look again now and then
+            if self.scanned.map_or(true, |t| t.elapsed() > Duration::from_secs(2)) {
+                self.scanned = Some(Instant::now());
+                match unsafe { kickgate_meters() } {
+                    Ok(m) => self.meters = m,
+                    Err(e) => {
+                        eprintln!("[viz] can't read Kickgate's volume meter: {e}");
+                        self.failed = true;
+                        return None;
+                    }
+                }
+            }
+            Some(self.meters.iter().filter_map(|m| unsafe { m.GetPeakValue() }.ok()).fold(0.0, f32::max))
+        }
+    }
+
+    unsafe fn kickgate_meters() -> windows::core::Result<Vec<IAudioMeterInformation>> {
+        unsafe {
+            let family = process_family(std::process::id());
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            let mut out = Vec::new();
+            for i in 0..sessions.GetCount()? {
+                let session = sessions.GetSession(i)?;
+                let Ok(control) = session.cast::<IAudioSessionControl2>() else { continue };
+                if family.contains(&control.GetProcessId().unwrap_or(0)) {
+                    if let Ok(m) = session.cast::<IAudioMeterInformation>() {
+                        out.push(m);
+                    }
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Kickgate's process id plus all processes it started (the WebView2 web player).
+    fn process_family(root: u32) -> HashSet<u32> {
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        unsafe {
+            if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+                let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                if Process32FirstW(snap, &mut e).is_ok() {
+                    loop {
+                        children.entry(e.th32ParentProcessID).or_default().push(e.th32ProcessID);
+                        if Process32NextW(snap, &mut e).is_err() {
+                            break;
+                        }
+                    }
+                }
+                let _ = CloseHandle(snap);
+            }
+        }
+        let mut family = HashSet::from([root]);
+        let mut todo = vec![root];
+        while let Some(p) = todo.pop() {
+            for &c in children.get(&p).into_iter().flatten() {
+                if c != 0 && family.insert(c) {
+                    todo.push(c);
+                }
+            }
+        }
+        family
+    }
 }
 
 #[cfg(not(windows))]
