@@ -7,6 +7,7 @@ mod listenbrainz;
 mod native;
 mod player;
 mod radio_build;
+mod setup;
 mod spotify;
 mod storage;
 mod viz;
@@ -146,6 +147,10 @@ fn main() {
             player::get_normalize,
             player::set_normalize,
             ui_log,
+            setup::setup_status,
+            setup::check_client_id,
+            setup::open_link,
+            setup::web_account,
             storage::store_set,
             storage::rec_event,
             storage::rec_dislike,

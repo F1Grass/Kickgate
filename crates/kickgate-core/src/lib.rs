@@ -8,6 +8,7 @@
 //! - [`home`]      "Made for you" mixes for the home page
 //! - [`radio`]     "more songs like this one" from style signals
 //! - [`taste`]     what Kickgate learns from how you listen (finish, skip, like)
+//! - [`setup`]     first-run setup: checks the Spotify Client ID the user pastes
 //! - [`playback`]  the interface every audio backend must implement
 
 pub mod account;
@@ -18,4 +19,5 @@ pub mod model;
 pub mod playback;
 pub mod radio;
 pub mod recommend;
+pub mod setup;
 pub mod taste;

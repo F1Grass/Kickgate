@@ -13,7 +13,7 @@ into a seamless DJ-style mix.
 **0.1.0 BETA** for Windows: [download the installer from Releases](https://github.com/F1Grass/Kickgate/releases).
 Plays music with Spotify's official Web Playback SDK, has its own Home recommendations, radio, playlists,
 search and an early AI blocklist. DJ Mix is coming soon. You need Spotify Premium and your own free
-Spotify developer app Client ID (see below). Android and TV later. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Spotify developer app; the setup wizard walks you through it in about 5 minutes (see below). Android and TV later. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features (planned)
 
@@ -49,7 +49,12 @@ Working only on the interface? Open `ui/index.html` straight in Chrome or Edge. 
 ## Spotify account setup
 
 Spotify limits each developer app to 5 users, so every Kickgate user registers their own free
-Spotify developer app and pastes its Client ID into Kickgate. See [docs/START-BG.md](docs/START-BG.md) (step-by-step guide, section 4).
+Spotify developer app and pastes its Client ID into Kickgate. Kickgate's **setup wizard** opens on first start and
+shows every click, with copy buttons, and checks your Client ID with Spotify before you log in.
+Guide with screenshots: [docs/SETUP.md](docs/SETUP.md) (English) · [docs/START-BG.md](docs/START-BG.md) (български).
+
+Windows may warn "Windows protected your PC" because the installer isn't code-signed yet: click **More info → Run anyway**.
+See [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md).
 
 ## Contributing
 

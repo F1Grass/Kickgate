@@ -13,8 +13,13 @@
 
 ## Само искаш да го ползваш?
 
-Свали инсталатора `Kickgate_..._x64-setup.exe` от https://github.com/F1Grass/Kickgate/releases , пусни го
-и направи раздел 4 (Spotify приложение). Раздели 2 и 3 са само за тези, които искат да променят кода.
+1. Свали инсталатора `Kickgate_..._x64-setup.exe` от https://github.com/F1Grass/Kickgate/releases и го пусни.
+2. Ако Windows покаже синия прозорец **"Windows protected your PC"**, натисни **More info**, после **Run anyway**.
+   Това е защото инсталаторът още не е подписан (виж [CODE-SIGNING.md](CODE-SIGNING.md)), не защото има проблем.
+3. При първото пускане Kickgate отваря **Set up Kickgate**: съветник, който показва всяко кликване, с бутони за копиране.
+   Трябва ти **Spotify Premium** и 5 минути. Подробно (на английски, със снимки): [SETUP.md](SETUP.md). Раздел 4 по-долу е същото на български.
+
+Раздели 2 и 3 са само за тези, които искат да променят кода.
 
 ## 2. Инсталиране на инструментите (веднъж)
 
@@ -41,32 +46,32 @@ cargo tauri dev
 
 Тестове: `cargo test -p kickgate-core`
 
-## 4. Spotify приложение
+## 4. Spotify приложение (съветникът го показва в приложението)
 
 Spotify позволява до 5 потребители на едно developer приложение, затова всеки потребител на Kickgate си прави свое (безплатно е, но трябва Premium).
+Съветникът **Set up Kickgate** се отваря сам при първото пускане. Отваря се и от **Home → Set up Spotify** или **Settings → Setup guide**.
 
-1. Влез в https://developer.spotify.com/dashboard със своя Spotify Premium акаунт.
-2. Натисни **Create app**.
-3. **App name:** `Kickgate (личен)`, **Description:** `My Kickgate client`.
-4. **Redirect URI:** точно `http://127.0.0.1:8898/login` (с `127.0.0.1`, не с `localhost`) и натисни **Add**.
-5. При "Which API/SDKs are you planning to use?" отметни **Web API** и **Web Playback SDK** (задължително).
-6. Приеми условията и натисни **Save**.
-7. Отвори **Settings** и копирай **Client ID**. Това не е тайна парола, но **Client secret** не го споделяй никога и не ни трябва.
-8. В Kickgate: **Settings → Spotify account**, постави Client ID в полето и натисни **Connect web player**. Влез в браузъра. Това се прави веднъж.
+1. Натисни **Open Spotify for Developers** и влез със своя Spotify Premium акаунт (ако пита, приеми условията).
+2. На страницата **Create app** копирай с бутоните **Copy**:
+   **App name:** `Kickgate`, **App description:** `My personal Kickgate player`,
+   **Redirect URI:** точно `http://127.0.0.1:8898/login` (с `127.0.0.1`, не с `localhost`) и натисни **Add**.
+3. При "Which API/SDKs are you planning to use?" отметни **Web API** и **Web Playback SDK** (задължително).
+4. Приеми условията и натисни **Save**.
+5. Отвори **Settings** на приложението и копирай **Client ID**. **Client secret** не го копирай и не го споделяй никога, не ни трябва.
+6. Постави Client ID в съветника. Kickgate веднага пита Spotify дали е наред:
+   - *Spotify doesn't know this Client ID*: копирай го пак (Client ID, не secret).
+   - *The Redirect URI is missing*: в Settings на приложението натисни **Edit**, добави `http://127.0.0.1:8898/login` и **Save**.
+7. Натисни **Log in with Spotify**, влез в браузъра, натисни **Agree** и се върни в Kickgate. Готово, следващия път входът става сам.
+
+Ако акаунтът не е Premium, Kickgate го казва ясно ("Kickgate needs Spotify Premium").
 
 ## 5. Първата истинска песен (тест)
 
-1. Пусни приложението с `cargo tauri dev` (първия път се компилира librespot, отнема 5 до 15 минути).
-2. На Начало, в полето **Test real Spotify playback**, натисни **Log in with Spotify**.
-3. Отваря се браузърът със страницата за вход на Spotify. Влез с Premium акаунта си и разреши достъпа. Когато видиш "Kickgate is connected", затвори таба.
-4. В Spotify (телефон или компютър) натисни **Share → Copy song link** на някоя песен.
-5. Направи стъпка 8 от раздел 4 (Connect web player). В картата трябва да пише **Player: Spotify web player**.
-6. Постави линка в полето и натисни **Play**. Песента трябва да засвири, а панелът вдясно показва обложката и прогреса.
-7. Пауза, превъртане и звук работят от панела вдясно (или с интервал за пауза).
+1. Пусни приложението (`cargo tauri dev` или инсталираното).
+2. Мини през съветника (раздел 4). На Начало картата "Set up Spotify" изчезва, когато плейърът е готов.
+3. Потърси песен горе в търсачката и я пусни. Панелът вдясно показва обложката и прогреса.
 
-Следващия път входът става сам, без браузър. От **Settings → Account → Log out** можеш да излезеш.
-
-**Защо два входа?** От ноември 2026 Spotify не дава ключа за звука на librespot за по-новите акаунти (librespot issue #1649). Затова Kickgate свири през официалния плейър на Spotify (Web Playback SDK) вътре в прозореца, а за него трябва твоето собствено Spotify приложение.
+**Защо собствено Spotify приложение?** От ноември 2026 Spotify не дава ключа за звука на librespot за по-новите акаунти (librespot issue #1649). Затова Kickgate свири през официалния плейър на Spotify (Web Playback SDK) вътре в прозореца, а за него трябва твоето собствено Spotify приложение.
 
 Ако нещо не стане, копирай червения текст от терминала и ми го прати.
 
