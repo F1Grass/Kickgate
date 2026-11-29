@@ -148,6 +148,7 @@ const ICONS = {
   dock: '<path d="M6 9l6 6 6-6"/>',
   undock: '<path d="M6 15l6-6 6 6"/>',
   shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>',
   external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 function icon(name, extra = "") {
@@ -306,12 +307,11 @@ function energySvg(order) {
 // Shown on Home only until Spotify is fully connected.
 function connectCard() {
   if (!tauri || realSearch()) return "";
-  const step = !real.account
-    ? `<button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button>`
-    : real.web === "starting" ? `<span class="muted">Starting the player…</span>`
-    : `<a class="btn primary" href="#/settings">Connect web player</a>`;
-  const text = !real.account ? "Log in with Spotify Premium to search and play real music."
-    : "One more step: connect the web player in Settings with your Spotify app Client ID.";
+  const step = real.web === "starting" ? `<span class="muted">Starting the player…</span>`
+    : `<button class="btn primary" data-action="setup">${real.account ? "Finish setup" : "Set up Spotify"}</button>`;
+  const text = real.notPremium ? "Kickgate needs a Spotify Premium account to play music."
+    : !real.account ? "Connect your Spotify Premium account to search and play real music. It takes about 5 minutes."
+    : "One more step: connect Kickgate's player to your own Spotify app.";
   return `
     <div class="banner" style="margin-bottom:24px;background:var(--accent-soft)">${icon("speaker")}
       <span style="color:var(--text)">${text}</span><span class="spacer"></span>${step}
@@ -324,7 +324,7 @@ function emptyState(title, text) {
     <div style="opacity:.6;margin-bottom:12px;display:flex;justify-content:center">${icon("speaker")}</div>
     <h2 style="margin:0 0 8px">${title}</h2><p class="muted" style="margin:0">${text}</p></div>`;
 }
-const notConnectedText = () => (tauri ? "Log in with Spotify Premium (Home or Settings) and connect the web player." : "Open Kickgate as the app (cargo tauri dev) to use your Spotify account.");
+const notConnectedText = () => (tauri ? "Set up Spotify first: click Set up Spotify on Home." : "Open Kickgate as the app (cargo tauri dev) to use your Spotify account.");
 
 // ---------- home page: Kickgate's own picks ----------
 // Built from your Spotify listening (top songs and artists, recently played,
@@ -1035,15 +1035,16 @@ function settingsAccount() {
         ? `<div class="person">${cover("user-" + real.account.username)}<div class="grow"><div class="s-title">${esc(real.displayName || real.account.username)}</div><div class="s-desc">Connected · ${esc(real.account.country)}</div></div>
             <span class="chip accent">Premium</span><button class="btn" data-action="logout">Log out</button></div>`
         : `<div class="person">${cover("user")}<div class="grow"><div class="s-title">Not connected</div><div class="s-desc">${tauri ? "Log in to play real music. Spotify Premium is required." : "Logging in works only inside the app (cargo tauri dev)."}</div></div>
-            <button class="btn primary" data-action="login" ${real.loggingIn ? "disabled" : ""}>${real.loggingIn ? "Waiting for the browser…" : "Log in with Spotify"}</button></div>`}
+            <button class="btn primary" data-action="setup">Set up Spotify</button></div>`}
       <div class="setting" style="display:block">
         <label class="field" for="client-id" style="margin-top:0">Your Spotify app Client ID</label>
         <input class="input" id="client-id" placeholder="Paste it here" value="${esc(state.clientId)}">
         <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
-          <button class="btn primary" data-action="web-login" ${tauri && real.account ? "" : "disabled"}>Connect web player</button>
+          <button class="btn primary" data-action="web-login" ${tauri ? "" : "disabled"}>Connect web player</button>
+          <button class="btn" data-action="setup">Setup guide</button>
           <span class="s-desc">Player: ${esc(real.web === "ready" ? "Spotify web player" : real.web)}</span>
         </div>
-        <div class="s-desc" style="margin-top:6px">Each user needs their own free Spotify developer app (redirect URI http://127.0.0.1:8898/login, Web Playback SDK ticked). Step-by-step guide: docs/START-BG.md, section 4.</div>
+        <div class="s-desc" style="margin-top:6px">Each user needs their own free Spotify developer app (redirect URI http://127.0.0.1:8898/login, Web Playback SDK ticked). The setup guide shows every click.</div>
       </div>
     </div>
     <div class="group-title">About</div>
@@ -1838,7 +1839,7 @@ document.addEventListener("click", (e) => {
     case "hide-ai": state.hideAi = true; render(); break;
     case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;
     case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
-    case "login": login(); break;
+    case "login": case "setup": Setup.open(real.account && !real.notPremium ? "client" : "welcome"); break;
     case "web-login": webLogin(); break;
     case "rec-forget": {
       if (!tauri) break;
@@ -1851,7 +1852,7 @@ document.addEventListener("click", (e) => {
       call("lb_set_token", { token: v }).then(() => { real.lbToken = !!v; toast(v ? "ListenBrainz token saved" : "ListenBrainz token removed"); render(); }).catch(() => {});
       break;
     }
-    case "logout": call("spotify_logout").then(() => { real.account = null; toast("Logged out"); render(); }).catch(() => {}); break;
+    case "logout": call("spotify_logout").then(() => { real.account = null; real.notPremium = false; toast("Logged out"); render(); }).catch(() => {}); break;
   }
 });
 
@@ -1908,14 +1909,6 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "Enter" && document.activeElement.id === "top-search") rememberQuery(document.activeElement.value);
 });
 
-async function login() {
-  if (!tauri) { toast("Logging in works only inside the app (cargo tauri dev)"); return; }
-  real.loggingIn = true; render();
-  try { real.account = await call("spotify_login"); toast(`Logged in as ${real.account.username}`); startWebPlayer(); }
-  catch (_) { /* toast already shown */ }
-  real.loggingIn = false; render();
-}
-
 // Events from the Rust player keep the interface in sync with what you actually hear.
 // The visualizer follows the real sound: Rust listens to the speakers (see src-tauri/src/viz.rs).
 // Rust listens to the speakers for the visualizer and to hear when a song goes quiet (Auto DJ).
@@ -1944,7 +1937,7 @@ function listenToPlayer() {
 }
 
 async function webLogin() {
-  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); real.tasteLoaded = false; real.playlists = null; real.needsReconnect = false; real.needsScopes = false; if (WebPlayer.ready) { WebPlayer.resetToken(); loadLibrary(); } else { real.web = "off"; startWebPlayer(); } }
+  try { await call("web_login", { clientId: state.clientId }); toast("Web player connected, starting it…"); if (!(await Setup.afterLogin())) { real.notPremium = true; Setup.open("premium"); } }
   catch (_) { /* toast already shown */ }
 }
 
@@ -1953,7 +1946,7 @@ async function startWebPlayer() {
   if (!tauri || real.web === "starting" || WebPlayer.ready) return;
   real.web = "starting"; render();
   try {
-    await WebPlayer.start({ state: onWebState, error: (m) => { console.warn("[Kickgate]", m); toast("Web player: " + m); } });
+    await WebPlayer.start({ state: onWebState, error: (m) => { console.warn("[Kickgate]", m); if (/^account error/i.test(m)) { real.notPremium = true; Setup.open("premium"); render(); } else toast("Web player: " + m); } });
     real.web = "ready";
     toast("Spotify web player is ready");
     if (state.search.trim()) runSearch(state.search.trim());
@@ -2055,9 +2048,20 @@ async function start() {
     tauri.invoke("rec_disliked").then((list) => list.forEach((d) => real.disliked.add(d.mix_artist + "|" + d.track_id))).catch(() => {});
     listenToPlayer();
     if (needSpeakers()) listenToSpeakers(true);
-    // log in silently if this computer logged in before
-    tauri.invoke("spotify_restore").then((acc) => { if (acc) { real.account = acc; render(); startWebPlayer(); } }).catch((err) => console.warn(err));
+    // Set up before (own Spotify app saved)? Then log in silently. If not, show the setup wizard.
+    tauri.invoke("setup_status").then(async (st) => {
+      if (st.connected) {
+        state.clientId = st.client_id;
+        if (!(await Setup.afterLogin())) { real.notPremium = true; Setup.open("premium"); }
+        return;
+      }
+      // older login (librespot only): keep it, the wizard then only asks for the Client ID
+      const acc = await tauri.invoke("spotify_restore").catch((err) => { console.warn(err); return null; });
+      if (acc) { real.account = acc; render(); }
+      Setup.open(acc ? "client" : "welcome");
+    }).catch((err) => console.warn(err));
   }
+  else if (location.hash === "#/setup") Setup.open(); // preview the wizard in a normal browser
   if (!DJ_SOON && route().name === "dj") replan();
   syncPlayer();
   render();

@@ -549,3 +549,34 @@ body.player-bottom .q-title svg { display: none; }
 .soon > svg { width: 64px; height: 64px; color: var(--accent); margin-bottom: 10px; }
 .soon h1 { font-size: clamp(40px, 7vw, 72px); margin: 0; }
 .soon .lede { max-width: 520px; }
+
+/* ---- "Set up Kickgate" wizard (ui/setup.js) ---- */
+.modal.setup { width: min(560px, 100%); padding: 26px; }
+.setup h2 { font-size: 22px; margin-bottom: 10px; }
+.setup-lead { color: var(--text-2); font-size: 14px; line-height: 1.5; margin: 0 0 12px; }
+.setup b { color: var(--text); font-weight: 650; }
+.setup-dots { display: flex; align-items: center; gap: 6px; margin-bottom: 16px; font-size: 12px; color: var(--text-3); }
+.setup-dots i { width: 22px; height: 4px; border-radius: 2px; background: var(--surface-3); }
+.setup-dots i.on { background: var(--accent); }
+.setup-dots i.done { background: var(--accent-soft); }
+.setup-dots span { margin-left: 6px; }
+.setup-needs { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 10px; }
+.setup-needs li { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: var(--r-md); background: var(--surface-2); font-size: 14px; line-height: 1.45; color: var(--text-2); }
+.setup-needs svg { flex: none; width: 18px; height: 18px; color: var(--accent); margin-top: 1px; }
+.setup-steps { margin: 0; padding-left: 22px; display: grid; gap: 14px; font-size: 14px; line-height: 1.45; color: var(--text-2); }
+.setup-steps li::marker { color: var(--accent); font-weight: 700; }
+.setup-steps li > span { display: block; margin-bottom: 8px; }
+.setup-steps li > .btn { margin-top: 2px; }
+.copy-row { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 12px; margin-top: 6px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-strong); }
+.copy-row .grow { flex: 1; min-width: 0; }
+.copy-label { font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.copy-row code { display: block; font-size: 14px; color: var(--text); overflow-wrap: anywhere; user-select: all; }
+.copy-note { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+.copy-row .btn { height: 32px; padding: 0 12px; }
+.setup-input { display: flex; gap: 8px; }
+.setup-input .input { flex: 1; font-family: ui-monospace, Consolas, monospace; letter-spacing: .02em; }
+.setup-status { min-height: 20px; margin-top: 10px; font-size: 13px; line-height: 1.45; color: var(--text-3); }
+.setup-status.good { color: var(--accent); }
+.setup-status.warn { color: var(--amber); }
+.setup-status.bad { color: var(--coral); }
+@media (max-width: 520px) { .modal.setup { padding: 18px; } .copy-row { flex-wrap: wrap; } }

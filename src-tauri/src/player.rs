@@ -29,7 +29,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 /// Client ID and scopes librespot uses for its login (the same as Spotify's desktop app).
-const LOGIN_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
+pub(crate) const LOGIN_CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
 const LOGIN_REDIRECT: &str = "http://127.0.0.1:8898/login";
 const LOGIN_SCOPES: &[&str] = &[
     "streaming",
@@ -284,6 +284,7 @@ pub async fn spotify_logout(app: AppHandle, state: State<'_, PlayerState>) -> Re
         engine.player.stop();
         engine.session.shutdown();
     }
+    *WEB_OAUTH.lock().unwrap() = None;
     let dir = app
         .path()
         .app_data_dir()
@@ -377,6 +378,13 @@ fn refresh_file(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("spotify").join("web-refresh"))
 }
 
+/// The Client ID saved with the last web player login, if any.
+pub(crate) fn saved_web_client_id(app: &AppHandle) -> Option<String> {
+    let saved = std::fs::read_to_string(refresh_file(app)?).ok()?;
+    let (id, _) = saved.trim().split_once('\n')?;
+    Some(id.trim().to_string())
+}
+
 /// Saved as two lines: the client ID the token belongs to, then the refresh token.
 fn remember_web_token(app: &AppHandle, client_id: &str, token: &librespot::oauth::OAuthToken) {
     *WEB_OAUTH.lock().unwrap() = Some((token.access_token.clone(), token.expires_at));
@@ -441,14 +449,9 @@ pub async fn web_login(app: AppHandle, client_id: String) -> Result<(), String> 
     let mut client_id = client_id.trim().to_string();
     if client_id.is_empty() {
         // reconnecting: reuse the Client ID saved with the last web player login
-        client_id = refresh_file(&app)
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|s| s.lines().next().map(|l| l.trim().to_string()))
-            .unwrap_or_default();
+        client_id = saved_web_client_id(&app).unwrap_or_default();
     }
-    if client_id.len() != 32 || !client_id.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("A Client ID is 32 letters and digits, copy it from the Spotify dashboard.".into());
-    }
+    let client_id = kickgate_core::setup::normalize_client_id(&client_id).map_err(|e| e.message())?;
     let client = OAuthClientBuilder::new(&client_id, LOGIN_REDIRECT, WEB_LOGIN_SCOPES.to_vec())
         .open_in_browser()
         .with_custom_message("Kickgate's web player is connected. You can close this tab.")
