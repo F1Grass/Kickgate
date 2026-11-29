@@ -30,7 +30,8 @@ Spotify removed its recommendations endpoint for new apps, so Kickgate builds it
 - Two-deck mixer on top of librespot: crossfades, tempo matching (time-stretch), beat alignment
 
 ## Phase 5: Release
-- Windows installer (NSIS), auto-update, GitHub Releases
+- Windows installer (NSIS) built by GitHub Actions, GitHub Releases ✅ (0.1.0 BETA)
+- Auto-update, code signing
 
 ## Later
 - Android (Tauri 2 mobile), TV, lossless when Spotify offers it to third parties
