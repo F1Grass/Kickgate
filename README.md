@@ -10,7 +10,10 @@ into a seamless DJ-style mix.
 
 ## Status
 
-Early prototype. The interface works with example data; Spotify login and playback come next. Windows desktop comes first, Android and TV later. See [docs/ROADMAP.md](docs/ROADMAP.md).
+**0.1.0 BETA** for Windows: [download the installer from Releases](https://github.com/F1Grass/Kickgate/releases).
+Plays music with Spotify's official Web Playback SDK, has its own Home recommendations, radio, playlists,
+search and an early AI blocklist. DJ Mix is coming soon. You need Spotify Premium and your own free
+Spotify developer app Client ID (see below). Android and TV later. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features (planned)
 
@@ -32,7 +35,7 @@ blocklist/              community list of AI-generated artists
 docs/                   roadmap, playback design, guides
 ```
 
-## Running it (Windows)
+## Building it yourself (Windows)
 
 1. Install [Rust](https://rustup.rs) and the
    [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) (Microsoft C++ Build Tools, WebView2 is already in Windows 10/11).
