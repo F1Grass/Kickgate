@@ -23,7 +23,6 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_util::future::join3;
-use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::model::{Artist, Track};
 use kickgate_core::radio::{plan, score, Candidate, Signals};
 use kickgate_core::style::genres_gap;
@@ -36,7 +35,7 @@ use crate::player::{self, PlayerState};
 use crate::sp_limit;
 use crate::spotify::{SpTrack, UiTrack};
 use crate::storage::Storage;
-use crate::{listenbrainz, style_lookup, BLOCKLIST};
+use crate::{listenbrainz, style_lookup};
 
 #[derive(Deserialize)]
 pub struct UiPlaylist {
@@ -527,8 +526,7 @@ pub async fn radio_build(
     );
 
     // score and order (kickgate-core)
-    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
-    filter.user_allowlist = req.allowlist.into_iter().collect();
+    let filter = crate::filters::ai_filter(req.allowlist);
     let taste = storage.taste();
     let candidates: Vec<Candidate> = cands
         .values()

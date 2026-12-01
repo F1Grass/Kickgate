@@ -19,15 +19,27 @@ Thanks for helping! Kickgate is built by people who want real music without AI f
 
 ## Adding an AI artist to the blocklist
 
-1. Open the artist in Spotify, Share → Copy link. The ID is the part after `/artist/`.
+The easiest way: in Kickgate press **⋯** next to a song → **Report as AI**. It hides the
+artist for you and opens a ready-filled GitHub issue (template "Report an AI artist").
+Add your evidence there and a maintainer moves it into the list.
+
+To add one yourself:
+
+1. Open the artist in Spotify, Share → Copy link. The ID is the 22 characters after `/artist/`.
 2. Add an entry to `blocklist/ai-artists.toml`:
    ```toml
-   [[artist]]
+   [[artist]]          # confirmed AI: the creator, label or Spotify says so
    id = "the-spotify-artist-id"
    name = "Artist Name"
    evidence = "https://link-to-proof"
+   note = "Bio says the vocals are made with Suno"
    ```
+   Use `[[suspect]]` instead of `[[artist]]` when it's likely AI but not confirmed:
+   those are only hidden for people who turn on strict mode.
 3. Open a pull request titled `blocklist: add <Artist Name>`.
+
+Kickgate downloads the newest list from the `main` branch every time it starts,
+so a merged entry reaches every user without a new release.
 
 ## Where help is needed
 

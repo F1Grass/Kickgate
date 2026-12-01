@@ -15,7 +15,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::flow::{plan, random_style, FlowCandidate, FlowSignals, Mood};
 use kickgate_core::model::{Artist, Track};
 use serde::{Deserialize, Serialize};
@@ -25,7 +24,7 @@ use crate::features::{self, FeatureState, SongRef};
 use crate::radio_build::{find_on_spotify, load_matches, save_matches, Searcher};
 use crate::spotify::{Api, UiTrack};
 use crate::storage::{self, Storage};
-use crate::{listenbrainz, player, BLOCKLIST};
+use crate::{listenbrainz, player};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -243,8 +242,7 @@ pub async fn flow_next(app: AppHandle, storage: State<'_, Storage>, features_sta
     );
 
     // 5. Kickgate decides (kickgate-core/src/flow.rs)
-    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
-    filter.user_allowlist = req.allowlist.into_iter().collect();
+    let filter = crate::filters::ai_filter(req.allowlist);
     let taste = storage.taste();
     let candidates: Vec<FlowCandidate> = cands
         .values()

@@ -6,7 +6,6 @@
 use std::collections::{HashMap, HashSet};
 
 use futures_util::future::join_all;
-use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::model::Track;
 use serde::Serialize;
 use serde_json::Value;
@@ -14,7 +13,7 @@ use tauri::{AppHandle, State};
 
 use crate::spotify::{best_image, Api, SpImage, SpTrack, UiTrack};
 use crate::storage::{self, Storage};
-use crate::{style_lookup, BLOCKLIST};
+use crate::style_lookup;
 
 #[derive(Serialize)]
 pub struct HomeArtist {
@@ -117,8 +116,7 @@ pub async fn home_load(app: AppHandle, storage: State<'_, Storage>, allowlist: V
         .iter()
         .map(|t| Track { id: t.id.clone(), name: t.name.clone(), artists: t.artists.clone(), duration_ms: t.duration_ms, features: None })
         .collect();
-    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
-    filter.user_allowlist = allowlist.into_iter().collect();
+    let filter = crate::filters::ai_filter(allowlist);
     let recent: HashSet<String> = h.recent.iter().map(|t| t.id.clone()).collect();
     // genres (from Deezer) keep each mix in its artist's style; only what is
     // already known is used here, so the home page doesn't wait. The rest is

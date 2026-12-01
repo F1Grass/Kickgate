@@ -62,6 +62,11 @@ impl Storage {
         Taste::learn(&self.events.lock().unwrap(), now())
     }
 
+    /// Every listening event (for the stats page).
+    pub fn events(&self) -> Vec<PlayEvent> {
+        self.events.lock().unwrap().clone()
+    }
+
     fn save_events(&self, events: &[PlayEvent]) -> Result<(), String> {
         let json = serde_json::to_string(events).map_err(|e| e.to_string())?;
         write_atomic(&self.dir.join("listening.json"), &json)

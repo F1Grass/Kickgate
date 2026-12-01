@@ -11,6 +11,8 @@
 //! - [`taste`]     what Kickgate learns from how you listen (finish, skip, like)
 //! - [`flow`]      Flow: endless music for a mood and style, with "Why this?" reasons
 //! - [`why`]       "Why this?": short reasons under recommended songs
+//! - [`shuffle`]   true shuffle (every song once, truly random)
+//! - [`stats`]     your listening stats, any time
 //! - [`setup`]     first-run setup: checks the Spotify Client ID the user pastes
 //! - [`playback`]  the interface every audio backend must implement
 
@@ -24,6 +26,8 @@ pub mod playback;
 pub mod radio;
 pub mod recommend;
 pub mod setup;
+pub mod shuffle;
+pub mod stats;
 pub mod style;
 pub mod taste;
 pub mod why;
