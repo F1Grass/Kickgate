@@ -149,6 +149,10 @@ const ICONS = {
   undock: '<path d="M6 15l6-6 6 6"/>',
   shrink: '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>',
+  more: '<circle class="f" cx="5.5" cy="12" r="1.6"/><circle class="f" cx="12" cy="12" r="1.6"/><circle class="f" cx="18.5" cy="12" r="1.6"/>',
+  flag: '<path d="M5.5 21V4.5M5.5 4.5h11l-2 4 2 4h-11"/>',
+  eyeOff: '<path d="M3.5 12s3-6 8.5-6c1.6 0 3 .5 4.2 1.2M20.5 12s-3 6-8.5 6c-1.6 0-3-.5-4.2-1.2"/><path d="M4.5 19.5l15-15"/><path d="M9.9 14.1a3 3 0 0 1 4.2-4.2"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
   external: '<path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
 };
 function icon(name, extra = "") {
@@ -205,14 +209,146 @@ const mixCover = (m) => {
 const coverFor = (t) => t.isMix ? mixCover(t) : (t.coverUrl ? `<div class="cover"><img src="${esc(t.coverUrl)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block"></div>` : cover(t.id));
 
 // ---------- AI filter ----------
+// Every decision is made in Rust (src-tauri/src/filters.rs and
+// kickgate-core/src/ai_filter.rs). Rust sends a snapshot: a label for each
+// artist it has an opinion about ("blocked" = confirmed AI, "suspicious" =
+// maybe AI, "hidden" = you hid it) and the songs you hid. The page only looks
+// things up in it.
+real.marks = {};
+real.hiddenTracks = new Set();
+real.snap = null;
+function artistMark(t) {
+  let worst = null;
+  for (const a of t.artists || []) {
+    const m = real.marks[a.id];
+    if (!m) continue;
+    if (m.status === "hidden" || m.status === "blocked") return m;
+    worst = worst || m;
+  }
+  return worst;
+}
 function aiStatus(t) {
-  if (t.artists.some((a) => state.allowlist.has(a.id))) return null;
-  return t.ai;
+  if (!real.snap) return t.ai; // UI tests in a plain browser
+  const m = artistMark(t);
+  return m && m.status !== "hidden" ? m.status : null;
+}
+const aiWhy = (t) => { const m = artistMark(t); return m ? m.why : ""; };
+function hiddenByYou(t) {
+  if (real.hiddenTracks.has(t.id)) return true;
+  const m = artistMark(t);
+  return !!m && m.status === "hidden";
 }
 function isHidden(t) {
+  if (hiddenByYou(t)) return true;
   if (!state.hideAi) return false;
   const s = aiStatus(t);
   return s === "blocked" || (s === "suspicious" && state.strict);
+}
+// A new snapshot from Rust: relabel everything, and move on if the song that
+// is playing just got hidden.
+function applyFilter(snap) {
+  if (!snap) return;
+  const first = !real.snap;
+  real.snap = snap;
+  real.marks = snap.artists || {};
+  real.hiddenTracks = new Set(snap.tracks || []);
+  real.blocklist = snap.confirmed || [];
+  real.blocked = new Set(real.blocklist.map((b) => b.id));
+  state.allowlist = new Set((snap.allowlist || []).map((a) => a.id));
+  // the switches are saved with the other settings; Rust follows them
+  if (first && tauri && (snap.enabled !== state.hideAi || snap.strict !== state.strict)) pushFilterSettings();
+  state.queue = state.queue.filter((q) => !isHidden(q));
+  if (state.current && isHidden(state.current) && state.playing) {
+    toast(`Skipped “${state.current.name}”: ${hiddenByYou(state.current) ? "hidden by you" : "AI song"}`);
+    if (state.context) WebPlayer.nextTrack(); else next();
+  }
+  renderStage();
+  render();
+}
+function pushFilterSettings() {
+  if (tauri) tauri.invoke("filter_settings", { enabled: state.hideAi, strict: state.strict }).then(applyFilter).catch((e) => console.warn("[Kickgate] filter:", e));
+}
+function filterSet(list, id, name, extra, on) {
+  if (!tauri) return Promise.resolve();
+  return tauri.invoke("filter_set", { list, id, name: name || "", extra: extra || "", on }).then(applyFilter).catch((e) => toast(String(e)));
+}
+// Automatic check: Rust looks at the artist of the song that is playing (how
+// many releases, how fast, known outside streaming?). It checks each artist
+// once a month, at most one every 20 seconds, so Spotify's limit is safe.
+function aiCheck(t) {
+  const a = t && t.uri && t.artists && t.artists[0];
+  if (!a || !a.id || !tauri || !real.snap) return;
+  tauri.invoke("ai_check_artist", { id: a.id, name: a.name }).then((snap) => { if (snap) applyFilter(snap); }).catch((e) => console.warn("[Kickgate] ai check:", e));
+}
+
+// ---- listening stats (counted in Rust: kickgate-core/src/stats.rs) ----
+real.stats = {};
+real.spotifyTop = {};
+const spotifyRange = (r) => (r === "28" ? "short_term" : r === "182" ? "medium_term" : "long_term");
+async function loadStats() {
+  const range = state.statsRange || "28";
+  if (!tauri || loadStats.busy === range) return;
+  loadStats.busy = range;
+  try {
+    real.stats[range] = await tauri.invoke("stats", { days: range === "all" ? null : +range, utcOffsetMin: -new Date().getTimezoneOffset() });
+  } catch (e) { console.warn("[Kickgate] stats:", e); real.stats[range] = null; }
+  loadStats.busy = null;
+  if (route().name === "stats") render();
+  const sr = spotifyRange(range);
+  if (realSearch() && !real.spotifyTop[sr]) {
+    try { real.spotifyTop[sr] = await tauri.invoke("stats_spotify", { range: sr }); if (route().name === "stats") render(); }
+    catch (e) { console.warn("[Kickgate] spotify top:", e); }
+  }
+}
+
+// ---- song menu: hide forever, report as AI ----
+function songById(id) {
+  return (state.current && state.current.id === id ? state.current : null) || findTrack(id) || state.queue.find((q) => q.id === id) || null;
+}
+function artistNameById(id) {
+  const snap = real.snap || {};
+  const lists = [snap.confirmed, snap.suspects, snap.auto, snap.reported, snap.hidden_artists].map((l) => l || []);
+  const hit = lists.flat().find((x) => x.id === id) || (real.menuSong && real.menuSong.artists.find((a) => a.id === id));
+  return hit ? hit.name : "";
+}
+function openSongMenu(id) {
+  const t = songById(id);
+  if (!t) return;
+  real.menuSong = t;
+  const artists = (t.artists || []).filter((a) => a.id);
+  const marked = artists.filter((a) => real.marks[a.id] && real.marks[a.id].status !== "hidden");
+  openModal(`
+    <h2>${esc(t.name)}</h2>
+    <p class="faint" style="margin:-6px 0 14px;font-size:13px">${esc(artistNames(t))}</p>
+    <div class="menu-list">
+      <button class="menu-item" data-action="hide-song" data-id="${esc(t.id)}">${icon("eyeOff")}<span><b>Hide this song forever</b><small>It never plays again: not in playlists, radio or mixes</small></span></button>
+      ${artists.map((a) => `<button class="menu-item" data-action="hide-artist" data-id="${esc(a.id)}">${icon("ban")}<span><b>Hide ${esc(a.name)} forever</b><small>None of their songs play again. Undo in Settings → AI filter</small></span></button>`).join("")}
+      ${artists.filter((a) => !marked.includes(a)).map((a) => `<button class="menu-item" data-action="report-start" data-id="${esc(a.id)}">${icon("flag")}<span><b>Report ${esc(a.name)} as AI</b><small>Hidden for you right away, and you can share it with every Kickgate user</small></span></button>`).join("")}
+      ${marked.map((a) => `<button class="menu-item" data-action="allow" data-id="${esc(a.id)}">${icon("check")}<span><b>${esc(a.name)} is a real artist</b><small>${esc(real.marks[a.id].why)}. Show their songs anyway</small></span></button>`).join("")}
+    </div>
+    <div class="modal-actions"><span class="spacer"></span><button class="btn" data-action="close-modal">Close</button></div>`);
+}
+function openReport(artistId) {
+  const t = real.menuSong;
+  const a = t && t.artists.find((x) => x.id === artistId);
+  if (!a) return;
+  openModal(`
+    <h2>Report ${esc(a.name)} as AI</h2>
+    <p class="faint" style="margin:-6px 0 12px;font-size:13px">Their songs are hidden for you right away. To add them to the shared list for everyone, Kickgate opens a ready-filled report on GitHub (free account needed). Please add a link that shows the music is AI: a bio that says so, an article, a label statement.</p>
+    <label class="field"><span>Why do you think it's AI? (optional)</span><textarea id="report-why" maxlength="600" rows="3" placeholder="e.g. Their Spotify bio says the vocals are made with Suno: https://..."></textarea></label>
+    <label class="check"><input type="checkbox" id="report-share" checked> Share it with everyone (opens GitHub in your browser)</label>
+    <div class="modal-actions"><span class="spacer"></span><button class="btn" data-action="close-modal">Cancel</button><button class="btn primary" data-action="report-send" data-id="${esc(a.id)}">${icon("flag")}Report</button></div>`);
+}
+function sendReport(artistId) {
+  const t = real.menuSong;
+  if (!t || !tauri) { closeModal(); return; }
+  const reason = ($("#report-why") && $("#report-why").value.trim()) || "";
+  const share = !!($("#report-share") && $("#report-share").checked);
+  const name = (t.artists.find((x) => x.id === artistId) || {}).name || "";
+  closeModal();
+  tauri.invoke("filter_report", { song: slimForRust(t), artistId, reason, openIssue: share })
+    .then((snap) => { applyFilter(snap); toast(share ? `${name} is hidden. Finish the report in your browser` : `${name} is hidden as AI`); })
+    .catch((e) => toast(String(e)));
 }
 const visible = (list) => list.filter((t) => !isHidden(t));
 
@@ -273,12 +409,12 @@ function trackTable(list, contextId = "") {
           <tr class="${playing ? "playing" : ""} ${ai ? "ai" : ""}" data-action="play-track" data-id="${t.id}" data-context="${contextId}">
             <td class="idx">${playing ? `<span class="eq"><i></i><i></i><i></i></span>` : `<span class="n">${i + 1}</span><span class="playbtn">${icon("play")}</span>`}</td>
             <td><div class="title-cell">${coverFor(t)}<div style="min-width:0">
-              <div class="tname">${esc(t.name)} ${ai === "blocked" ? `<span class="chip bad">AI</span>` : ai === "suspicious" ? `<span class="chip warn">Maybe AI</span>` : ""}</div>
+              <div class="tname">${esc(t.name)} ${ai === "blocked" ? `<span class="chip bad" title="${esc(aiWhy(t))}">AI</span>` : ai === "suspicious" ? `<span class="chip warn" title="${esc(aiWhy(t))}">Maybe AI</span>` : ""}</div>
               <div class="tartist">${esc(artistNames(t))}</div></div></div></td>
             <td class="col-dim col-album">${esc(t.album)}</td>
             ${feat ? `<td class="col-num">${t.features ? Math.round(t.features.bpm) : "–"}</td>
             <td class="col-num col-hide-sm">${t.features ? keyName(t.features.key) : "–"}</td>` : ""}
-            <td class="row-actions">${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add ${esc(t.name)} to a playlist">${icon("plus")}</button>` : ""}${contextId.startsWith("mix-") ? `<button class="icon-btn" data-action="not-for-mix" data-id="${t.id}" data-scope="${esc(contextId.slice(4))}" title="Not for this mix" aria-label="Remove ${esc(t.name)} from this mix">${icon("ban")}</button>` : ""}${editable ? `<button class="icon-btn" data-action="remove-from" data-id="${t.id}" data-context="${contextId}" title="Remove from this playlist" aria-label="Remove ${esc(t.name)} from this playlist">${icon("minus")}</button>` : ""}<button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button></td>
+            <td class="row-actions">${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add ${esc(t.name)} to a playlist">${icon("plus")}</button>` : ""}${contextId.startsWith("mix-") ? `<button class="icon-btn" data-action="not-for-mix" data-id="${t.id}" data-scope="${esc(contextId.slice(4))}" title="Not for this mix" aria-label="Remove ${esc(t.name)} from this mix">${icon("ban")}</button>` : ""}${editable ? `<button class="icon-btn" data-action="remove-from" data-id="${t.id}" data-context="${contextId}" title="Remove from this playlist" aria-label="Remove ${esc(t.name)} from this playlist">${icon("minus")}</button>` : ""}<button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button><button class="icon-btn" data-action="song-menu" data-id="${t.id}" title="Hide or report as AI" aria-label="More for ${esc(t.name)}">${icon("more")}</button></td>
             <td class="col-num" style="width:64px">${fmt(t.duration_ms)}</td>
           </tr>`;
       }).join("")}</tbody>
@@ -815,6 +951,11 @@ function onContextState(s) {
     state.current = fromSdkTrack(tr);
     state.queue = (s.track_window.next_tracks || []).map(fromSdkTrack);
     learnSongs(state.context, [state.current, ...state.queue]);
+    // Spotify plays its own playlist: skip AI songs and songs you hid as they come up
+    if (isHidden(state.current)) {
+      toast(`Skipped “${state.current.name}”: ${hiddenByYou(state.current) ? "hidden by you" : "AI song"}`);
+      WebPlayer.nextTrack();
+    }
     readSpotifyQueue();
     checkSaved([state.current]);
     render();
@@ -1008,6 +1149,46 @@ const views = {
       </div>`;
   },
 
+  stats() {
+    const range = state.statsRange || "28";
+    const ranges = [["28", "4 weeks"], ["182", "6 months"], ["365", "Year"], ["all", "All time"]];
+    const d = real.stats[range];
+    const sp = real.spotifyTop[spotifyRange(range)];
+    if (!(range in real.stats)) loadStats();
+    const head = `<div class="page-head"><div><h1>Your stats</h1><p class="lede">Any day of the year, no waiting for Wrapped. Counted by Kickgate from what you play here, kept on your computer.</p></div></div>
+      <div class="chips" style="margin-bottom:20px">${ranges.map(([id, label]) => `<button class="chip ${id === range ? "accent" : ""}" data-action="stats-range" data-id="${id}">${label}</button>`).join("")}</div>`;
+    if (!d) return head + `<p class="empty">${range in real.stats && !loadStats.busy ? "Couldn't count your stats." : "Counting…"}</p>`;
+    const hours = d.by_hour, maxH = Math.max(1, ...hours);
+    const days = d.by_weekday, maxD = Math.max(1, ...days);
+    const skipRate = d.plays ? Math.round((d.skips / d.plays) * 100) : 0;
+    const hm = (m) => (m >= 120 ? `${Math.round(m / 60)}<small>h</small>` : `${m}<small>min</small>`);
+    const topRow = (r, i, sub) => `<li class="top-row"><span class="n">${i + 1}</span>${r.cover ? `<div class="cover"><img src="${esc(r.cover)}" alt="" loading="lazy"></div>` : cover(r.id)}<div class="t"><div class="name">${esc(r.name)}</div><div class="sub">${esc(sub(r))}</div></div></li>`;
+    const plays = (r) => `${r.plays} play${r.plays === 1 ? "" : "s"} · ${r.minutes} min`;
+    const mine = d.plays ? `
+      <div class="stats" style="margin-bottom:24px">
+        <div class="stat"><div class="label">Listening time</div><div class="value">${hm(d.minutes)}</div></div>
+        <div class="stat"><div class="label">Songs</div><div class="value">${d.songs}<small>${d.plays} plays</small></div></div>
+        <div class="stat"><div class="label">Artists</div><div class="value">${d.artists}</div></div>
+        <div class="stat"><div class="label">Streak</div><div class="value">${d.streak_days}<small>days · best ${d.best_streak_days}</small></div></div>
+        <div class="stat"><div class="label">Skipped early</div><div class="value">${skipRate}<small>%</small></div></div>
+      </div>
+      <div class="stats-cols">
+        <div><div class="group-title">Top songs</div><ol class="top-list">${d.tracks.map((r, i) => topRow(r, i, (x) => `${x.artist} · ${plays(x)}`)).join("")}</ol></div>
+        <div><div class="group-title">Top artists</div><ol class="top-list">${d.artist_rows.map((r, i) => topRow(r, i, plays)).join("")}</ol></div>
+      </div>
+      <div class="stats-cols">
+        <div><div class="group-title">When you listen</div><div class="bars">${hours.map((m, h) => `<i style="height:${Math.round((m / maxH) * 100)}%" title="${h}:00 · ${m} min"></i>`).join("")}</div><div class="bars-axis"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div></div>
+        <div><div class="group-title">Days of the week</div><div class="bars week">${days.map((m, i) => `<i style="height:${Math.round((m / maxD) * 100)}%" title="${m} min"></i>`).join("")}</div><div class="bars-axis"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div></div>
+      </div>` : `<p class="empty">Nothing counted for this period yet. Kickgate counts every song you play from now on.</p>`;
+    const spotify = sp && (sp.tracks.length || sp.artists.length) ? `
+      <div class="group-title" style="margin-top:32px">What Spotify counted (all your devices)</div>
+      <div class="stats-cols">
+        <div><ol class="top-list">${sp.tracks.map((r, i) => topRow(r, i, (x) => x.artist)).join("")}</ol></div>
+        <div><ol class="top-list">${sp.artists.map((r, i) => topRow(r, i, () => "Artist")).join("")}</ol></div>
+      </div>` : "";
+    return head + mine + spotify;
+  },
+
   settings(tab) {
     const tabs = [["account", "Account", "user"], ["playback", "Playback", "speaker"], ["ai", "AI filter", "shield"], ["appearance", "Appearance", "palette"]];
     const current = tabs.some(([id]) => id === tab) ? tab : "account";
@@ -1090,22 +1271,31 @@ function settingsPlayback() {
 }
 
 function settingsAi() {
+  const snap = real.snap || { confirmed: real.blocklist, suspects: [], reported: [], hidden_artists: [], hidden_tracks: [], allowlist: [], auto: [], checked: 0 };
+  const row = (title, desc, button) => `<div class="setting"><div class="grow"><div class="s-title">${title}</div>${desc ? `<div class="s-desc">${desc}</div>` : ""}</div>${button}</div>`;
+  const allowBtn = (id) => (state.allowlist.has(id) ? `<button class="btn" data-action="unallow" data-id="${esc(id)}">Undo “real artist”</button>` : `<button class="btn" data-action="allow" data-id="${esc(id)}">Real artist</button>`);
+  const evidence = (b) => `<button class="link" data-action="evidence" data-id="${esc(b.id)}" style="text-decoration:underline">evidence</button>${b.note ? ` · ${esc(b.note)}` : ""}`;
+  const section = (title, items, render, empty) => `<div class="group-title">${title}</div><div class="group">${items.length ? items.map(render).join("") : `<div class="setting"><div class="s-desc">${empty}</div></div>`}</div>`;
   return `
     <div class="stats" style="margin-bottom:24px">
-      <div class="stat"><div class="label">Blocklisted AI artists</div><div class="value">${real.blocklist.length}</div></div>
-      <div class="stat"><div class="label">Allowed by you</div><div class="value">${state.allowlist.size}</div></div>
+      <div class="stat"><div class="label">Confirmed AI artists</div><div class="value">${snap.confirmed.length}</div></div>
+      <div class="stat"><div class="label">Likely AI (strict)</div><div class="value">${snap.suspects.length + snap.auto.length}</div></div>
+      <div class="stat"><div class="label">Reported by you</div><div class="value">${snap.reported.length}</div></div>
+      <div class="stat"><div class="label">Hidden by you</div><div class="value">${snap.hidden_artists.length + snap.hidden_tracks.length}</div></div>
     </div>
     <div class="group-title">Filter</div>
     <div class="group">
-      ${toggle("hideAi", "Hide AI songs", "Remove songs by blocklisted AI artists everywhere: search and playlists.")}
-      ${toggle("strict", "Strict mode", "Also hide artists that look AI-generated but are not confirmed yet (automatic detection is coming).")}
+      ${toggle("hideAi", "Hide AI songs", "Remove songs by confirmed AI artists everywhere: search, playlists, radio and mixes. Spotify playlists skip them as they come up.")}
+      ${toggle("strict", "Strict mode", "Also hide artists that look AI-generated but are not confirmed: the community's “likely AI” list and artists Kickgate's automatic check finds suspicious.")}
     </div>
-    <div class="group-title">Community blocklist</div>
-    <div class="group">${real.blocklist.length ? real.blocklist.map((b) => `
-      <div class="person">${cover(b.id)}
-        <div class="grow"><div class="s-title">${esc(b.name)} <span class="chip bad">Blocked</span></div><div class="s-desc"><a href="${esc(b.evidence)}" target="_blank" rel="noopener" style="text-decoration:underline">see evidence</a></div></div>
-        ${state.allowlist.has(b.id) ? `<span class="chip accent">Allowed by you</span>` : `<button class="btn" data-action="allow" data-id="${b.id}">Allow anyway</button>`}
-      </div>`).join("") : `<div class="setting"><div class="s-desc">The blocklist is empty for now. Anyone can add AI artists with evidence: see CONTRIBUTING.md.</div></div>`}</div>`;
+    <p class="faint" style="font-size:12px;margin:8px 2px 0">To report a song, press <b>⋯</b> next to it and choose “Report as AI”. ${snap.from_github ? "The community list is up to date with GitHub." : "The community list is the one that came with this version (GitHub couldn't be reached)."} Kickgate has checked ${snap.checked} artist${snap.checked === 1 ? "" : "s"} automatically so far.</p>
+    ${section("Reported by you", snap.reported, (r) => row(`${esc(r.name)} <span class="chip bad">AI</span>`, r.extra ? `Reported from “${esc(r.extra)}”` : "", `<button class="btn" data-action="unreport" data-id="${esc(r.id)}">Undo</button>`), "Nothing yet. Songs you report as AI are hidden for you right away.")}
+    ${section("Hidden artists", snap.hidden_artists, (r) => row(esc(r.name), "", `<button class="btn" data-action="unhide-artist" data-id="${esc(r.id)}">Show again</button>`), "No hidden artists.")}
+    ${section("Hidden songs", snap.hidden_tracks, (r) => row(esc(r.name), esc(r.extra), `<button class="btn" data-action="unhide-song" data-id="${esc(r.id)}">Show again</button>`), "No hidden songs.")}
+    ${section("Found by the automatic check", snap.auto, (r) => row(`${esc(r.name)} <span class="chip warn">Maybe AI</span>`, esc(r.reasons.join(", ")), allowBtn(r.id)), "Nothing suspicious yet. While you listen, Kickgate checks each new artist once: how many songs they put out, how fast, and whether they exist outside streaming. Suspicious artists show up here.")}
+    ${snap.allowlist.length ? section("Marked as real by you", snap.allowlist, (r) => row(esc(r.name), "", `<button class="btn" data-action="unallow" data-id="${esc(r.id)}">Undo</button>`), "") : ""}
+    ${section(`Community list: confirmed AI (${snap.confirmed.length})`, snap.confirmed, (b) => row(`${esc(b.name)} <span class="chip bad">AI</span>`, evidence(b), allowBtn(b.id)), "The blocklist is empty for now. Anyone can add AI artists with evidence: see CONTRIBUTING.md.")}
+    ${section(`Community list: likely AI (${snap.suspects.length})`, snap.suspects, (b) => row(`${esc(b.name)} <span class="chip warn">Maybe AI</span>`, evidence(b), allowBtn(b.id)), "None.")}`;
 }
 
 function settingsAppearance() {
@@ -1156,7 +1346,9 @@ function renderStage() {
       ${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add to playlist">${icon("plus")}</button>` : ""}
       ${mixScope() && t.uri ? `<button class="icon-btn" data-action="not-for-mix" data-id="${t.id}" title="Not for this mix: skip it and never play it here again" aria-label="Not for this mix">${icon("ban")}</button>` : ""}
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
+      ${t.uri ? `<button class="icon-btn" data-action="song-menu" data-id="${t.id}" title="Hide or report as AI" aria-label="Hide or report as AI">${icon("more")}</button>` : ""}
     </div>
+    ${aiStatus(t) ? `<div class="stage-ai"><span class="chip ${aiStatus(t) === "blocked" ? "bad" : "warn"}">${aiStatus(t) === "blocked" ? "AI" : "Maybe AI"}</span><span class="faint">${esc(aiWhy(t))}</span></div>` : ""}
     <div class="viz-wrap"><canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas></div>
     <div class="scrub"><span id="t-cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"><span id="t-dur">${fmt(t.duration_ms)}</span></div>
     <div class="transport">
@@ -1482,8 +1674,38 @@ function playTrack(t, upcoming = []) {
   state.position = 0;
   state.playing = true;
   state.queue = upcoming.filter((x) => !isHidden(x));
+  state.unshuffled = null;
+  if (state.shuffle) shuffleQueue();
   syncPlayer();
   render();
+}
+// ---------- true shuffle ----------
+// The order is decided in Rust (kickgate-core/src/shuffle.rs): truly random,
+// every song once, never the same artist twice in a row when it can help it.
+// The queue shows the real order, so "Up next" is what plays next.
+async function shuffledOrder(list) {
+  if (!tauri) { const a = list.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  const ids = await tauri.invoke("shuffle_order", { items: list.map((t) => ({ id: t.id, artist: (t.artists && t.artists[0] && t.artists[0].id) || "" })) });
+  const byId = new Map(list.map((t) => [t.id, t]));
+  return ids.map((id) => byId.get(id)).filter(Boolean);
+}
+async function shuffleQueue() {
+  if (state.context || state.radio || state.queue.length < 2) return;
+  const before = state.queue.slice();
+  const order = await shuffledOrder(before).catch(() => null);
+  if (!order || !state.shuffle || state.radio || state.context) return;
+  const left = new Set(state.queue.map((t) => t.id)); // songs may have played meanwhile
+  state.unshuffled = state.unshuffled || before;
+  state.queue = order.filter((t) => left.has(t.id));
+  saveSession();
+  renderStage();
+}
+function unshuffleQueue() {
+  if (!state.unshuffled) return;
+  const left = new Set(state.queue.map((t) => t.id));
+  state.queue = state.unshuffled.filter((t) => left.has(t.id));
+  state.unshuffled = null;
+  renderStage();
 }
 // ---------- learning from how you listen ----------
 // Every song you hear is reported to Rust (src-tauri/src/storage.rs): how long you
@@ -1497,6 +1719,7 @@ function trackListen() {
   const cur = state.current;
   if (listen.t && listen.t !== cur) finishListen();
   if (cur && !listen.t) {
+    aiCheck(cur);
     Object.assign(listen, { t: cur, played: 0, lastPos: 0, ended: "other", why: real.why[cur.id] || null,
       source: state.context ? "playlist" : state.radio ? (state.radio.isMix ? "mix" : "radio") : "other" });
   }
@@ -1515,6 +1738,7 @@ function finishListen() {
     liked: state.liked.has(t.id), at: 0, source: listen.source, signals: listen.why,
   };
   tauri.invoke("rec_event", { event }).catch((e) => console.warn("[Kickgate] learn:", e));
+  tauri.invoke("stats_note", { song: slimForRust(t) }).catch((e) => console.warn("[Kickgate] stats:", e));
 }
 window.addEventListener("beforeunload", () => finishListen());
 
@@ -1630,6 +1854,7 @@ async function playList(list, startIndex = 0, forceDj = false) {
       if (forceDj) toast("Playing as a DJ mix");
     } else if (forceDj) toast("Not enough tempo data for these songs yet, playing normally");
   }
+  if (state.shuffle && !plan && startIndex === 0 && vis.length > 1) vis = await shuffledOrder(vis).catch(() => vis); // start on a random song too
   playTrack(vis[startIndex], vis.slice(startIndex + 1));
 }
 function next(auto = false) {
@@ -1645,8 +1870,7 @@ function next(auto = false) {
     }
     state.playing = false; state.position = 0; syncPlayer(); render(); return;
   }
-  const i = state.shuffle ? Math.floor(Math.random() * state.queue.length) : 0;
-  const [t] = state.queue.splice(i, 1);
+  const [t] = state.queue.splice(0, 1); // with shuffle on the queue is already in random order
   state.history.push(state.current);
   state.current = t;
   state.position = 0;
@@ -1717,7 +1941,7 @@ function route() {
 }
 
 function renderNav(active) {
-  const items = [["home", "Home", "home"], ["search", "Search", "search"], ["library", "Library", "library"], ["dj", "DJ Mix", "disc"]];
+  const items = [["home", "Home", "home"], ["search", "Search", "search"], ["library", "Library", "library"], ["stats", "Stats", "chart"], ["dj", "DJ Mix", "disc"]];
   $("#nav").innerHTML = items.map(([id, label, ic]) => `<a href="#/${id}" class="${id === active ? "active" : ""}" ${id === active ? 'aria-current="page"' : ""}>${icon(ic)}<span class="label">${label}</span></a>`).join("");
   document.querySelectorAll(".top-actions [data-route]").forEach((a) => a.classList.toggle("on", a.dataset.route === active));
   const blocked = real.blocklist.length;
@@ -1753,6 +1977,7 @@ function render() {
 }
 
 window.addEventListener("hashchange", () => {
+  if (route().name === "stats") real.stats = {}; // count again with the newest listens
   $("#view").scrollTop = 0;
   if (!DJ_SOON && route().name === "dj" && !state.mix && !state.mixLoading) replan();
   render();
@@ -1785,7 +2010,7 @@ document.addEventListener("click", (e) => {
     }
     case "play-list": { const m = playlistById(id); if (m && m.isMix) { playMix(m); toast(`Playing ${m.name}`); break; } withTracks(id, async (t) => { await playList(t); if (m && !state.context) { state.from = m.name; saveSession(); renderStage(); } }); break; }
     case "dj-play": withTracks(id, (t) => playList(t, 0, true)); break;
-    case "shuffle-list": state.shuffle = true; withTracks(id, (t) => playList(t)); toast("Shuffle on"); break;
+    case "shuffle-list": state.shuffle = true; saveSettings(); withTracks(id, (t) => playList(t)); toast("Shuffle on: truly random, every song once"); break;
     case "open-playlist": location.hash = `#/playlist/${id}`; break;
     case "open-dj": e.preventDefault(); state.mixSource = id; state.mix = null; if (route().name === "dj") replan(); else location.hash = "#/dj"; break;
     case "play-mix": if (state.mix && state.mix.order.length) { playTrack(state.mix.order[0], state.mix.order.slice(1)); state.from = "DJ mix"; renderStage(); toast("Playing DJ mix"); } break;
@@ -1831,14 +2056,28 @@ document.addEventListener("click", (e) => {
     case "np-mode": e.stopPropagation(); np.mode = np.mode === "ring" ? "cover" : "ring"; renderFull(); break;
     case "next": next(); break;
     case "prev": prev(); break;
-    case "shuffle": state.shuffle = !state.shuffle; saveSettings(); renderStage(); break;
+    case "shuffle":
+      state.shuffle = !state.shuffle; saveSettings();
+      if (state.shuffle) { shuffleQueue(); if (state.context) toast("Spotify picks the order of this playlist"); else if (state.radio) toast("Shuffle is on for your next playlist; radio keeps its order"); }
+      else unshuffleQueue();
+      renderStage(); break;
     case "repeat": state.repeat = !state.repeat; saveSettings(); renderStage(); toast(state.repeat ? "Repeating this song" : "Repeat off"); break;
     case "dj-mode": state.djMode = !state.djMode; saveSettings(); renderStage(); render(); toast(state.djMode ? "Auto DJ on: every playlist plays as a DJ mix" : "Auto DJ off"); break;
     case "jump": { if (state.context) { toast("Spotify picks the order for this playlist"); break; } const i = +el.dataset.index; state.history.push(state.current); state.queue.splice(0, i); const [t] = state.queue.splice(0, 1); state.current = t; state.position = 0; state.playing = true; if (t.uri) engine.play(t.uri); topUpRadio(); syncPlayer(); render(); break; }
-    case "show-ai": state.hideAi = false; render(); break;
-    case "hide-ai": state.hideAi = true; render(); break;
-    case "allow": state.allowlist.add(id); toast("Marked as a real artist"); render(); break;
-    case "report": toast("Thanks. Reporting will open a blocklist pull request (coming soon)"); break;
+    case "show-ai": state.hideAi = false; saveSettings(); pushFilterSettings(); render(); break;
+    case "hide-ai": state.hideAi = true; saveSettings(); pushFilterSettings(); render(); break;
+    case "allow": closeModal(); filterSet("allow", id, artistNameById(id), "", true).then(() => toast("Marked as a real artist: their songs show again")); break;
+    case "unallow": filterSet("allow", id, "", "", false); break;
+    case "song-menu": e.stopPropagation(); openSongMenu(id); break;
+    case "hide-song": { const t = real.menuSong; closeModal(); if (t) filterSet("hidden_track", t.id, t.name, artistNames(t), true).then(() => toast(`“${t.name}” is hidden forever`)); break; }
+    case "hide-artist": { const t = real.menuSong; const a = t && t.artists.find((x) => x.id === id); closeModal(); if (a) filterSet("hidden_artist", a.id, a.name, "", true).then(() => toast(`${a.name} is hidden forever`)); break; }
+    case "unhide-song": filterSet("hidden_track", id, "", "", false).then(() => toast("Song shows again")); break;
+    case "unhide-artist": filterSet("hidden_artist", id, "", "", false).then(() => toast("Artist shows again")); break;
+    case "unreport": filterSet("report", id, "", "", false).then(() => toast("Report removed")); break;
+    case "report-start": openReport(id); break;
+    case "report-send": sendReport(id); break;
+    case "evidence": if (tauri) call("open_evidence", { artistId: id }).catch(() => {}); break;
+    case "stats-range": state.statsRange = id; loadStats(); render(); break;
     case "login": case "setup": Setup.open(real.account && !real.notPremium ? "client" : "welcome"); break;
     case "web-login": webLogin(); break;
     case "rec-forget": {
@@ -1861,7 +2100,7 @@ document.addEventListener("change", (e) => {
   if (s) {
     state[s] = e.target.checked;
     saveSettings();
-    if (s === "hideAi" || s === "strict") { state.mix = null; if (route().name === "dj") replan(); }
+    if (s === "hideAi" || s === "strict") { state.mix = null; pushFilterSettings(); if (route().name === "dj") replan(); }
     if (s === "normalize" && tauri) call("set_normalize", { on: state.normalize }).catch(() => {});
     if (s === "viz" || s === "djMode") listenToSpeakers(needSpeakers());
     syncPlayer();
@@ -2044,7 +2283,9 @@ async function start() {
     try { state.version = (await tauri.invoke("app_info")).version; } catch (err) { console.error(err); }
     tauri.invoke("get_normalize").then((on) => { state.normalize = on; }).catch(() => {});
     tauri.invoke("lb_has_token").then((has) => { real.lbToken = has; }).catch(() => {});
-    tauri.invoke("blocklist").then((list) => { real.blocklist = list; real.blocked = new Set(list.map((b) => b.id)); render(); }).catch((err) => console.warn(err));
+    tauri.invoke("filter_snapshot").then(applyFilter).catch((err) => console.warn(err));
+    // newest community list from GitHub (new AI artists without a new app version)
+    tauri.invoke("blocklist_refresh").then(applyFilter).catch((err) => console.warn("[Kickgate] blocklist update:", err));
     tauri.invoke("rec_disliked").then((list) => list.forEach((d) => real.disliked.add(d.mix_artist + "|" + d.track_id))).catch(() => {});
     listenToPlayer();
     if (needSpeakers()) listenToSpeakers(true);

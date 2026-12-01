@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod features;
+mod filters;
 mod home_load;
 mod listenbrainz;
 mod native;
@@ -12,7 +13,6 @@ mod spotify;
 mod storage;
 mod viz;
 
-use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::dj::{order_playlist, plan_transitions, Transition};
 use kickgate_core::model::Track;
 use serde::Serialize;
@@ -28,10 +28,9 @@ struct AppInfo {
 /// Called from the UI (ui/main.js) to show that Rust and the UI talk to each other.
 #[tauri::command]
 fn app_info() -> AppInfo {
-    let filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
-        blocked_artists: filter.blocklist.len(),
+        blocked_artists: filters::ai_filter(Vec::new()).blocklist.len(),
     }
 }
 
@@ -45,10 +44,10 @@ struct BlockedArtist {
 /// The community AI blocklist, used to hide songs and to list it in Settings.
 #[tauri::command]
 fn blocklist() -> Vec<BlockedArtist> {
-    let list = Blocklist::from_toml(BLOCKLIST).unwrap_or_default();
-    list.ids()
+    filters::ai_filter(Vec::new())
+        .blocklist
+        .confirmed()
         .into_iter()
-        .filter_map(|id| list.get(&id).cloned())
         .map(|e| BlockedArtist { id: e.id, name: e.name, evidence: e.evidence })
         .collect()
 }
@@ -63,8 +62,7 @@ fn radio_plan(
     limit: usize,
     storage: tauri::State<storage::Storage>,
 ) -> Vec<String> {
-    let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
-    filter.user_allowlist = allowlist.into_iter().collect();
+    let filter = filters::ai_filter(allowlist);
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
@@ -113,6 +111,7 @@ fn main() {
             // The window is made here (not from tauri.conf.json) so that everything
             // Kickgate saved is handed to the page before it starts.
             let boot = storage::install(app);
+            filters::install(app.handle());
             let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window in tauri.conf.json")?;
             tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.initialization_script(&boot).build()?;
             native::setup(app);
@@ -157,6 +156,17 @@ fn main() {
             storage::rec_disliked,
             storage::rec_summary,
             storage::rec_forget,
+            filters::filter_snapshot,
+            filters::filter_settings,
+            filters::filter_set,
+            filters::filter_report,
+            filters::blocklist_refresh,
+            filters::open_evidence,
+            filters::ai_check_artist,
+            filters::shuffle_order,
+            filters::stats_note,
+            filters::stats,
+            filters::stats_spotify,
             native::set_fullscreen,
             native::is_fullscreen,
         ])

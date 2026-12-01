@@ -11,11 +11,12 @@
 - librespot playback backend: login, Premium check, play, pause, seek, volume ✅ (first test version)
 - Library, playlists and search from Spotify (next)
 
-## Phase 2: AI blocker
-- Load community blocklist, hide tracks everywhere (search, playlists, queue, radio)
-- Heuristics: release rate, catalogue size, presence on MusicBrainz / external sites
-- "Report AI song" button that prepares a blocklist pull request
-- Per-user allowlist and strict mode
+## Phase 2: AI blocker ✅ (0.2.0)
+- Community blocklist (31 confirmed + 15 likely AI artists to start), refreshed from GitHub at every start; hides songs everywhere (search, playlists, queue, radio, mixes; Spotify playlists skip them)
+- Automatic check of each new artist you hear: release rate, catalogue size and age, presence on MusicBrainz, "AI" in the name ("Maybe AI" label, hidden in strict mode)
+- "Report as AI" button: hides the artist at once and opens a ready-filled GitHub issue
+- Hide a song or artist forever; per-user allowlist ("real artist") and strict mode
+- Also in 0.2.0: true shuffle (random, every song once) and listening stats any time
 
 ## Phase 3: Own recommendations
 Spotify removed its recommendations endpoint for new apps, so Kickgate builds its own:

@@ -1,0 +1,36 @@
+name: Report an AI artist
+description: Suggest an AI-generated artist for Kickgate's community blocklist.
+title: "AI artist: "
+labels: ["ai-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping keep AI-generated songs out of Kickgate. Kickgate usually fills this in for you when you press **Report as AI**.
+        Please be fair: real artists can be wrongly accused. A report is added to the list only with **public evidence**
+        (the artist's own bio or posts saying it's AI, a label statement, a credible article, Spotify's AI badge...).
+        Human artists who only use AI as a tool (e.g. to clean up their own voice) don't belong on the list.
+  - type: input
+    id: artist-name
+    attributes:
+      label: Artist name
+    validations:
+      required: true
+  - type: input
+    id: artist-id
+    attributes:
+      label: Spotify artist ID
+      description: The 22 characters after /artist/ in the artist's Spotify link.
+    validations:
+      required: true
+  - type: input
+    id: song
+    attributes:
+      label: Song where you noticed it
+  - type: textarea
+    id: why
+    attributes:
+      label: Evidence
+      description: Links that show the music is AI-generated, and what they say.
+    validations:
+      required: true
