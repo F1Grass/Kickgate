@@ -2230,7 +2230,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.code === "Space" && !typing) { e.preventDefault(); togglePlay(); }
   else if (e.key === "Escape" && document.querySelector(".modal-wrap")) closeModal();
   else if (e.key === "Escape" && np.open) closeFull();
-  else if ((e.key === "f" || e.key === "F" || e.key === "F11") && !typing && !e.ctrlKey && !e.metaKey && state.current) { e.preventDefault(); np.open ? closeFull() : openFull(); }
+  else if ((e.key === "f" || e.key === "F" || e.key === "F11") && !typing && !e.ctrlKey && !e.metaKey && (state.current || (typeof WorldRadio !== "undefined" && WorldRadio.station))) { e.preventDefault(); np.open ? closeFull() : openFull(); }
   else if (e.key === "Escape" && document.activeElement.id === "top-search") document.activeElement.blur();
   else if (e.key === "Enter" && document.activeElement.id === "pl-name") { const b = document.querySelector('.modal [data-action="create-playlist"], .modal [data-action="save-details"]'); if (b) b.click(); }
   else if (e.key === "Enter" && document.activeElement.id === "top-search") rememberQuery(document.activeElement.value);
