@@ -417,15 +417,20 @@ function spotifyTrack(t) {
 }
 
 const searchResults = new Map(); // same search again = no new request to Spotify
+// Searching goes through Rust (spotify_search in src-tauri/src/spotify.rs), which
+// remembers answers for half an hour and follows Spotify's "slow down" rule.
 async function runSearch(q) {
   const r = real.results;
+  clearTimeout(runSearch.retry);
   const seen = searchResults.get(q.toLowerCase());
   if (seen) { Object.assign(r, { q, loading: false, error: "" }, seen); if (route().name === "search") render(); return; }
-  if (Date.now() < (runSearch.pausedUntil || 0)) { Object.assign(r, { q, loading: false, tracks: [], playlists: [], error: "LIMIT" }); render(); return; }
+  const left = WebPlayer.limitLeft();
+  if (left) { searchLimited(q, left); return; }
   r.q = q; r.loading = true; r.error = ""; render();
   try {
-    // Spotify allows at most 10 results per search for new developer apps.
-    const data = await WebPlayer.get(`/search?type=track,playlist&limit=10&market=from_token&q=${encodeURIComponent(q)}`);
+    const data = tauri ? await tauri.invoke("spotify_search", { q })
+      // Spotify allows at most 10 results per search for new developer apps.
+      : await WebPlayer.get(`/search?type=track,playlist&limit=10&market=from_token&q=${encodeURIComponent(q)}`);
     if (r.q !== q) return; // a newer search started
     r.tracks = (data.tracks ? data.tracks.items : []).filter(Boolean).map(spotifyTrack);
     r.playlists = (data.playlists ? data.playlists.items : []).filter(Boolean).map(toPlaylist);
@@ -433,12 +438,29 @@ async function runSearch(q) {
     checkSaved(r.tracks);
   } catch (e) {
     if (r.q !== q) return;
+    const msg = String((e && e.message) || e);
+    const lim = /^LIMIT:(\d+)/.exec(msg);
+    if (lim || e.status === 429) { searchLimited(q, lim ? WebPlayer.noteLimit(+lim[1], false) : e.retryAfter || 30); return; }
     r.tracks = []; r.playlists = [];
-    if (e.status === 429) { r.error = "LIMIT"; runSearch.pausedUntil = Date.now() + 30_000; }
-    else r.error = String(e.message || e);
+    r.error = msg;
   }
   r.loading = false;
   if (route().name === "search") render();
+}
+// Spotify asked to slow down: say so, count down, and search again by itself.
+function searchLimited(q, secs) {
+  const r = real.results;
+  Object.assign(r, { q, loading: false, tracks: [], playlists: [], error: "LIMIT", limitUntil: Date.now() + secs * 1000 });
+  if (route().name === "search") render();
+  clearTimeout(runSearch.retry);
+  runSearch.retry = setTimeout(() => { if (real.results.q === q && state.search.trim() === q) runSearch(q); }, secs * 1000 + 300);
+  clearInterval(runSearch.tick);
+  runSearch.tick = setInterval(() => {
+    const el = $("#limit-left");
+    const s = Math.max(0, Math.ceil((r.limitUntil - Date.now()) / 1000));
+    if (el) el.textContent = s ? `${s} s` : "a moment";
+    if (!s || r.error !== "LIMIT") clearInterval(runSearch.tick);
+  }, 1000);
 }
 
 // ---------- search history (kept only on this computer) ----------
@@ -500,14 +522,15 @@ function realSearchView() {
   const r = real.results;
   const shown = visible(r.tracks);
   const hiddenCount = r.tracks.length - shown.length;
-  const body = r.error === "LIMIT" ? `<p class="empty">Spotify is limiting how often Kickgate may search right now. Wait a minute and try again.</p>`
+  const left = Math.max(0, Math.ceil(((r.limitUntil || 0) - Date.now()) / 1000));
+  const body = r.error === "LIMIT" ? `<p class="empty">Spotify asked Kickgate to slow down for a moment (too many requests in a short time).<br>Kickgate will search again by itself in <b id="limit-left">${left ? left + " s" : "a moment"}</b>. No need to type again.</p>`
     : r.error ? `<p class="empty">Search failed: ${esc(r.error)}</p>`
     : r.loading && !r.tracks.length ? `<p class="empty">Searching Spotify…</p>`
     : shown.length ? trackTable(shown, "search") : `<p class="empty">No songs match “${esc(state.search)}”.</p>`;
   return `
     <div class="page-head"><div><div class="eyebrow">Spotify</div><h1>Results for “${esc(state.search)}”</h1></div></div>
     ${hiddenCount ? `<div class="banner">${icon("shield")}${hiddenCount} AI result${hiddenCount > 1 ? "s" : ""} hidden by the AI filter<span class="spacer"></span><a class="link" href="#/settings/ai">Manage</a></div>` : ""}
-    <div class="section" style="margin-top:0">${sectionHead("Songs", `<span class="meta">${r.loading ? "searching…" : shown.length + " found"}</span>`)}${body}</div>
+    <div class="section" style="margin-top:0">${sectionHead("Songs", `<span class="meta">${r.loading ? "searching…" : r.error === "LIMIT" ? "waiting for Spotify…" : shown.length + " found"}</span>`)}${body}</div>
     ${r.playlists && r.playlists.length ? `<div class="section">${sectionHead("Playlists")}<div class="cards">${r.playlists.map((p) => playlistCard(knownPlaylist(p))).join("")}</div></div>` : ""}`;
 }
 
@@ -1136,7 +1159,7 @@ function renderStage() {
   if (!t) {
     $("#stage").innerHTML = `
       <div class="stage-top"><div class="eyebrow">Nothing playing</div></div>
-      <div class="stage-art"><div class="cover" style="background:var(--line);opacity:.35"></div></div>
+      <div class="stage-art"><div class="art-box"><div class="cover" style="background:var(--line);opacity:.35"></div></div></div>
       <p class="faint" style="font-size:13px;text-align:center;margin:16px 8px">Pick a song or a playlist to start.</p>`;
     return;
   }
@@ -1149,7 +1172,7 @@ function renderStage() {
       <span class="stage-top-actions"><button class="icon-btn dock-btn" data-action="player-pos" data-id="bottom" title="Move the player to the bottom" aria-label="Move the player to the bottom">${icon("dock")}</button></span>
       ${DJ_SOON ? "" : `<button class="autodj ${state.djMode ? "on" : ""}" data-action="dj-mode" aria-pressed="${state.djMode}" title="Play every playlist as a DJ mix">${icon("blend")}Auto DJ</button>`}
     </div>
-    <div class="stage-art">${coverFor(t)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div>
+    <div class="stage-art"><div class="art-box">${t.coverUrl ? `<img class="art-glow" src="${esc(t.coverUrl)}" alt="" aria-hidden="true">` : ""}${coverFor(t)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div></div>
     <div class="stage-mini-art">${coverFor(t)}</div>
     <div class="stage-meta">
       <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
@@ -1157,8 +1180,7 @@ function renderStage() {
       ${mixScope() && t.uri ? `<button class="icon-btn" data-action="not-for-mix" data-id="${t.id}" title="Not for this mix: skip it and never play it here again" aria-label="Not for this mix">${icon("ban")}</button>` : ""}
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
     </div>
-    <div class="viz-wrap"><canvas class="viz" id="viz-stage" aria-hidden="true" ${state.viz ? "" : 'style="visibility:hidden"'}></canvas></div>
-    <div class="scrub"><span id="t-cur">0:00</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"><span id="t-dur">${fmt(t.duration_ms)}</span></div>
+    <div class="scrub"><span id="t-cur">0:00</span><div class="seek-wrap ${state.viz ? "viz-on" : ""}">${state.viz ? `<canvas class="seek-viz" id="viz-stage" aria-hidden="true"></canvas>` : ""}<input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"></div><span id="t-dur">${fmt(t.duration_ms)}</span></div>
     <div class="transport">
       <button class="icon-btn ${state.shuffle ? "on" : ""}" data-action="shuffle" aria-label="Shuffle" aria-pressed="${state.shuffle}">${icon("shuffle")}</button>
       <button class="icon-btn keep" data-action="prev" aria-label="Previous">${icon("prev")}</button>
@@ -1180,7 +1202,7 @@ function renderStage() {
         return `<li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
-  Viz.attach($("#viz-stage"), "bars");
+  Viz.attach($("#viz-stage"), "seek");
   renderFull();
   updateProgress();
 }
@@ -1189,54 +1211,107 @@ function renderStage() {
 // Big cover, song, controls and what's next, like a TV view. In the app it uses
 // real fullscreen (Rust: native.rs), so the Windows taskbar hides too. "Ring"
 // swaps the cover for the round visualizer. Controls fade out when the mouse rests.
-const np = { open: false, mode: "cover", idleTimer: 0 };
+const np = { open: false, mode: "cover", idleTimer: 0, busy: null, deferred: false };
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const EASE = "cubic-bezier(.22,.9,.24,1)";
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+// Waits until the window has stopped changing size (going in or out of real
+// fullscreen takes Windows a few frames), so nothing jumps mid-animation.
+async function windowSettled(maxMs = 600) {
+  const t0 = performance.now();
+  let w = innerWidth, h = innerHeight, still = 0;
+  while (performance.now() - t0 < maxMs && still < 4) {
+    await frame();
+    if (innerWidth === w && innerHeight === h) still++; else { still = 0; w = innerWidth; h = innerHeight; }
+  }
+}
+const stageCover = () => [...document.querySelectorAll(".stage-art .cover, .stage-mini-art .cover")].find((c) => c.offsetWidth);
+// transform that moves/scales box b onto box a (both from getBoundingClientRect)
+const flip = (a, b) => `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})`;
+
 async function openFull(mode = np.mode) {
   np.mode = mode;
-  if (!np.open) {
-    np.open = true;
-    const el = document.createElement("div");
-    el.className = "np entering";
-    el.setAttribute("role", "dialog");
-    el.setAttribute("aria-label", "Now playing");
-    document.body.appendChild(el);
-    el.addEventListener("mousemove", npWake);
-    el.addEventListener("click", npWake);
-    // go fullscreen first and let the window settle, so nothing jumps mid-animation
-    try { tauri ? await tauri.invoke("set_fullscreen", { on: true }) : await document.documentElement.requestFullscreen(); } catch (_) { /* stays a full-window view */ }
-    await new Promise((r) => setTimeout(r, 90));
-    if (!np.open) return;
-    const from = [...document.querySelectorAll(".stage-art .cover, .stage-mini-art .cover")].find((c) => c.offsetWidth);
-    const r0 = from && from.getBoundingClientRect();
-    renderFull();
-    el.classList.remove("entering");
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const ease = "cubic-bezier(.2,.8,.2,1)";
-      el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: "ease-out" });
-      // the cover flies from the player to its big spot
-      const art = el.querySelector(".np-art");
-      if (r0 && art) {
-        const r1 = art.getBoundingClientRect();
-        art.animate([{ transformOrigin: "0 0", transform: `translate(${r0.left - r1.left}px, ${r0.top - r1.top}px) scale(${r0.width / r1.width})` },
-          { transformOrigin: "0 0", transform: "none" }], { duration: 520, easing: ease });
-      }
-      el.querySelectorAll(".np-top, .np-info, .np-bar").forEach((n, i) =>
-        n.animate([{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], { duration: 420, delay: 140 + i * 70, easing: ease, fill: "backwards" }));
-    }
-  } else renderFull();
+  if (np.busy) await np.busy; // still closing: finish that first
+  if (np.open) { renderFull(); npWake(); return; }
+  np.open = true;
+  let done;
+  np.busy = new Promise((r) => (done = r));
+  const el = document.createElement("div");
+  el.className = "np entering";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", "Now playing");
+  document.body.appendChild(el);
+  el.addEventListener("mousemove", npWake);
+  el.addEventListener("click", npWake);
+  const from = stageCover();
+  const r0 = from && from.getBoundingClientRect();
+  // 1. the dark backdrop fades in first and hides the window while it goes fullscreen
+  if (!calm()) await el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: "ease-out" }).finished.catch(() => {});
+  el.classList.remove("entering");
+  try { tauri ? await tauri.invoke("set_fullscreen", { on: true }) : await document.documentElement.requestFullscreen(); } catch (_) { /* stays a full-window view */ }
+  await windowSettled();
+  if (!np.open) { done(); np.busy = null; return; }
+  // 2. then the content: the cover glides up from the player, the rest rises in
+  renderFull(true);
+  if (!calm()) {
+    const anims = [];
+    const art = el.querySelector(".np-art");
+    const fromNow = stageCover();
+    const ra = (fromNow && fromNow.getBoundingClientRect()) || r0;
+    if (ra && ra.width && art) {
+      const r1 = art.getBoundingClientRect();
+      anims.push(art.animate([{ transformOrigin: "0 0", transform: flip(ra, r1), opacity: 0.6 }, { transformOrigin: "0 0", transform: "none", opacity: 1 }], { duration: 560, easing: EASE }));
+    } else if (art) anims.push(art.animate([{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: EASE }));
+    el.querySelectorAll(".np-top, .np-info, .np-bar").forEach((n, i) =>
+      anims.push(n.animate([{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], { duration: 460, delay: 120 + i * 70, easing: EASE, fill: "backwards" })));
+    const ring = el.querySelector(".np-ring");
+    if (ring) anims.push(ring.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, delay: 200, easing: "ease-out", fill: "backwards" }));
+    await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+  }
+  done(); np.busy = null;
+  if (np.deferred) renderFull(); // something changed while it animated
   npWake();
 }
 async function closeFull() {
   if (!np.open) return;
+  if (np.busy) await np.busy; // let the opening finish so the two don't fight
+  if (!np.open) return;
   np.open = false;
   clearTimeout(np.idleTimer);
+  let done;
+  np.busy = new Promise((r) => (done = r));
   const el = $(".np");
   if (el) {
     el.style.pointerEvents = "none";
-    const fade = matchMedia("(prefers-reduced-motion: reduce)").matches ? null : el.animate([{ opacity: 1 }, { opacity: 0, transform: "scale(.985)" }], { duration: 200, easing: "ease-in", fill: "forwards" });
-    if (fade) await fade.finished.catch(() => {});
+    el.classList.remove("rest");
+    // 1. controls and text fade away; the backdrop keeps covering the window
+    if (!calm()) {
+      const parts = [...el.querySelectorAll(".np-top, .np-info, .np-bar, .np-ring")];
+      await Promise.all(parts.map((n) => n.animate([{ opacity: getComputedStyle(n).opacity }, { opacity: 0, transform: n.classList.contains("np-ring") ? "none" : "translateY(10px)" }], { duration: 160, easing: "ease-in", fill: "forwards" }).finished.catch(() => {})));
+    }
+  }
+  // 2. leave fullscreen while still covered, wait for the window to settle
+  try { tauri ? await tauri.invoke("set_fullscreen", { on: false }) : document.fullscreenElement && (await document.exitFullscreen()); } catch (_) { /* ignore */ }
+  await windowSettled();
+  // 3. the cover glides back into the player while the backdrop fades out
+  if (el) {
+    if (!calm()) {
+      const art = el.querySelector(".np-art");
+      const to = stageCover();
+      // only the backdrop (.np::before) fades, so the flying cover stays solid
+      const anims = [el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: "ease-in-out", fill: "forwards", pseudoElement: "::before" })];
+      if (art && to) {
+        const r1 = art.getBoundingClientRect(), r2 = to.getBoundingClientRect();
+        to.style.visibility = "hidden"; // the flying cover lands exactly where this one sits
+        anims.push(art.animate([{ transformOrigin: "0 0", transform: "none" }, { transformOrigin: "0 0", transform: flip(r2, r1) }], { duration: 420, easing: EASE, fill: "forwards" }));
+        await anims[1].finished.catch(() => {});
+        to.style.visibility = "";
+      }
+      await anims[0].finished.catch(() => {});
+    }
     el.remove();
   }
-  try { tauri ? await tauri.invoke("set_fullscreen", { on: false }) : document.fullscreenElement && (await document.exitFullscreen()); } catch (_) { /* ignore */ }
+  done(); np.busy = null;
 }
 function npWake() {
   const el = $(".np");
@@ -1245,9 +1320,12 @@ function npWake() {
   clearTimeout(np.idleTimer);
   np.idleTimer = setTimeout(() => { if (!el.matches(":hover .np-bar:hover, :focus-within")) el.classList.add("rest"); }, 3000);
 }
-function renderFull() {
+function renderFull(force) {
   const el = $(".np"), t = state.current;
-  if (!el) return;
+  if (!el || (!np.open && !force)) return;
+  // re-drawing while the cover flies would cut the animation short: do it after
+  if (np.busy && !force) { np.deferred = true; return; }
+  np.deferred = false;
   if (!t) { closeFull(); return; }
   const liked = state.liked.has(t.id);
   const nextUp = state.queue[0];
@@ -1303,6 +1381,7 @@ function updateProgress() {
   if (ns && !ns.matches(":active")) { ns.value = Math.round(pct * 10); ns.style.setProperty("--p", pct + "%"); }
   const nc = $("#np-cur");
   if (nc) nc.textContent = fmt(state.position);
+  Viz.poke(); // the pulsing progress bar redraws even while paused
 }
 
 // Background colours follow the current song.
@@ -1881,7 +1960,8 @@ document.addEventListener("input", (e) => {
       clearTimeout(runSearch.timer);
       const q = el.value.trim();
       // wait until typing pauses, and skip 1-letter searches: Spotify limits how many we may do
-      if (q.length >= 2) runSearch.timer = setTimeout(() => runSearch(q), 600);
+      // wait until typing pauses, so "metallica" is one search, not five
+      if (q.length >= 2) runSearch.timer = setTimeout(() => runSearch(q), 750);
     }
     if (route().name !== "search") location.hash = "#/search"; else render();
   }

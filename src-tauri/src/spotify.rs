@@ -8,6 +8,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
+use crate::sp_limit;
+
 /// A song as the page knows it.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct UiTrack {
@@ -99,13 +101,27 @@ impl Api {
         Ok(Api { client, token })
     }
 
-    /// GET https://api.spotify.com/v1{path}. One retry after a 429 ("too many requests").
+    /// GET https://api.spotify.com/v1{path}.
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
+        self.get_with(path, &[]).await
+    }
+
+    /// GET with query parameters (encoded for you). Follows Spotify's shared
+    /// "slow down" clock (sp_limit.rs): a short wait is waited out once, a long one
+    /// is reported as "LIMIT:<seconds>" so the page can show a countdown.
+    pub async fn get_with<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, String> {
+        let short = Duration::from_secs(10);
         for attempt in 0..2 {
-            let r = self.client.get(format!("https://api.spotify.com/v1{path}")).bearer_auth(&self.token).send().await.map_err(|e| e.to_string())?;
-            if r.status().as_u16() == 429 && attempt == 0 {
-                let wait = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(2u64).min(10);
-                tokio::time::sleep(Duration::from_secs(wait)).await;
+            if let Some(wait) = sp_limit::wait_left() {
+                if wait > short || attempt > 0 {
+                    return Err(format!("LIMIT:{}", sp_limit::secs_left().max(1)));
+                }
+                tokio::time::sleep(wait).await;
+            }
+            sp_limit::record();
+            let r = self.client.get(format!("https://api.spotify.com/v1{path}")).query(query).bearer_auth(&self.token).send().await.map_err(|e| e.to_string())?;
+            if r.status().as_u16() == 429 {
+                sp_limit::hit(sp_limit::retry_after(r.headers()));
                 continue;
             }
             if !r.status().is_success() {
@@ -113,6 +129,58 @@ impl Api {
             }
             return r.json().await.map_err(|e| e.to_string());
         }
-        Err("Spotify: too many requests".into())
+        Err(format!("LIMIT:{}", sp_limit::secs_left().max(1)))
     }
+}
+
+// ---------- search (what you type in the search bar) ----------
+// Answers are remembered for half an hour, so typing the same thing again, going
+// back, or the page re-drawing never asks Spotify twice.
+
+const SEARCH_TTL: Duration = Duration::from_secs(30 * 60);
+const SEARCH_CACHE_MAX: usize = 300;
+
+struct Cached {
+    at: std::time::Instant,
+    answer: serde_json::Value,
+}
+
+fn search_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, Cached>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Cached>>> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// Songs and playlists for a search. Returns Spotify's answer as it is (the page
+/// already knows its shape). On Spotify's limit the error is "LIMIT:<seconds>".
+#[tauri::command]
+pub async fn spotify_search(app: AppHandle, q: String) -> Result<serde_json::Value, String> {
+    let q: String = q.trim().chars().take(240).collect(); // Spotify refuses queries over 250 characters
+    if q.is_empty() {
+        return Ok(serde_json::json!({}));
+    }
+    let key = q.to_lowercase();
+    {
+        let cache = search_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(c) = cache.get(&key).filter(|c| c.at.elapsed() < SEARCH_TTL) {
+            return Ok(c.answer.clone());
+        }
+    }
+    if sp_limit::wait_left().is_some() {
+        return Err(format!("LIMIT:{}", sp_limit::secs_left().max(1)));
+    }
+    let api = Api::new(&app).await?;
+    // Spotify allows at most 10 results per search for new developer apps.
+    let answer: serde_json::Value =
+        api.get_with("/search", &[("type", "track,playlist"), ("limit", "10"), ("market", "from_token"), ("q", q.as_str())]).await?;
+    let mut cache = search_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= SEARCH_CACHE_MAX {
+        cache.retain(|_, c| c.at.elapsed() < SEARCH_TTL);
+        if cache.len() >= SEARCH_CACHE_MAX {
+            if let Some(oldest) = cache.iter().min_by_key(|(_, c)| c.at).map(|(k, _)| k.clone()) {
+                cache.remove(&oldest);
+            }
+        }
+    }
+    cache.insert(key, Cached { at: std::time::Instant::now(), answer: answer.clone() });
+    Ok(answer)
 }

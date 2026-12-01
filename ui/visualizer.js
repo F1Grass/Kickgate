@@ -156,6 +156,44 @@
     ctx.globalAlpha = 1;
   }
 
+  // The progress bar itself pulses: a row of thin bars across the seek bar.
+  // Bars left of the play position are coloured (and glow on the beat), the rest
+  // are dim. Bars take their height from scattered bands, so every part of the bar
+  // moves instead of the bass always sitting on the left.
+  const GOLD = 0.6180339887;
+  function drawSeek(c, now) {
+    if (!c.clientWidth || !c.clientHeight) return; // hidden (e.g. compact layout)
+    const dpr = fit(c);
+    const ctx = c.getContext("2d");
+    const { width: w, height: h } = c;
+    ctx.clearRect(0, 0, w, h);
+    const input = c.parentElement && c.parentElement.querySelector("input[type=range]");
+    const p = input ? Math.max(0, Math.min(1, input.value / (+input.max || 1000))) : 0;
+    const bw = 2 * dpr, stepX = 4 * dpr;
+    const n = Math.max(12, Math.floor((w + stepX - bw) / stepX));
+    const offset = (w - (n - 1) * stepX - bw) / 2;
+    const px = p * w;
+    const [c1, c2, c3] = getPalette(now);
+    const played = new Path2D(), rest = new Path2D();
+    const minH = 3 * dpr;
+    for (let i = 0; i < n; i++) {
+      const v = Math.min(1, Math.pow(bandAt((i * GOLD) % 1), 0.8) * 0.92 + kick * 0.12);
+      const bh = Math.max(minH, v * h);
+      const x = offset + i * stepX;
+      const path = x + bw / 2 <= px ? played : rest;
+      path.roundRect ? path.roundRect(x, (h - bh) / 2, bw, bh, bw / 2) : path.rect(x, (h - bh) / 2, bw, bh);
+    }
+    ctx.fillStyle = "rgba(255,255,255,.2)";
+    ctx.fill(rest);
+    const g = ctx.createLinearGradient(0, 0, Math.max(px, 1), 0);
+    g.addColorStop(0, c1); g.addColorStop(0.5, c2); g.addColorStop(1, c3);
+    ctx.shadowColor = c1;
+    ctx.shadowBlur = (3 + kick * 10) * dpr; // glows on the beat
+    ctx.fillStyle = g;
+    ctx.fill(played);
+    ctx.shadowBlur = 0;
+  }
+
   // Big round visualizer for the full-screen view: a ring of rays around the
   // cover that breathes with the bass and slowly turns. Each ray leaves a faint
   // tip that sinks back slowly (cheap "trails": the canvas is cleared every frame,
@@ -170,9 +208,17 @@
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const ctx = c.getContext("2d");
     ctx.clearRect(0, 0, w, h);
-    const cx = w / 2, cy = h / 2;
+    let cx = w / 2, cy = h / 2;
     const m = Math.min(w, h);
-    const r0 = m * 0.2 * (1 + kick * 0.06);
+    let r0 = m * 0.2 * (1 + kick * 0.06);
+    // sit the ring right around the round cover, wherever the layout put it
+    const art = c.parentElement && c.parentElement.querySelector(".np-art");
+    if (art && art.offsetWidth) {
+      const a = art.getBoundingClientRect(), cr = c.getBoundingClientRect();
+      cx = (a.left + a.width / 2 - cr.left) * dpr;
+      cy = (a.top + a.height / 2 - cr.top) * dpr;
+      r0 = (Math.min(a.width, a.height) / 2 + 4) * dpr * (1 + kick * 0.05);
+    }
     const maxLen = m * 0.24;
     const [c1, c2, c3] = getPalette(now);
 
@@ -211,7 +257,7 @@
     ctx.globalAlpha = 1;
   }
 
-  let last = 0, restedAt = null;
+  let last = 0, restedAt = null, dirty = true; // dirty: draw once more even when resting
   function loop(now) {
     // with reduced motion, update about 8 times a second instead of 60
     // paused and already flat: nothing changes, so don't redraw 60 times a second
@@ -219,14 +265,15 @@
     if (resting && restedAt === null) restedAt = now;
     if (!resting) restedAt = null;
     const idle = resting && now - restedAt > 1500; // let the peak caps finish falling first
-    if (!idle && (!reduceMotion || now - last > 120)) {
+    if ((!idle || dirty) && (!reduceMotion || dirty || now - last > 120)) {
       last = now;
+      dirty = false;
       step(now);
       const full = [...canvases].some((c) => c.dataset.mode === "radial" && c.isConnected);
       for (const c of canvases) {
         if (!c.isConnected) { canvases.delete(c); continue; }
         if (full && c.dataset.mode !== "radial") continue;
-        c.dataset.mode === "radial" ? drawRadial(c, now) : drawBars(c, now);
+        c.dataset.mode === "radial" ? drawRadial(c, now) : c.dataset.mode === "seek" ? drawSeek(c, now) : drawBars(c, now);
       }
     }
     requestAnimationFrame(loop);
@@ -234,8 +281,9 @@
   requestAnimationFrame(loop);
 
   window.Viz = {
-    attach(canvas, mode = "bars") { if (canvas) { canvas.dataset.mode = mode; canvases.add(canvas); } },
-    setPlaying(p) { playing = p; },
+    attach(canvas, mode = "bars") { if (canvas) { canvas.dataset.mode = mode; canvases.add(canvas); dirty = true; } },
+    setPlaying(p) { playing = p; dirty = true; },
+    poke() { dirty = true; },
     setTrack(f) { if (f) features = { bpm: f.bpm || 120, energy: f.energy ?? 0.6 }; },
     // From Rust (src-tauri/src/viz.rs): { levels, mix, kickgate } or a plain levels array.
     feed(d) {
