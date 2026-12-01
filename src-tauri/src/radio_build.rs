@@ -9,6 +9,11 @@
 //!   5. Your most played artists get a small boost
 //!   6. Not enough? Fill up from your Liked Songs
 //!
+//! Style guard: every candidate is then compared with the style the radio
+//! started in (genres and similar artists from Deezer, energy from ReccoBeats,
+//! see kickgate-core/src/style.rs), so a Metallica radio stays rock/metal and
+//! never drifts into Beethoven, even after many top-ups.
+//!
 //! The page only sends what it already shows (the song, your playlists) and
 //! gets back the songs to play; all network calls and decisions happen here.
 
@@ -17,17 +22,19 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use futures_util::future::join;
+use futures_util::future::join3;
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::model::{Artist, Track};
-use kickgate_core::radio::{plan, Candidate, Signals};
+use kickgate_core::radio::{plan, score, Candidate, Signals};
+use kickgate_core::style::genres_gap;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
+use crate::features::{self, FeatureState};
 use crate::player::{self, PlayerState};
 use crate::spotify::{SpTrack, UiTrack};
 use crate::storage::Storage;
-use crate::{listenbrainz, BLOCKLIST};
+use crate::{listenbrainz, style_lookup, BLOCKLIST};
 
 #[derive(Deserialize)]
 pub struct UiPlaylist {
@@ -62,6 +69,10 @@ pub struct RadioResult {
 #[serde(rename_all = "camelCase")]
 pub struct RadioRequest {
     seed: UiTrack,
+    /// the song the radio first started from; top-ups keep its style so the
+    /// radio doesn't drift one step at a time
+    #[serde(default)]
+    anchor: Option<UiTrack>,
     #[serde(default)]
     playlists: Vec<UiPlaylist>,
     #[serde(default)]
@@ -161,7 +172,7 @@ impl Searcher {
 
 // ---------- ListenBrainz song -> Spotify song, remembered on this computer ----------
 
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut space = false;
     for c in s.to_lowercase().chars() {
@@ -285,8 +296,15 @@ fn split_artists(s: &str) -> &str {
 // ---------- the radio ----------
 
 #[tauri::command]
-pub async fn radio_build(app: AppHandle, player_state: State<'_, PlayerState>, storage: State<'_, Storage>, req: RadioRequest) -> Result<RadioResult, String> {
+pub async fn radio_build(
+    app: AppHandle,
+    player_state: State<'_, PlayerState>,
+    storage: State<'_, Storage>,
+    feature_state: State<'_, FeatureState>,
+    req: RadioRequest,
+) -> Result<RadioResult, String> {
     let seed = &req.seed;
+    let anchor = req.anchor.as_ref().filter(|a| a.id != seed.id && !a.artists.is_empty());
     let seed_ids: HashSet<&str> = seed.artists.iter().map(|a| a.id.as_str()).collect();
     let main = seed.artists.first().ok_or("This song has no artist")?.clone();
     let is_seed_artist = |artists: &[Artist]| artists.iter().any(|a| seed_ids.contains(a.id.as_str()));
@@ -332,7 +350,13 @@ pub async fn radio_build(app: AppHandle, player_state: State<'_, PlayerState>, s
             vec![]
         })
     };
-    let ((mut lb_songs, mut lb_via, no_token), spotify_songs) = join(lb, spotify).await;
+    // the style to stay in: the seed artist's genres and similar artists (Deezer)
+    let style = async {
+        let here = style_lookup::seed_style(&app, &main.name).await;
+        let Some(first) = anchor.and_then(|a| a.artists.first()) else { return (here, None) };
+        (here, Some(style_lookup::seed_style(&app, &first.name).await))
+    };
+    let ((mut lb_songs, mut lb_via, no_token), spotify_songs, (here_style, anchor_style)) = join3(lb, spotify, style).await;
     need_token |= no_token;
 
     // MusicBrainz style tags only when nothing else knows this artist
@@ -435,6 +459,55 @@ pub async fn radio_build(app: AppHandle, player_state: State<'_, PlayerState>, s
         }
     }
 
+    // style guard: how far is each candidate from the radio's style?
+    let (style_genres, related) = {
+        let mut related = here_style.related;
+        let genres = match anchor_style {
+            Some(a) => {
+                related.extend(a.related);
+                // the radio's first song sets the style; the song playing now
+                // adds its genres only if they are close to that
+                let mut g = if a.genres.is_empty() { here_style.genres.clone() } else { a.genres.clone() };
+                if !a.genres.is_empty() && genres_gap(&a.genres, &here_style.genres).is_some_and(|d| d <= 0.5) {
+                    g.extend(here_style.genres.iter().filter(|x| !a.genres.contains(x)));
+                }
+                g
+            }
+            None => here_style.genres,
+        };
+        (genres, related)
+    };
+    let is_related = |t: &UiTrack| t.artists.iter().any(|a| related.contains(&norm(&a.name)));
+    for (t, s) in cands.values_mut() {
+        s.style_related = is_related(t);
+    }
+    if !style_genres.is_empty() {
+        // look up the artists that matter most first; similar artists need no check
+        let mut order: Vec<(f32, &UiTrack)> = cands.values().filter(|(t, s)| !s.style_related && !is_seed_artist(&t.artists)).map(|(t, s)| (score(s), t)).collect();
+        order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let names: Vec<String> = order.iter().flat_map(|(_, t)| t.artists.iter().take(2).map(|a| a.name.clone())).collect();
+        let genres = style_lookup::genres_for(&app, names, 40, Duration::from_secs(6)).await;
+        for (t, s) in cands.values_mut() {
+            s.genre_gap = t.artists.iter().filter_map(|a| genres.get(&norm(&a.name))).filter_map(|g| genres_gap(&style_genres, g)).reduce(f32::min);
+        }
+    }
+    // energy: keep the mood close to the song playing now
+    let ids: Vec<String> = std::iter::once(seed.id.clone()).chain(anchor.map(|a| a.id.clone())).chain(cands.keys().cloned()).collect();
+    let energy = features::energies(&app, &feature_state, &ids).await;
+    if let Some(e0) = energy.get(&seed.id).or_else(|| anchor.and_then(|a| energy.get(&a.id))) {
+        for (id, (_, s)) in cands.iter_mut() {
+            s.energy_gap = energy.get(id).map(|e| (e - e0).abs());
+        }
+    }
+    let far = cands.values().filter(|(_, s)| s.too_far()).count();
+
+    eprintln!(
+        "[radio] style {:?}, {} similar artists, {} songs with known energy, {} too far from the style",
+        style_genres,
+        related.len(),
+        energy.len(),
+        far
+    );
     eprintln!(
         "[radio] \"{}\": ListenBrainz {} songs via {} ({} found on Spotify), Spotify radio {}, {} collaborators, {} of your playlists, {} searches, {} candidates",
         seed.name,

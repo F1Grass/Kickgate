@@ -14,7 +14,7 @@ use tauri::{AppHandle, State};
 
 use crate::spotify::{best_image, Api, SpImage, SpTrack, UiTrack};
 use crate::storage::{self, Storage};
-use crate::BLOCKLIST;
+use crate::{style_lookup, BLOCKLIST};
 
 #[derive(Serialize)]
 pub struct HomeArtist {
@@ -120,7 +120,31 @@ pub async fn home_load(app: AppHandle, storage: State<'_, Storage>, allowlist: V
     let mut filter = AiFilter::new(Blocklist::from_toml(BLOCKLIST).unwrap_or_default());
     filter.user_allowlist = allowlist.into_iter().collect();
     let recent: HashSet<String> = h.recent.iter().map(|t| t.id.clone()).collect();
-    let mixes = kickgate_core::home::mixes(&top, &core_pool, &recent, &filter, &storage.taste(), 6, 30);
+    // genres (from Deezer) keep each mix in its artist's style; only what is
+    // already known is used here, so the home page doesn't wait. The rest is
+    // looked up in the background for next time.
+    let mut genres: HashMap<String, Vec<u32>> = HashMap::new();
+    let mut unknown: Vec<String> = Vec::new();
+    let artists_by_weight = h.artists.iter().map(|a| (a.id.clone(), a.name.clone())).chain(pool.iter().flat_map(|t| t.artists.iter().take(2).map(|a| (a.id.clone(), a.name.clone()))));
+    let mut seen = HashSet::new();
+    for (id, name) in artists_by_weight {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        match style_lookup::known_genres(&app, &name) {
+            Some(g) => {
+                genres.insert(id, g);
+            }
+            None => unknown.push(name),
+        }
+    }
+    if !unknown.is_empty() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            style_lookup::genres_for(&app, unknown, 60, std::time::Duration::from_secs(30)).await;
+        });
+    }
+    let mixes = kickgate_core::home::mixes(&top, &core_pool, &recent, &genres, &filter, &storage.taste(), 6, 30);
     h.mixes = mixes
         .into_iter()
         .map(|m| HomeMix {
@@ -130,6 +154,7 @@ pub async fn home_load(app: AppHandle, storage: State<'_, Storage>, allowlist: V
         })
         .filter(|m| m.tracks.len() >= 4)
         .collect();
+    eprintln!("[home] genres known for {} artists", genres.len());
     eprintln!("[home] {} on repeat, {} recent, {} liked, {} artists, {} mixes", h.on_repeat.len(), h.recent.len(), liked.len(), h.artists.len(), h.mixes.len());
     Ok(h)
 }

@@ -7,6 +7,7 @@
 //! - [`recommend`] Kickgate's own recommendation algorithm (first version)
 //! - [`home`]      "Made for you" mixes for the home page
 //! - [`radio`]     "more songs like this one" from style signals
+//! - [`style`]     how far apart two songs are in genre and energy (keeps radio in style)
 //! - [`taste`]     what Kickgate learns from how you listen (finish, skip, like)
 //! - [`setup`]     first-run setup: checks the Spotify Client ID the user pastes
 //! - [`playback`]  the interface every audio backend must implement
@@ -20,4 +21,5 @@ pub mod playback;
 pub mod radio;
 pub mod recommend;
 pub mod setup;
+pub mod style;
 pub mod taste;

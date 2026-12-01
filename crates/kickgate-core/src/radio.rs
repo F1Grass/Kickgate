@@ -17,6 +17,12 @@
 //! - `shared_genres`: genres this artist shares with the seed artist
 //! - `collaborator`: this artist has made songs together with the seed artist
 //! - `same_artist`: a song by the seed artist itself (a little is nice, a lot is boring)
+//!
+//! Style guard (see [`crate::style`]): every candidate is also compared with the
+//! style the radio started in, so it doesn't wander off (Metallica -> Beethoven):
+//! - `style_related`: Deezer lists this artist as similar to the seed artist
+//! - `genre_gap`: how far this artist's genres are from the seed's (0 = same)
+//! - `energy_gap`: how far this song's energy is from the seed song's
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai_filter::AiFilter;
 use crate::model::Track;
+use crate::style;
 use crate::taste::Taste;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -45,6 +52,28 @@ pub struct Signals {
     pub collaborator: bool,
     #[serde(default)]
     pub same_artist: bool,
+    /// Deezer lists this artist as similar to the seed artist.
+    #[serde(default)]
+    pub style_related: bool,
+    /// 0 (same genre as the seed) ..= 1 (nothing in common); None = unknown.
+    #[serde(default)]
+    pub genre_gap: Option<f32>,
+    /// 0 (same energy as the seed song) ..= 1 (calm vs very loud); None = unknown.
+    #[serde(default)]
+    pub energy_gap: Option<f32>,
+}
+
+impl Signals {
+    /// True when no style source suggested this song: it is only here because
+    /// it sits in your library, which says nothing about its style.
+    pub fn weak(&self) -> bool {
+        self.lb_rank.is_none() && self.spotify_rank.is_none() && !self.collaborator && !self.same_artist && !self.style_related && self.shared_genres == 0
+    }
+
+    /// So far from the radio's style that it should not play at all.
+    pub fn too_far(&self) -> bool {
+        !self.style_related && !self.same_artist && self.genre_gap.is_some_and(|g| g >= style::TOO_FAR)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,7 +103,7 @@ pub fn score(s: &Signals) -> f32 {
     if s.same_artist {
         v += 1.0;
     }
-    v
+    v + style::penalty(s.genre_gap, s.energy_gap, s.style_related, s.weak())
 }
 
 /// Most songs by the seed artist allowed in one radio batch.
@@ -95,6 +124,14 @@ pub fn plan(
     limit: usize,
 ) -> Vec<String> {
     let mut seen = HashSet::new();
+    // leave out songs from a completely different style, unless that would
+    // leave the radio nearly empty (then they just go to the back)
+    let in_style = candidates.iter().filter(|c| !c.signals.too_far()).count();
+    let candidates: Vec<Candidate> = if in_style * 2 >= limit.min(candidates.len()) {
+        candidates.into_iter().filter(|c| !c.signals.too_far()).collect()
+    } else {
+        candidates
+    };
     let mut pool: Vec<(f32, Candidate)> = candidates
         .into_iter()
         .filter(|c| !exclude_ids.contains(&c.track.id))
@@ -244,5 +281,32 @@ mod tests {
         let exclude: HashSet<String> = ["seed".to_string()].into();
         let out = plan(list, &exclude, &filter(), &Taste::default(), None, |_| 0.0, 10);
         assert_eq!(out, vec!["a"]);
+    }
+
+    #[test]
+    fn metallica_radio_does_not_turn_into_beethoven() {
+        let list = vec![
+            // Spotify's radio suggests it at the top, but it is classical music
+            c("beethoven", "Moonlight Sonata", "b", Signals { spotify_rank: Some(0), genre_gap: Some(1.0), ..Default::default() }),
+            c("slayer", "Raining Blood", "s", Signals { spotify_rank: Some(6), genre_gap: Some(0.0), ..Default::default() }),
+            c("acdc", "Thunderstruck", "a", Signals { lb_rank: Some(12), genre_gap: Some(0.25), ..Default::default() }),
+            c("liked", "Some pop song", "p", Signals { top_artist: true, ..Default::default() }),
+            c("megadeth", "Symphony of Destruction", "m", Signals { style_related: true, ..Default::default() }),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), &Taste::default(), None, |_| 0.0, 4);
+        assert!(!out.contains(&"beethoven".to_string()), "{out:?}");
+        assert_eq!(&out[..2], ["slayer", "acdc"]);
+        assert_eq!(out.last().map(String::as_str), Some("liked"), "unknown library songs come last");
+    }
+
+    #[test]
+    fn far_songs_stay_when_nothing_else_is_left() {
+        let list = vec![
+            c("far1", "A", "a", Signals { spotify_rank: Some(0), genre_gap: Some(1.0), ..Default::default() }),
+            c("far2", "B", "b", Signals { spotify_rank: Some(1), genre_gap: Some(1.0), ..Default::default() }),
+            c("near", "C", "c", Signals { spotify_rank: Some(9), genre_gap: Some(0.0), ..Default::default() }),
+        ];
+        let out = plan(list, &HashSet::new(), &filter(), &Taste::default(), None, |_| 0.0, 10);
+        assert_eq!(out, vec!["near", "far1", "far2"]);
     }
 }

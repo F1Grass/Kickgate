@@ -10,6 +10,7 @@ mod radio_build;
 mod setup;
 mod spotify;
 mod storage;
+mod style_lookup;
 mod viz;
 
 use kickgate_core::ai_filter::{AiFilter, Blocklist};

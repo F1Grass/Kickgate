@@ -225,3 +225,49 @@ async fn deezer_bpm(client: &reqwest::Client, id: &str) -> Option<f32> {
     let r = client.get(format!("https://api.deezer.com/track/{id}")).send().await.ok()?;
     r.json::<Dz>().await.ok()?.bpm.filter(|b| *b > 30.0)
 }
+
+/// Energy (0 calm ..= 1 very energetic) of these songs, for keeping a radio's
+/// mood steady. Uses what is already remembered and asks only ReccoBeats
+/// (a few batched requests, not Spotify) about the rest. Songs whose energy
+/// is unknown are left out.
+pub async fn energies(app: &AppHandle, cache: &FeatureState, ids: &[String]) -> HashMap<String, f32> {
+    let mut cache = cache.lock().await;
+    if !cache.loaded {
+        cache.loaded = true;
+        if let Some(map) = std::fs::read_to_string(file(app)).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+            cache.map = map;
+        }
+    }
+    let todo: Vec<String> = ids
+        .iter()
+        .map(|id| spotify_id(id).to_string())
+        .filter(|id| valid_id(id) && !cache.map.contains_key(id))
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .take(120)
+        .collect();
+    if !todo.is_empty() {
+        if let Ok(client) = reqwest::Client::builder().user_agent(USER_AGENT).timeout(Duration::from_secs(10)).build() {
+            let found = reccobeats(&client, &todo).await;
+            let t = now();
+            // only remember real answers, so the DJ lookup can still try Deezer for the rest
+            for (id, f) in found {
+                cache.map.insert(id, Cached { features: Some(f), at: t, v: LOOKUP_VERSION });
+            }
+            if let Ok(json) = serde_json::to_string(&cache.map) {
+                let path = file(app);
+                let tmp = path.with_extension("tmp");
+                if std::fs::write(&tmp, json).is_ok() {
+                    let _ = std::fs::rename(tmp, path);
+                }
+            }
+        }
+    }
+    ids.iter()
+        .filter_map(|id| {
+            let f = cache.map.get(spotify_id(id))?.features?;
+            // tempo-only answers (from Deezer) carry a placeholder energy of 0.5
+            (f.key.is_some() || f.energy != 0.5).then(|| (id.clone(), f.energy))
+        })
+        .collect()
+}

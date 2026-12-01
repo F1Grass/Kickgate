@@ -1543,12 +1543,13 @@ function notForMix(id, scope) {
 // ListenBrainz, Spotify's radio and Spotify search, looks at your playlists and
 // what Kickgate learned about you, and sends back the songs to play.
 const slimForRust = (t) => ({ id: t.id, uri: t.uri || "", name: t.name, artists: t.artists, album: typeof t.album === "string" ? t.album : "", duration_ms: t.duration_ms || 0, coverUrl: t.coverUrl || null });
-async function buildRadio(seed, limit) {
+async function buildRadio(seed, limit, anchor = null) {
   if (!tauri) return { songs: [], sources: [], why: {} };
   const lists = (real.playlists || []).slice(0, 12);
   await Promise.race([Promise.all(lists.filter((p) => !p.loaded).map((p) => loadPlaylistTracks(p).catch(() => {}))), new Promise((r) => setTimeout(r, 5000))]);
   const req = {
     seed: slimForRust(seed),
+    anchor: anchor && anchor.uri ? slimForRust(anchor) : null,
     playlists: lists.filter((p) => p.loaded).map((p) => ({ tracks: p.tracks.map(slimForRust) })),
     liked: ((real.liked && real.liked.tracks) || []).slice(0, 500).map(slimForRust),
     topArtists: [...(real.topArtists || [])],
@@ -1603,13 +1604,14 @@ async function loadTaste() {
   if (!top && !recent && !loadTaste.warned) { loadTaste.warned = true; toast("For a better radio, reconnect the web player in Settings (new permission)"); }
 }
 
-// When the radio queue runs low, add more songs like the one playing now.
+// When the radio queue runs low, add more songs like the one playing now,
+// kept in the style of the song the radio started from (so it doesn't drift).
 async function topUpRadio() {
   const r = state.radio;
   if (!r || r.loading || state.queue.length > 3 || !state.current || !state.current.uri) return;
   r.loading = true;
   try {
-    const { songs, why } = await buildRadio(state.current, 15);
+    const { songs, why } = await buildRadio(state.current, 15, r.seed);
     Object.assign(real.why, why);
     if (state.radio === r) state.queue.push(...songs);
   } catch (e) { console.warn("[Kickgate] radio top-up:", e); }

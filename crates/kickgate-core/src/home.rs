@@ -6,6 +6,10 @@
 //! songs you played very recently pushed back, never more than two songs by
 //! the same artist in a row of picks, and AI songs never. Every mix gets a
 //! slightly different shuffle so they don't all look alike.
+//!
+//! Each mix also stays in its artist's style: when the genres are known (from
+//! Deezer, see [`crate::style`]), songs from far-away styles stay out of it, so
+//! a Metallica mix does not get your classical favourites.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,6 +17,7 @@ use serde::Serialize;
 
 use crate::ai_filter::AiFilter;
 use crate::model::Track;
+use crate::style;
 use crate::taste::Taste;
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -27,10 +32,13 @@ pub struct Mix {
 /// `top_artists`: your most played artist IDs, best first.
 /// `pool`: songs Kickgate may use (your top songs, then Liked Songs). Duplicates are fine.
 /// `recent`: track IDs played in the last days (they go to the back).
+/// `genres`: Deezer genres per artist ID, where known (may be empty).
+#[allow(clippy::too_many_arguments)]
 pub fn mixes(
     top_artists: &[String],
     pool: &[Track],
     recent: &HashSet<String>,
+    genres: &HashMap<String, Vec<u32>>,
     filter: &AiFilter,
     taste: &Taste,
     count: usize,
@@ -60,6 +68,10 @@ pub fn mixes(
         // artists who appear on the seed artist's songs (features) belong with it
         let friends: HashSet<&str> = own.iter().flat_map(|t| t.artists.iter().map(|a| a.id.as_str())).collect();
         let mix_no = out.len() as u64;
+        let seed_genres = genres.get(seed.as_str()).map(Vec::as_slice).unwrap_or_default();
+        let gap = |t: &Track| -> Option<f32> {
+            t.artists.iter().filter_map(|a| genres.get(&a.id)).filter_map(|g| style::genres_gap(seed_genres, g)).reduce(f32::min)
+        };
         let fit = |t: &Track| -> f32 {
             let mut s = 0.0;
             for a in &t.artists {
@@ -74,6 +86,10 @@ pub fn mixes(
                 s -= 1.2;
             }
             s -= 0.8 * *used.get(t.id.as_str()).unwrap_or(&0) as f32;
+            // other styles move back (close ones a little, far ones a lot)
+            if let Some(g) = gap(t) {
+                s -= 5.0 * g * g;
+            }
             // what Kickgate learned from you (finished, skipped, liked, listened together)
             s += 0.6 * taste.boost(t, Some(seed));
             s + jitter(mix_no, &t.id)
@@ -81,7 +97,12 @@ pub fn mixes(
 
         let mut own_sorted = own.clone();
         own_sorted.sort_by(|a, b| fit(b).total_cmp(&fit(a)));
-        let mut others: Vec<&Track> = songs.iter().copied().filter(|t| !by(t, seed)).collect();
+        // songs from a completely different style stay out of this mix
+        let mut others: Vec<&Track> = songs
+            .iter()
+            .copied()
+            .filter(|t| !by(t, seed) && (friends.iter().any(|f| by(t, f)) || gap(t).is_none_or(|g| g < style::TOO_FAR)))
+            .collect();
         others.sort_by(|a, b| fit(b).total_cmp(&fit(a)));
 
         // every third song is by the seed artist; at most two per other artist
@@ -145,7 +166,7 @@ mod tests {
             t("f1", &["f"]), t("x1", &["x"]), t("x2", &["x"]), t("x3", &["x"]), t("ai1", &["ai"]),
         ];
         let top = vec!["a".to_string(), "b".to_string(), "lonely".to_string()];
-        let m = mixes(&top, &pool, &HashSet::new(), &filter, &Taste::default(), 6, 8);
+        let m = mixes(&top, &pool, &HashSet::new(), &HashMap::new(), &filter, &Taste::default(), 6, 8);
         assert_eq!(m.len(), 2, "no mix for an artist with fewer than 2 songs");
         assert_eq!(m[0].artist_name, "A");
         assert!(m[0].tracks[0].starts_with('a'), "starts with the seed artist");
@@ -154,5 +175,28 @@ mod tests {
         // a featured artist's song ranks above an unrelated one
         let pos = |id: &str| m[0].tracks.iter().position(|x| x == id).unwrap_or(99);
         assert!(pos("f1") < pos("x1"));
+    }
+
+    #[test]
+    fn a_metal_mix_leaves_out_classical_favourites() {
+        let filter = AiFilter::new(Blocklist::default());
+        let pool = vec![
+            t("m1", &["metallica"]), t("m2", &["metallica"]), t("m3", &["metallica"]),
+            t("s1", &["slayer"]), t("s2", &["slayer"]),
+            t("b1", &["beethoven"]), t("b2", &["beethoven"]),
+            t("u1", &["unknown"]),
+        ];
+        let genres: HashMap<String, Vec<u32>> = [
+            ("metallica".to_string(), vec![style::genre::METAL]),
+            ("slayer".to_string(), vec![style::genre::METAL]),
+            ("beethoven".to_string(), vec![style::genre::CLASSICAL]),
+        ]
+        .into();
+        let top = vec!["metallica".to_string(), "beethoven".to_string()];
+        let m = mixes(&top, &pool, &HashSet::new(), &genres, &filter, &Taste::default(), 6, 8);
+        assert!(!m[0].tracks.iter().any(|id| id.starts_with('b')), "{:?}", m[0].tracks);
+        assert!(m[0].tracks.contains(&"s1".to_string()));
+        assert!(m[0].tracks.contains(&"u1".to_string()), "unknown style is allowed");
+        assert!(!m[1].tracks.iter().any(|id| id.starts_with('m') || id.starts_with('s')), "{:?}", m[1].tracks);
     }
 }
