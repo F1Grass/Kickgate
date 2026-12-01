@@ -174,8 +174,8 @@
 
   // The progress bar itself pulses: a row of thin bars across the seek bar.
   // Bars left of the play position are coloured (and glow on the beat), the rest
-  // are dim. The spectrum is mirrored from the middle (bass in the centre, treble
-  // towards both ends), so neighbouring bars move together like real music instead
+  // are dim. The spectrum is mirrored: bass at both outer ends, treble in the
+  // middle, so neighbouring bars move together like real music instead
   // of flickering at random, and the whole bar moves, not just the left side.
   // Each bar is smoothed on its own (fast up, slower down) to stop jitter.
   const seekSmooth = new WeakMap();
@@ -199,8 +199,8 @@
     if (!sm || sm.length !== n) { sm = new Float32Array(n); seekSmooth.set(c, sm); }
     for (let i = 0; i < n; i++) {
       const d = Math.abs((i / (n - 1)) * 2 - 1); // 0 in the middle, 1 at the ends
-      const b = d * 0.8; // skip the very top band, it is almost always silent
-      const t = Math.min(1, Math.pow(bandAt(b) * (1 + b * 0.9), 0.8) * 0.9 + kick * 0.1 * (1 - d));
+      const b = (1 - d) * 0.8; // bass at both ends, treble in the middle (skip the almost silent top band)
+      const t = Math.min(1, Math.pow(bandAt(b) * (1 + b * 0.9), 0.8) * 0.9 + kick * 0.1 * d);
       sm[i] += (t - sm[i]) * (t > sm[i] ? 0.55 : 0.18);
       const bh = Math.max(minH, sm[i] * h);
       const x = offset + i * stepX;
