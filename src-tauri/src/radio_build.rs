@@ -27,6 +27,7 @@ use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::model::{Artist, Track};
 use kickgate_core::radio::{plan, score, Candidate, Signals};
 use kickgate_core::style::genres_gap;
+use kickgate_core::why;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
@@ -55,6 +56,8 @@ pub struct Pick {
     cover_url: Option<String>,
     /// why it was picked (Kickgate learns which reasons work for you)
     signals: Signals,
+    /// "Why this?" in plain words (kickgate-core/src/why.rs)
+    why: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -110,14 +113,14 @@ fn search_state() -> &'static Mutex<SearchState> {
     S.get_or_init(|| Mutex::new(SearchState { cache: HashMap::new() }))
 }
 
-struct Searcher {
-    client: reqwest::Client,
-    token: Option<String>,
-    used: usize,
+pub(crate) struct Searcher {
+    pub(crate) client: reqwest::Client,
+    pub(crate) token: Option<String>,
+    pub(crate) used: usize,
 }
 
 impl Searcher {
-    async fn search(&mut self, q: &str) -> Vec<SpTrack> {
+    pub(crate) async fn search(&mut self, q: &str) -> Vec<SpTrack> {
         let q: String = q.chars().take(240).collect(); // Spotify refuses queries over 250 characters
         {
             let st = search_state().lock().unwrap();
@@ -210,17 +213,17 @@ fn strip_title(s: &str) -> String {
     norm(&s[..cut])
 }
 
-type Matches = HashMap<String, Option<SpTrackLite>>;
+pub(crate) type Matches = HashMap<String, Option<SpTrackLite>>;
 
 #[derive(Serialize, Deserialize, Clone)]
-struct SpTrackLite {
-    id: String,
-    uri: String,
-    name: String,
-    duration_ms: u32,
-    artists: Vec<Artist>,
-    album: String,
-    cover_url: Option<String>,
+pub(crate) struct SpTrackLite {
+    pub(crate) id: String,
+    pub(crate) uri: String,
+    pub(crate) name: String,
+    pub(crate) duration_ms: u32,
+    pub(crate) artists: Vec<Artist>,
+    pub(crate) album: String,
+    pub(crate) cover_url: Option<String>,
 }
 
 impl From<&SpTrack> for SpTrackLite {
@@ -234,11 +237,11 @@ fn matches_file(app: &AppHandle) -> PathBuf {
     app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("lb-matches.json")
 }
 
-fn load_matches(app: &AppHandle) -> Matches {
+pub(crate) fn load_matches(app: &AppHandle) -> Matches {
     std::fs::read_to_string(matches_file(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-fn save_matches(app: &AppHandle, m: &mut Matches) {
+pub(crate) fn save_matches(app: &AppHandle, m: &mut Matches) {
     if m.len() > 4000 {
         let extra: Vec<String> = m.keys().take(m.len() - 4000).cloned().collect();
         extra.iter().for_each(|k| {
@@ -254,7 +257,7 @@ fn save_matches(app: &AppHandle, m: &mut Matches) {
     }
 }
 
-async fn find_on_spotify(s: &mut Searcher, matches: &mut Matches, song: &listenbrainz::LbSong) -> Option<SpTrackLite> {
+pub(crate) async fn find_on_spotify(s: &mut Searcher, matches: &mut Matches, song: &listenbrainz::LbSong) -> Option<SpTrackLite> {
     let key = format!("{}|{}", norm(&song.artist), norm(&song.title));
     if let Some(hit) = matches.get(&key) {
         return hit.clone();
@@ -542,7 +545,10 @@ pub async fn radio_build(
     let songs = ids
         .into_iter()
         .filter_map(|id| cands.remove(&id))
-        .map(|(t, s)| Pick { id: t.id, uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, signals: s })
+        .map(|(t, s)| {
+            let why = why::radio_reasons(&s, &main.name, t.artists.first().map_or("", |a| a.name.as_str()));
+            Pick { id: t.id, uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, signals: s, why }
+        })
         .collect();
     let mut sources = Vec::new();
     if lb_found > 0 {

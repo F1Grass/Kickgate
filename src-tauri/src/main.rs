@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod features;
+mod flow_build;
+mod genres;
 mod home_load;
 mod listenbrainz;
 mod native;
@@ -13,6 +15,7 @@ mod spotify;
 mod storage;
 mod style_lookup;
 mod viz;
+mod world_radio;
 
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
 use kickgate_core::dj::{order_playlist, plan_transitions, Transition};
@@ -128,6 +131,12 @@ fn main() {
             radio_plan,
             radio_build::radio_build,
             home_load::home_load,
+            flow_build::flow_next,
+            genres::genre_list,
+            genres::song_genre,
+            world_radio::radio_stations,
+            world_radio::radio_countries,
+            world_radio::radio_click,
             listenbrainz::lb_radio,
             listenbrainz::mb_artist_tags,
             listenbrainz::lb_set_token,

@@ -924,6 +924,7 @@ const views = {
     const h = real.home;
     const songRow = (title, list, sub = "") => list && list.length ? `<div class="section">${sectionHead(title, sub)}<div class="songs-grid">${visible(list).slice(0, 15).map(songChip).join("")}</div></div>` : "";
     return head + `
+      ${Flow.homeCard()}
       <div class="quick">${quick.map(playlistTile).join("")}</div>
       <div class="shelves">
       ${h.state === "loading" ? `<div class="section">${sectionHead("Made for you")}<div class="cards">${Array.from({ length: 4 }, () => `<div class="card skeleton"><div class="art"><div class="cover"></div></div><div class="name">&nbsp;</div></div>`).join("")}</div></div>` : ""}
@@ -1175,11 +1176,12 @@ function renderStage() {
     <div class="stage-art"><div class="art-box">${t.coverUrl ? `<img class="art-glow" src="${esc(t.coverUrl)}" alt="" aria-hidden="true">` : ""}${coverFor(t)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div></div>
     <div class="stage-mini-art">${coverFor(t)}</div>
     <div class="stage-meta">
-      <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div></div>
+      <div class="t"><div class="tname">${esc(t.name)}</div><div class="tartist">${esc(artistNames(t))}</div>${Genre.tag(t)}</div>
       ${t.uri ? `<button class="icon-btn" data-action="add-to" data-id="${t.id}" title="Add to playlist" aria-label="Add to playlist">${icon("plus")}</button>` : ""}
       ${mixScope() && t.uri ? `<button class="icon-btn" data-action="not-for-mix" data-id="${t.id}" title="Not for this mix: skip it and never play it here again" aria-label="Not for this mix">${icon("ban")}</button>` : ""}
       <button class="icon-btn like ${liked ? "on" : ""}" data-action="like" data-id="${t.id}" aria-label="${liked ? "Unlike" : "Like"}">${icon(liked ? "heartFill" : "heart")}</button>
     </div>
+    ${Why.now(t)}
     <div class="scrub"><span id="t-cur">0:00</span><div class="seek-wrap ${state.viz ? "viz-on" : ""}">${state.viz ? `<canvas class="seek-viz" id="viz-stage" aria-hidden="true"></canvas>` : ""}<input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek"></div><span id="t-dur">${fmt(t.duration_ms)}</span></div>
     <div class="transport">
       <button class="icon-btn ${state.shuffle ? "on" : ""}" data-action="shuffle" aria-label="Shuffle" aria-pressed="${state.shuffle}">${icon("shuffle")}</button>
@@ -1199,7 +1201,7 @@ function renderStage() {
           <button class="icon-btn q-pop-only" data-action="q-pop" title="Close" aria-label="Close the queue">${icon("x")}</button></span></div>
       ${state.radio && state.radio.source ? `<div class="faint" style="font-size:11px;margin:-4px 0 6px">Picked by Kickgate from ${esc(state.radio.source)}</div>` : ""}
       <ol>${queue.length ? queue.map((q, i) => {
-        return `<li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div></div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
+        return `<li class="q-row" data-action="jump" data-index="${i}" ${editable ? 'draggable="true"' : ""}>${coverFor(q)}<div class="t"><div class="name">${esc(q.name)}</div><div class="sub">${esc(artistNames(q))}</div>${Why.line(q)}</div>${editable ? `<button class="icon-btn q-x" data-action="q-remove" data-index="${i}" title="Remove from the queue" aria-label="Remove ${esc(q.name)} from the queue">${icon("x")}</button>` : ""}${mixScope() ? `<button class="icon-btn q-ban" data-action="not-for-mix" data-id="${q.id}" title="Not for this mix" aria-label="Remove ${esc(q.name)} from this mix">${icon("ban")}</button>` : ""}</li>`;
       }).join("") : `<li class="faint" style="padding:8px;font-size:13px">Nothing queued. Play a playlist to fill this up.</li>`}</ol>
     </div>`;
   Viz.attach($("#viz-stage"), "seek");
@@ -1638,6 +1640,7 @@ async function buildRadio(seed, limit, anchor = null) {
     limit,
   };
   const res = await tauri.invoke("radio_build", { req });
+  res.songs.forEach((r) => Why.set(r.id, r.why)); // "Why this?" (kickgate-core/src/why.rs)
   if (res.need_token && !buildRadio.warned) { buildRadio.warned = true; toast("For better radio, add your free ListenBrainz token in Settings → Playback"); }
   const songs = res.songs.map((r) => ({
     id: r.id, uri: r.uri, name: r.name, artists: r.artists, album: r.album, duration_ms: r.duration_ms, coverUrl: r.cover_url,
@@ -1687,6 +1690,7 @@ async function loadTaste() {
 // kept in the style of the song the radio started from (so it doesn't drift).
 async function topUpRadio() {
   const r = state.radio;
+  if (r && r.flow) return Flow.topUp(); // Flow keeps its own mood and style (ui/flow.js)
   if (!r || r.loading || state.queue.length > 3 || !state.current || !state.current.uri) return;
   r.loading = true;
   try {
@@ -1719,8 +1723,9 @@ function next(auto = false) {
   if (state.context) { if (!auto) WebPlayer.nextTrack(); return; } // Spotify plays the playlist
   if (auto && state.repeat) { state.position = 0; if (state.current.uri) engine.play(state.current.uri); updateProgress(); return; }
   if (!state.queue.length) {
-    // Out of songs: keep going with songs like the last one (like a radio).
-    if (realSearch() && state.current.uri && !(state.radio && state.radio.loading)) {
+    // Out of songs: Flow fetches more of the same; anything else keeps going with songs like the last one (like a radio).
+    if (state.radio && state.radio.flow && !state.radio.loading) { const cur = state.current; Flow.topUp().then(() => { if (state.current === cur && state.queue.length) next(); }); }
+    else if (realSearch() && state.current.uri && !(state.radio && state.radio.loading)) {
       const seed = state.current;
       startRadio(seed).then(() => { if (state.current === seed && state.queue.length) next(); });
     }
@@ -1798,7 +1803,7 @@ function route() {
 }
 
 function renderNav(active) {
-  const items = [["home", "Home", "home"], ["search", "Search", "search"], ["library", "Library", "library"], ["dj", "DJ Mix", "disc"]];
+  const items = [["home", "Home", "home"], ["flow", "Flow", "flow"], ["search", "Search", "search"], ["library", "Library", "library"], ["radio", "Radio", "radio"], ["dj", "DJ Mix", "disc"]];
   $("#nav").innerHTML = items.map(([id, label, ic]) => `<a href="#/${id}" class="${id === active ? "active" : ""}" ${id === active ? 'aria-current="page"' : ""}>${icon(ic)}<span class="label">${label}</span></a>`).join("");
   document.querySelectorAll(".top-actions [data-route]").forEach((a) => a.classList.toggle("on", a.dataset.route === active));
   const blocked = real.blocklist.length;

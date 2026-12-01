@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https://*.scdn.co https://*.spotifycdn.com data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://sdk.scdn.co; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://api.spotify.com https://*.spotify.com wss://*.spotify.com https://*.scdn.co; frame-src https://sdk.scdn.co https://*.spotify.com; media-src 'self' blob: https://*.scdn.co https://*.spotify.com"
+      "csp": "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' https://sdk.scdn.co; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://api.spotify.com https://*.spotify.com wss://*.spotify.com https://*.scdn.co; frame-src https://sdk.scdn.co https://*.spotify.com; media-src 'self' blob: https:"
     }
   },
   "bundle": {
