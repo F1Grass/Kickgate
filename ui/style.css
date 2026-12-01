@@ -258,15 +258,29 @@ select option { background: #16171a; }
 .autodj { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line-strong); background: none; color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer; transition: .15s; }
 .autodj svg { width: 14px; height: 14px; }
 .autodj.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
-.stage-art { position: relative; }
+/* The cover takes what space is left: full width when the panel is tall, smaller
+   in a short window so the queue keeps room, and as big as fits (centred) when the
+   queue is folded away. It is always square: the smaller of the box's width and height. */
+.stage-art { position: relative; display: flex; align-items: center; justify-content: center; container-type: size;
+  flex: 0 1000 calc(var(--stage-w) - 34px); min-height: 96px; }
+.art-box { position: relative; z-index: 0; width: min(100cqw, 100cqh); aspect-ratio: 1; }
+.art-box .cover { width: 100%; height: 100%; border-radius: var(--r-md); box-shadow: 0 16px 40px rgba(0, 0, 0, .45); }
+/* soft glow of the cover's own colours behind it */
+.art-glow { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; border-radius: var(--r-md);
+  transform: translateY(6%) scale(.96); filter: blur(28px) saturate(1.6); opacity: .55; pointer-events: none; }
+body.no-blur .art-glow { display: none; }
 .full-btn { position: absolute; right: 10px; top: 10px; background: rgba(0,0,0,.45); opacity: 0; transition: opacity .2s; }
 .stage-art:hover .full-btn, .full-btn:focus-visible { opacity: 1; }
-.stage-art .cover { width: 100%; aspect-ratio: 1; border-radius: var(--r-md); box-shadow: 0 20px 50px rgba(0, 0, 0, .5); }
 .stage-meta { display: flex; align-items: center; gap: 8px; }
 .stage-meta .t { flex: 1; min-width: 0; }
 .stage-meta .tname { font-size: 18px; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage-meta .tartist { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .viz { width: 100%; height: 40px; display: block; }
+/* the progress bar that pulses with the music (ui/visualizer.js drawSeek) */
+.seek-wrap { position: relative; display: flex; align-items: center; min-width: 0; height: 12px; }
+.seek-wrap.viz-on { height: 26px; }
+.seek-viz { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+.seek-wrap.viz-on input[type=range], .seek-wrap.viz-on input[type=range]:hover { position: relative; height: 100%; background: transparent; }
 .scrub { display: grid; grid-template-columns: 38px 1fr 38px; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .scrub span:last-child { text-align: right; }
 .transport { display: flex; align-items: center; justify-content: space-between; }
@@ -274,7 +288,7 @@ select option { background: #16171a; }
 .play-main:hover { transform: scale(1.05); }
 .play-main svg { width: 20px; height: 20px; }
 .vol { display: grid; grid-template-columns: 20px 1fr; align-items: center; gap: 10px; color: var(--text-3); }
-.upnext { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 12px; }
+.upnext { flex: 1 1 180px; min-height: 110px; display: flex; flex-direction: column; border-top: 1px solid var(--line); padding-top: 12px; }
 .upnext-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
 .upnext-head b { font-size: 13px; }
 .upnext ol { list-style: none; margin: 0 -8px; padding: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
@@ -369,7 +383,9 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 .locked-empty p { max-width: 420px; margin: 0 0 6px; line-height: 1.5; font-size: 13px; }
 
 /* ---------- full-screen player ---------- */
-.np { position: fixed; inset: 0; z-index: 55; display: grid; grid-template-rows: auto 1fr auto; padding: 28px 48px 32px; gap: 16px;
+.np { position: fixed; inset: 0; z-index: 55; display: grid; grid-template-rows: auto 1fr auto; padding: 28px 48px 32px; gap: 16px; isolation: isolate; }
+/* the backdrop lives on its own layer so it can fade without fading the cover */
+.np::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background: radial-gradient(120% 90% at 20% 30%, color-mix(in srgb, var(--c1) 70%, #000) 0%, transparent 60%),
               radial-gradient(90% 80% at 85% 75%, color-mix(in srgb, var(--c2) 60%, #000) 0%, transparent 65%), #07070b;
   }
@@ -392,8 +408,11 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 .np-actions { display: flex; gap: 8px; margin-top: 20px; }
 /* ring mode: cover becomes a circle in the middle of the visualizer */
 .np[data-mode="ring"] .np-main { justify-content: center; flex-direction: column; text-align: center; gap: 0; }
-.np[data-mode="ring"] .np-art { width: 33vmin; }
-.np[data-mode="ring"] .np-art .cover { border-radius: 50%; }
+.np-art .cover img { position: absolute; inset: 0; }
+/* a perfect circle, always filled edge to edge: fixed square size, the picture
+   covers it and is clipped round (clip-path also clips a layer that's animating) */
+.np[data-mode="ring"] .np-art { width: min(36vmin, 44vh); height: min(36vmin, 44vh); aspect-ratio: auto; border-radius: 50%; box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 18px 60px rgba(0,0,0,.55); }
+.np[data-mode="ring"] .np-art .cover { border-radius: 50%; clip-path: circle(50% at 50% 50%); box-shadow: none; }
 .np[data-mode="ring"] .np-info { position: absolute; bottom: 0; left: 0; right: 0; }
 .np[data-mode="ring"] .np-title { font-size: 24px; }
 .np[data-mode="ring"] .np-artist { font-size: 15px; margin-top: 4px; }
@@ -435,14 +454,14 @@ body.player-bottom .stage-meta .tname { font-size: 14px; }
 body.player-bottom .stage .transport { grid-area: transport; justify-content: center; gap: 14px; }
 body.player-bottom .stage .play-main { width: 40px; height: 40px; }
 body.player-bottom .stage .scrub { grid-area: scrub; }
-body.player-bottom .stage .viz { grid-area: viz; height: 26px; }
-body.player-bottom .stage .vol { grid-area: vol; }
+body.player-bottom .stage .vol { grid-area: vol; align-self: center; }
+body.player-bottom .seek-wrap.viz-on { height: 22px; }
 body.player-bottom .full-btn-bar { display: grid; }
-body.player-bottom .stage { grid-template-areas: "art meta transport viz q dock" "art meta scrub vol q full"; }
+body.player-bottom .stage { grid-template-areas: "art meta transport vol q dock" "art meta scrub vol q full"; }
 .undock-btn { display: none; }
 body.player-bottom .undock-btn { display: grid; grid-area: dock; }
 body.player-bottom .full-btn-bar { grid-area: full; }
-@media (max-width: 1000px) { body.player-bottom .stage { display: flex; } body.player-bottom .stage .viz, body.player-bottom .full-btn-bar { display: none; } }
+@media (max-width: 1000px) { body.player-bottom .stage { display: flex; } body.player-bottom .full-btn-bar { display: none; } }
 
 /* ---------- home: Kickgate's picks ---------- */
 .card.skeleton { pointer-events: none; }
@@ -511,9 +530,15 @@ img, svg { -webkit-user-drag: none; }
 .q-tools .link { font-size: 12px; color: var(--text-3); background: none; border: 0; cursor: pointer; padding: 0 6px; }
 .q-tools .link:hover { color: var(--text); }
 .q-pop-only { display: none; }
-.stage.q-closed .upnext { flex: 0 0 auto; }
+.stage.q-closed .upnext { flex: 0 0 auto; min-height: 0; }
+.stage.q-closed .stage-art { flex: 1 1 0; }
+/* queue folded away: the player spreads out and its glow fills the extra room */
+.stage.q-closed { gap: 18px; }
+.stage.q-closed .art-glow { transform: translateY(4%) scale(1.12); opacity: .75; filter: blur(40px) saturate(1.7); }
+.stage.q-closed .stage-meta .tname { font-size: 21px; }
+.stage.q-closed .play-main { width: 58px; height: 58px; }
 .stage.q-closed .upnext ol, .stage.q-closed .upnext > .faint, .stage.q-closed .q-tools .link { display: none; }
-.stage.q-big .stage-art, .stage.q-big .viz-wrap { display: none; }
+.stage.q-big .stage-art { display: none; }
 .q-row img { pointer-events: none; -webkit-user-drag: none; }
 .q-row[draggable] { cursor: grab; }
 .q-row.dragging { opacity: .35; }
@@ -527,7 +552,11 @@ img, svg { -webkit-user-drag: none; }
 .queue-btn-bar { display: none; }
 body.player-bottom .queue-btn-bar { display: grid; grid-area: q; }
 body.player-bottom .stage.q-pop .upnext { display: flex; position: fixed; z-index: 40; right: 16px; bottom: 96px; width: min(380px, calc(100vw - 32px)); height: min(60vh, 560px);
-  padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: #15161a; box-shadow: 0 24px 60px rgba(0, 0, 0, .55); animation: q-pop .2s cubic-bezier(.2,.8,.2,1); }
+  padding: 14px 16px; border: 1px solid rgba(255, 255, 255, .12); border-radius: var(--r-md); box-shadow: 0 24px 60px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .06);
+  background: rgba(22, 23, 28, .42); -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%);
+  animation: q-pop .2s cubic-bezier(.2,.8,.2,1); }
+body.player-bottom .stage.q-pop .upnext .q-row:hover { background: rgba(255, 255, 255, .08); }
+body.no-blur.player-bottom .stage.q-pop .upnext { background: #15161a; -webkit-backdrop-filter: none; backdrop-filter: none; }
 @keyframes q-pop { from { opacity: 0; transform: translateY(10px); } }
 body.player-bottom .stage.q-pop .upnext ol { display: block; }
 body.player-bottom .q-pop-only { display: grid; }

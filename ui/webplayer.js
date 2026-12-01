@@ -96,30 +96,47 @@ const WebPlayer = (() => {
     return ready;
   }
 
+  // Spotify's "slow down" answer (429) counts for the whole app: after one, reading
+  // calls wait as long as Spotify asked instead of asking again and again
+  // (each extra ask makes the wait longer). Rust is told too (src-tauri/src/sp_limit.rs).
+  let pausedUntil = 0;
+  const limitLeft = () => Math.max(0, Math.ceil((pausedUntil - Date.now()) / 1000));
+  function noteLimit(secs, tellRust = true) {
+    const s = Math.min(600, Math.max(1, Math.round(secs) || 30));
+    pausedUntil = Math.max(pausedUntil, Date.now() + s * 1000);
+    if (tellRust && window.__TAURI__) window.__TAURI__.core.invoke("spotify_limit_hit", { secs: s }).catch(() => {});
+    return s;
+  }
+  async function failed(res) {
+    const err = new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    err.status = res.status;
+    if (res.status === 429) err.retryAfter = noteLimit(parseInt(res.headers.get("Retry-After"), 10) || 30);
+    return err;
+  }
+  function limited() {
+    const err = new Error("Spotify asked Kickgate to slow down for a moment");
+    err.status = 429;
+    err.retryAfter = limitLeft();
+    return err;
+  }
+
   async function api(method, path, body) {
     const res = await fetch("https://api.spotify.com/v1" + path, {
       method,
       headers: { Authorization: "Bearer " + (await getToken()), "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (!res.ok) {
-      const err = new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      err.status = res.status;
-      throw err;
-    }
+    if (!res.ok) throw await failed(res);
     const text = await res.text();
     try { return text ? JSON.parse(text) : null; } catch { return null; }
   }
 
   // GET from the Spotify Web API with the user's token, returns JSON.
   async function get(path) {
+    if (limitLeft()) throw limited();
     const url = path.startsWith("https://") ? path : "https://api.spotify.com/v1" + path;
     const res = await fetch(url, { headers: { Authorization: "Bearer " + (await getToken()) } });
-    if (!res.ok) {
-      const err = new Error(`Spotify said ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      err.status = res.status;
-      throw err;
-    }
+    if (!res.ok) throw await failed(res);
     return res.json();
   }
 
@@ -161,6 +178,8 @@ const WebPlayer = (() => {
     previousTrack: () => player.previousTrack(),
     resetToken() { token = null; },
     get,
+    limitLeft, // seconds Spotify still wants us to wait (0 = go ahead)
+    noteLimit,
     pause: () => player.pause(),
     resume: () => player.resume(),
     seek: (ms) => player.seek(ms),

@@ -8,6 +8,7 @@ mod native;
 mod player;
 mod radio_build;
 mod setup;
+mod sp_limit;
 mod spotify;
 mod storage;
 mod viz;
@@ -159,6 +160,8 @@ fn main() {
             storage::rec_forget,
             native::set_fullscreen,
             native::is_fullscreen,
+            spotify::spotify_search,
+            sp_limit::spotify_limit_hit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kickgate");

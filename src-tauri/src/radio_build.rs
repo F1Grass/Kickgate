@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures_util::future::join;
 use kickgate_core::ai_filter::{AiFilter, Blocklist};
@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::player::{self, PlayerState};
+use crate::sp_limit;
 use crate::spotify::{SpTrack, UiTrack};
 use crate::storage::Storage;
 use crate::{listenbrainz, BLOCKLIST};
@@ -83,18 +84,19 @@ fn default_limit() -> usize {
 }
 
 // ---------- Spotify search, with limits ----------
-// Spotify limits how many searches a personal app may do ("429 Too many requests"),
-// so answers are remembered and after a 429 searching pauses for a minute.
+// Spotify limits how many requests a personal app may do ("429 Too many requests"),
+// so answers are remembered, radio steps back when many requests were made lately
+// (your own searches come first), and after a 429 everything waits as long as
+// Spotify asked (one shared clock: sp_limit.rs).
 
 const MAX_SEARCHES_PER_RADIO: usize = 24;
 
 struct SearchState {
     cache: HashMap<String, Vec<SpTrack>>,
-    paused_until: Option<Instant>,
 }
 fn search_state() -> &'static Mutex<SearchState> {
     static S: OnceLock<Mutex<SearchState>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(SearchState { cache: HashMap::new(), paused_until: None }))
+    S.get_or_init(|| Mutex::new(SearchState { cache: HashMap::new() }))
 }
 
 struct Searcher {
@@ -111,15 +113,16 @@ impl Searcher {
             if let Some(hit) = st.cache.get(&q) {
                 return hit.clone();
             }
-            if st.paused_until.is_some_and(|t| Instant::now() < t) {
-                return vec![];
-            }
+        }
+        if !sp_limit::background_ok() {
+            return vec![];
         }
         let Some(token) = self.token.as_deref() else { return vec![] };
         if self.used >= MAX_SEARCHES_PER_RADIO {
             return vec![];
         }
         self.used += 1;
+        sp_limit::record();
         #[derive(Deserialize)]
         struct Resp {
             tracks: Option<Items>,
@@ -143,8 +146,7 @@ impl Searcher {
             }
         };
         if res.status().as_u16() == 429 {
-            search_state().lock().unwrap().paused_until = Some(Instant::now() + Duration::from_secs(60));
-            eprintln!("[radio] Spotify says too many searches, pausing searches for 1 minute");
+            sp_limit::hit(sp_limit::retry_after(res.headers()));
             return vec![];
         }
         let found: Vec<SpTrack> = match res.json::<Resp>().await {
@@ -261,7 +263,7 @@ async fn find_on_spotify(s: &mut Searcher, matches: &mut Matches, song: &listenb
     let t1: String = song.title.split(" / ").next().unwrap_or("").chars().take(100).collect();
     let a1: String = split_artists(&song.artist).chars().take(80).collect();
     let before = s.used;
-    let paused = search_state().lock().unwrap().paused_until.is_some_and(|t| Instant::now() < t);
+    let paused = !sp_limit::background_ok();
     let mut hit = None;
     for q in [format!("track:\"{t1}\" artist:\"{a1}\""), format!("{t1} {a1}")] {
         if let Some(t) = s.search(&q).await.iter().find(|t| fits(t)) {
