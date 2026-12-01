@@ -1,44 +1,54 @@
 # Roadmap
 
-## Phase 0: Foundation ✅ (in progress)
-- Rust workspace, Tauri 2 desktop shell, basic UI
-- Core logic with tests: Premium check, AI filter, DJ ordering, recommendation v0, playback interface
+What's done, what's next, and what's waiting on something outside this project.
+Plans change; this file is updated when they do.
 
-## Phase 1: Log in and play (Windows)
-- Spotify login (OAuth PKCE, user's own Client ID, token stored in Windows Credential Manager)
-- Premium check with `GET /v1/me`
-- Library, playlists, search, now-playing bar
-- librespot playback backend: login, Premium check, play, pause, seek, volume ✅ (first test version)
-- Library, playlists and search from Spotify (next)
+## Done: 0.1.0 BETA (Windows)
 
-## Phase 2: AI blocker ✅ (0.2.0)
-- Community blocklist (31 confirmed + 15 likely AI artists to start), refreshed from GitHub at every start; hides songs everywhere (search, playlists, queue, radio, mixes; Spotify playlists skip them)
-- Automatic check of each new artist you hear: release rate, catalogue size and age, presence on MusicBrainz, "AI" in the name ("Maybe AI" label, hidden in strict mode)
-- "Report as AI" button: hides the artist at once and opens a ready-filled GitHub issue
-- Hide a song or artist forever; per-user allowlist ("real artist") and strict mode
-- Also in 0.2.0: true shuffle (random, every song once) and listening stats any time
+- Spotify login with your own developer app, Premium check
+- Built-in player through Spotify's official Web Playback SDK (inside WebView2, which has Widevine)
+- Player on the side or at the bottom, fullscreen view, visualizer from the real speaker sound
+- Home with Kickgate's own mixes and picks, radio from any song or artist (ListenBrainz + your playlists)
+- Learning from your own plays, skips and likes, stored only on your computer
+- Search with history, playlists and Liked Songs with editing, editable queue
+- AI filter framework and community blocklist file
+- Windows installer built by GitHub Actions
 
-## Phase 3: Own recommendations
-Spotify removed its recommendations endpoint for new apps, so Kickgate builds its own:
-- Taste profile from the user's saved tracks, playlists and recently played
-- Candidate songs from similar-artist data on ListenBrainz / Last.fm (open APIs), then looked up on Spotify
-- Ranking v0 (in `recommend.rs`), later improved with listening feedback (skips, likes) stored locally
-- Note: Spotify's Developer Terms forbid training ML models on Spotify content, so learning uses only the user's own local interaction data and open third-party data
+## Next
 
-### 0.2.0: Flow, "Why this?", genres, worldwide radio
-- **Flow** (`kickgate-core/src/flow.rs`, `src-tauri/src/flow_build.rs`): one button, endless music. Moods (Any, Chill, Energy, Focus, Party, Discover) are judged from each song's energy and tempo, so there are no sliders. Style: your taste, a random style for the mood, or any genre (Kickgate's 400+ built-in genres plus MusicBrainz's full list of about 2000, searched in the picker). Songs come from ListenBrainz's style radio, Spotify search by genre and your Liked Songs.
-- **Why this?** (`kickgate-core/src/why.rs`): a short reason under every radio and Flow song, and all reasons under the song playing.
-- **Song genre** (`src-tauri/src/genres.rs`): MusicBrainz artist tags that are real genres, Deezer album genre as a fallback, cached per artist.
-- **Worldwide radio** (`src-tauri/src/world_radio.rs`, `ui/worldradio.js`): about 50,000 stations from Radio Browser, by name, country and style, with saved stations. Radio and Spotify never play at the same time.
+### AI blocker
+- Fill the community list. Every entry needs a public source (a creator's admission, a label
+  statement, a credible article). Artists who only use AI as a tool are not listed.
+- "Report as AI" button that hides the artist right away and opens a ready-filled GitHub issue.
+- Automatic check of new artists (release rate, catalogue size, MusicBrainz presence). Unconfirmed
+  artists are only hidden in strict mode.
 
-## Phase 4: DJ Mix
-- Tempo/key/energy for each song. Spotify no longer provides these to new apps, so: open databases first (e.g. AcousticBrainz archive, GetSongBPM), with librespot we can also analyse tempo and key locally from the audio while it plays (in memory only)
-- Ordering by Camelot key, BPM and energy curve (done in `dj.rs`)
-- Two-deck mixer on top of librespot: crossfades, tempo matching (time-stretch), beat alignment
+### Recommendations
+- Radio and mixes that stay in your style instead of jumping between genres.
+- More ways to start music without picking a song first.
 
-## Phase 5: Release
-- Windows installer (NSIS) built by GitHub Actions, GitHub Releases ✅ (0.1.0 BETA)
-- Auto-update, code signing
+### Native Rust interface
+The interface is currently HTML/CSS inside a web view. The goal of the project is a Rust app, so the
+interface will be rewritten in Rust once the features settle. A hidden web view stays for one job:
+playing Spotify. The Web Playback SDK is the only route Spotify allows that works for every account,
+and it runs only in a browser engine.
 
-## Later
-- Android (Tauri 2 mobile), TV, lossless when Spotify offers it to third parties
+## Postponed
+
+| What | Why it waits |
+|---|---|
+| Pure Rust playback (librespot) | Since November 2026 Spotify withholds audio keys from librespot for newer accounts (librespot issue #1649), so songs can't be decoded. No fix exists. librespot stays in the code as a fallback. |
+| Lossless | Spotify doesn't offer lossless to third-party apps or the Web Playback SDK. |
+| DJ Mix with overlap | Spotify's Developer Policy forbids apps from mixing, overlapping or segueing Spotify songs, even with other Spotify songs, and from combining them with other services' audio. Real mixing (crossfade, tempo matching) comes with your own local music files in **0.3.0**. For Spotify songs, Kickgate only chooses the order (tempo, key, energy). |
+| AI audio enhancer | Spotify audio is DRM-protected; an app has no access to the sound. Shelved. |
+| Android | Far future. Plan: control the installed Spotify app through Spotify's App Remote SDK (the Web Playback SDK doesn't work on phones) and reuse the Rust code with Tauri for Android. |
+| TV | After Android. |
+| Code signing | Costs money or a foundation sponsorship (SignPath Foundation is the likely route). See [CODE-SIGNING.md](CODE-SIGNING.md). |
+
+## Won't do
+
+- Free accounts: Spotify's player for apps requires Premium.
+- Downloading or saving audio.
+- Getting around DRM, ads or region locks.
+- Training machine-learning models on Spotify content (Spotify's Developer Terms forbid it). Learning
+  uses only your own local listening data and open third-party data.
