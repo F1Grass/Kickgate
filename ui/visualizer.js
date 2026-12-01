@@ -64,6 +64,24 @@
     }
   }
 
+  // With the real spectrum, find the beat from the bass: a jump above its recent
+  // average is a kick. (Before, `kick` only moved with the simulated spectrum, so
+  // the beat glow did nothing while real music played.)
+  let bassAvg = 0;
+  function beatFromLevels() {
+    let bass = 0;
+    for (let i = 0; i < 6; i++) bass += levels[i];
+    bass /= 6;
+    bassAvg += (bass - bassAvg) * 0.04;
+    if (bass > bassAvg * 1.15 && bass > 0.08) kick = Math.max(kick, Math.min(1, (bass - bassAvg) * 3.5));
+    kick *= 0.87;
+  }
+  function followReal() {
+    // jump up fast on a hit, fall back a little slower (looks like real meters)
+    for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
+    beatFromLevels();
+  }
+
   function step(now) {
     const fresh = real && now - realAt < 500;
     if (playing && fresh && kickPeak !== null) {
@@ -72,12 +90,10 @@
         for (let i = 0; i < BANDS; i++) levels[i] *= 0.85;
         kick *= 0.85;
       } else if (now - othersAt < 1500) fromKickgateLoudness(); // another app is clearly audible too
-      else for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
+      else followReal();
     } else if (playing) {
-      if (fresh) {
-        // jump up fast on a hit, fall back a little slower (looks like real meters)
-        for (let i = 0; i < BANDS; i++) { const t = real[i] || 0; levels[i] += (t - levels[i]) * (t > levels[i] ? 0.6 : 0.2); }
-      } else simulate(now);
+      if (fresh) followReal();
+      else simulate(now);
     } else {
       kick *= 0.9;
       for (let i = 0; i < BANDS; i++) levels[i] *= 0.9;
@@ -158,9 +174,11 @@
 
   // The progress bar itself pulses: a row of thin bars across the seek bar.
   // Bars left of the play position are coloured (and glow on the beat), the rest
-  // are dim. Bars take their height from scattered bands, so every part of the bar
-  // moves instead of the bass always sitting on the left.
-  const GOLD = 0.6180339887;
+  // are dim. The spectrum is mirrored from the middle (bass in the centre, treble
+  // towards both ends), so neighbouring bars move together like real music instead
+  // of flickering at random, and the whole bar moves, not just the left side.
+  // Each bar is smoothed on its own (fast up, slower down) to stop jitter.
+  const seekSmooth = new WeakMap();
   function drawSeek(c, now) {
     if (!c.clientWidth || !c.clientHeight) return; // hidden (e.g. compact layout)
     const dpr = fit(c);
@@ -168,7 +186,8 @@
     const { width: w, height: h } = c;
     ctx.clearRect(0, 0, w, h);
     const input = c.parentElement && c.parentElement.querySelector("input[type=range]");
-    const p = input ? Math.max(0, Math.min(1, input.value / (+input.max || 1000))) : 0;
+    // no seek bar (live radio): the whole row is coloured
+    const p = input ? Math.max(0, Math.min(1, input.value / (+input.max || 1000))) : 1;
     const bw = 2 * dpr, stepX = 4 * dpr;
     const n = Math.max(12, Math.floor((w + stepX - bw) / stepX));
     const offset = (w - (n - 1) * stepX - bw) / 2;
@@ -176,9 +195,14 @@
     const [c1, c2, c3] = getPalette(now);
     const played = new Path2D(), rest = new Path2D();
     const minH = 3 * dpr;
+    let sm = seekSmooth.get(c);
+    if (!sm || sm.length !== n) { sm = new Float32Array(n); seekSmooth.set(c, sm); }
     for (let i = 0; i < n; i++) {
-      const v = Math.min(1, Math.pow(bandAt((i * GOLD) % 1), 0.8) * 0.92 + kick * 0.12);
-      const bh = Math.max(minH, v * h);
+      const d = Math.abs((i / (n - 1)) * 2 - 1); // 0 in the middle, 1 at the ends
+      const b = d * 0.8; // skip the very top band, it is almost always silent
+      const t = Math.min(1, Math.pow(bandAt(b) * (1 + b * 0.9), 0.8) * 0.9 + kick * 0.1 * (1 - d));
+      sm[i] += (t - sm[i]) * (t > sm[i] ? 0.55 : 0.18);
+      const bh = Math.max(minH, sm[i] * h);
       const x = offset + i * stepX;
       const path = x + bw / 2 <= px ? played : rest;
       path.roundRect ? path.roundRect(x, (h - bh) / 2, bw, bh, bw / 2) : path.rect(x, (h - bh) / 2, bw, bh);

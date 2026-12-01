@@ -1650,7 +1650,8 @@ function syncPlayer() {
   clearTimeout(syncPlayer.save); syncPlayer.save = setTimeout(saveSession, 1500);
   document.body.classList.toggle("playing", state.playing);
   document.body.classList.toggle("player-bottom", state.playerPos === "bottom");
-  Viz.setPlaying(state.playing && state.viz);
+  const radioOn = typeof WorldRadio !== "undefined" && WorldRadio.playing; // ui/worldradio.js
+  Viz.setPlaying((state.playing || radioOn) && state.viz);
   if (state.current) Viz.setTrack(state.current.features);
   applyTint();
   renderStage();

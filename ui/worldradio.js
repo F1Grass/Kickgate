@@ -164,8 +164,59 @@ const WorldRadio = {
 
 views.radio = () => WorldRadio.view();
 
-WorldRadio.audio.addEventListener("playing", () => { WorldRadio.buffering = false; WorldRadio.drawLive(); });
-WorldRadio.audio.addEventListener("waiting", () => { WorldRadio.buffering = true; WorldRadio.drawLive(); });
+// While a station is on, the player shows the station (logo, name, country and
+// style, LIVE) with the same pulsing visualizer as songs, instead of the paused
+// Spotify song. When the radio stops, the normal player comes back.
+WorldRadio.cover = function (st, cls = "") {
+  return `<div class="cover radio-cover ${cls}">${st.favicon ? `<img src="${esc(st.favicon)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}<span>${esc((st.name[0] || "?").toUpperCase())}</span></div>`;
+};
+WorldRadio.stageHtml = function () {
+  const st = this.station;
+  const sub = [st.country, ...(st.tags || []).slice(0, 3)].filter(Boolean).join(" · ");
+  const status = this.playing ? (this.buffering ? "Tuning in…" : "Live radio") : "Radio paused";
+  return `
+    <div class="stage-top">
+      <div class="eyebrow">${status} · <span style="color:var(--accent)">Worldwide radio</span></div>
+      <span class="stage-top-actions"><button class="icon-btn dock-btn" data-action="player-pos" data-id="bottom" title="Move the player to the bottom" aria-label="Move the player to the bottom">${icon("dock")}</button></span>
+    </div>
+    <div class="stage-art"><div class="art-box">${st.favicon ? `<img class="art-glow" src="${esc(st.favicon)}" alt="" aria-hidden="true" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}${this.cover(st)}</div></div>
+    <div class="stage-mini-art">${this.cover(st)}</div>
+    <div class="stage-meta">
+      <div class="t"><div class="tname">${esc(st.name)}</div><div class="tartist">${esc(sub || "Internet radio")}</div></div>
+      <button class="icon-btn ${this.isFav(st.id) ? "on" : ""}" data-action="wr-fav" data-id="${esc(st.id)}" title="${this.isFav(st.id) ? "Remove from your stations" : "Save to your stations"}" aria-label="Save station">${icon(this.isFav(st.id) ? "starFill" : "star")}</button>
+    </div>
+    <div class="scrub"><span class="live-tag ${this.playing && !this.buffering ? "" : "off"}">LIVE</span><div class="seek-wrap ${state.viz ? "viz-on" : ""}">${state.viz ? `<canvas class="seek-viz" id="viz-stage" aria-hidden="true"></canvas>` : `<div class="radio-line"></div>`}</div><span></span></div>
+    <div class="transport">
+      <span></span>
+      <button class="icon-btn keep" data-action="wr-stop" title="Stop the radio" aria-label="Stop the radio">${icon("x")}</button>
+      <button class="play-main" data-action="wr-toggle" id="btn-play" aria-label="${this.playing ? "Pause radio" : "Play radio"}">${icon(this.playing ? "pause" : "play")}</button>
+      <a class="icon-btn keep" href="#/radio" title="More stations" aria-label="More stations">${icon("radio")}</a>
+      <span></span>
+    </div>
+    <button class="icon-btn undock-btn" data-action="player-pos" data-id="side" title="Open the player panel" aria-label="Open the player panel">${icon("undock")}</button>
+    <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>`;
+};
+WorldRadio.syncStage = function () {
+  Viz.setPlaying(this.playing && state.viz);
+  renderStage();
+};
+{
+  const normalStage = renderStage;
+  renderStage = function () {
+    if (!WorldRadio.station) return normalStage();
+    const st = $("#stage");
+    st.classList.remove("is-empty", "q-big", "q-pop");
+    st.classList.add("q-closed");
+    st.innerHTML = WorldRadio.stageHtml();
+    Viz.attach($("#viz-stage"), "seek");
+  };
+  // the radio's own draw() also refreshes the player
+  const draw = WorldRadio.draw;
+  WorldRadio.draw = function () { draw.call(this); this.syncStage(); };
+}
+
+WorldRadio.audio.addEventListener("playing", () => { WorldRadio.buffering = false; WorldRadio.drawLive(); WorldRadio.syncStage(); });
+WorldRadio.audio.addEventListener("waiting", () => { WorldRadio.buffering = true; WorldRadio.drawLive(); WorldRadio.syncStage(); });
 WorldRadio.audio.addEventListener("error", () => {
   const st = WorldRadio.station;
   if (st && WorldRadio.audio.getAttribute("src")) { WorldRadio.stop(); toast(`“${st.name}” stopped sending sound. Try another station`); }

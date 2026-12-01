@@ -123,3 +123,10 @@ body.player-bottom .why-now { display: none; }
   .live-pill .t .live-tag { font-size: 9.5px; }
 }
 @media (max-width: 1280px) { .tabs a span.label { display: none; } }
+
+/* ---------- the player while a radio station plays (ui/worldradio.js) ---------- */
+.radio-cover { position: relative; display: grid; place-items: center; overflow: hidden; background: var(--surface-3); font-weight: 800; color: var(--text-2); font-size: clamp(16px, 18cqw, 64px); }
+.radio-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.stage-mini-art .radio-cover { font-size: 18px; }
+.stage .scrub .live-tag.off { background: var(--surface-3); color: var(--text-3); }
+.radio-line { width: 100%; height: 3px; border-radius: 2px; background: var(--coral); opacity: .6; }
