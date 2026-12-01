@@ -24,6 +24,12 @@ Spotify removed its recommendations endpoint for new apps, so Kickgate builds it
 - Ranking v0 (in `recommend.rs`), later improved with listening feedback (skips, likes) stored locally
 - Note: Spotify's Developer Terms forbid training ML models on Spotify content, so learning uses only the user's own local interaction data and open third-party data
 
+### 0.2.0: Flow, "Why this?", genres, worldwide radio
+- **Flow** (`kickgate-core/src/flow.rs`, `src-tauri/src/flow_build.rs`): one button, endless music. Moods (Any, Chill, Energy, Focus, Party, Discover) are judged from each song's energy and tempo, so there are no sliders. Style: your taste, a random style for the mood, or any genre (Kickgate's 400+ built-in genres plus MusicBrainz's full list of about 2000, searched in the picker). Songs come from ListenBrainz's style radio, Spotify search by genre and your Liked Songs.
+- **Why this?** (`kickgate-core/src/why.rs`): a short reason under every radio and Flow song, and all reasons under the song playing.
+- **Song genre** (`src-tauri/src/genres.rs`): MusicBrainz artist tags that are real genres, Deezer album genre as a fallback, cached per artist.
+- **Worldwide radio** (`src-tauri/src/world_radio.rs`, `ui/worldradio.js`): about 50,000 stations from Radio Browser, by name, country and style, with saved stations. Radio and Spotify never play at the same time.
+
 ## Phase 4: DJ Mix
 - Tempo/key/energy for each song. Spotify no longer provides these to new apps, so: open databases first (e.g. AcousticBrainz archive, GetSongBPM), with librespot we can also analyse tempo and key locally from the audio while it plays (in memory only)
 - Ordering by Camelot key, BPM and energy curve (done in `dj.rs`)

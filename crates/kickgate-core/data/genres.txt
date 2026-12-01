@@ -1,0 +1,419 @@
+# Built-in genre list for Flow's style picker. One genre per line, lower case.
+# On first use Kickgate also downloads MusicBrainz's full list (about 2000 genres)
+# and adds it to these. Names follow MusicBrainz / ListenBrainz tags, so Flow can
+# ask ListenBrainz for songs in any of them.
+pop
+dance-pop
+synth-pop
+electropop
+indie pop
+dream pop
+art pop
+chamber pop
+bedroom pop
+hyperpop
+k-pop
+j-pop
+c-pop
+city pop
+europop
+teen pop
+power pop
+sophisti-pop
+baroque pop
+jangle pop
+noise pop
+twee pop
+bubblegum pop
+latin pop
+turbo-folk
+chalga
+pop-folk
+manele
+rock
+alternative rock
+indie rock
+classic rock
+hard rock
+soft rock
+garage rock
+garage rock revival
+psychedelic rock
+progressive rock
+art rock
+glam rock
+punk rock
+pop punk
+post-punk
+post-punk revival
+new wave
+cold wave
+darkwave
+gothic rock
+shoegaze
+noise rock
+math rock
+post-rock
+space rock
+stoner rock
+desert rock
+blues rock
+southern rock
+folk rock
+country rock
+surf rock
+rockabilly
+britpop
+grunge
+post-grunge
+emo
+midwest emo
+screamo
+krautrock
+heartland rock
+yacht rock
+arena rock
+slowcore
+sadcore
+lo-fi indie
+metal
+heavy metal
+thrash metal
+death metal
+melodic death metal
+technical death metal
+black metal
+atmospheric black metal
+blackgaze
+doom metal
+sludge metal
+stoner metal
+power metal
+symphonic metal
+folk metal
+viking metal
+progressive metal
+djent
+metalcore
+deathcore
+mathcore
+nu metal
+alternative metal
+industrial metal
+groove metal
+speed metal
+gothic metal
+post-metal
+drone metal
+grindcore
+hardcore punk
+crust punk
+d-beat
+melodic hardcore
+post-hardcore
+ska punk
+skate punk
+street punk
+oi
+hip hop
+rap
+boom bap
+east coast hip hop
+west coast hip hop
+southern hip hop
+gangsta rap
+conscious hip hop
+alternative hip hop
+abstract hip hop
+jazz rap
+trap
+drill
+uk drill
+grime
+cloud rap
+emo rap
+phonk
+drift phonk
+memphis rap
+crunk
+hyphy
+g-funk
+horrorcore
+lo-fi hip hop
+instrumental hip hop
+turntablism
+trip hop
+r&b
+contemporary r&b
+alternative r&b
+neo soul
+soul
+northern soul
+motown
+funk
+p-funk
+disco
+nu-disco
+italo-disco
+boogie
+quiet storm
+new jack swing
+gospel
+doo-wop
+blues
+delta blues
+chicago blues
+electric blues
+jazz
+bebop
+hard bop
+cool jazz
+modal jazz
+free jazz
+avant-garde jazz
+jazz fusion
+smooth jazz
+acid jazz
+nu jazz
+latin jazz
+bossa nova
+swing
+big band
+vocal jazz
+gypsy jazz
+spiritual jazz
+ethio-jazz
+dixieland
+electronic
+house
+deep house
+tech house
+progressive house
+electro house
+future house
+tropical house
+afro house
+acid house
+chicago house
+french house
+disco house
+lo-fi house
+microhouse
+minimal techno
+techno
+detroit techno
+acid techno
+industrial techno
+hard techno
+dub techno
+melodic techno
+trance
+progressive trance
+uplifting trance
+psytrance
+goa trance
+hard trance
+eurodance
+eurobeat
+hi-nrg
+italo dance
+drum and bass
+liquid funk
+neurofunk
+jump-up
+jungle
+breakbeat
+big beat
+breakcore
+uk garage
+2-step
+speed garage
+future garage
+dubstep
+brostep
+riddim
+future bass
+trap edm
+moombahton
+hardstyle
+hardcore techno
+gabber
+happy hardcore
+frenchcore
+electro
+electroclash
+synthwave
+retrowave
+darksynth
+outrun
+vaporwave
+chillwave
+witch house
+idm
+glitch
+glitch hop
+ambient
+dark ambient
+drone
+space ambient
+ambient techno
+downtempo
+chillout
+chillstep
+lounge
+nu-soul
+electronica
+folktronica
+indietronica
+industrial
+ebm
+new beat
+footwork
+juke
+ballroom house
+jersey club
+baltimore club
+amapiano
+gqom
+kuduro
+afrobeats
+afrobeat
+afroswing
+highlife
+juju
+soukous
+mbalax
+reggae
+roots reggae
+dub
+dancehall
+ska
+rocksteady
+lovers rock
+reggaeton
+latin trap
+dembow
+cumbia
+salsa
+bachata
+merengue
+tango
+samba
+mpb
+forro
+funk carioca
+brazilian funk
+sertanejo
+axe
+vallenato
+banda
+norteno
+corridos tumbados
+mariachi
+flamenco
+fado
+rebetiko
+laika
+arabesque
+rai
+dabke
+klezmer
+balkan brass
+gypsy punk
+celtic
+celtic punk
+irish folk
+nordic folk
+russian folk
+bulgarian folk
+greek folk
+turkish folk
+bhangra
+bollywood
+filmi
+indian classical
+carnatic
+hindustani
+qawwali
+ghazal
+sufi
+gamelan
+enka
+anime
+vocaloid
+j-rock
+visual kei
+k-indie
+c-rock
+mandopop
+cantopop
+thai pop
+opm
+dangdut
+folk
+indie folk
+contemporary folk
+freak folk
+anti-folk
+psychedelic folk
+neofolk
+chamber folk
+americana
+singer-songwriter
+country
+alt-country
+outlaw country
+bluegrass
+country pop
+bro-country
+honky tonk
+western swing
+cajun
+zydeco
+classical
+baroque
+romantic
+contemporary classical
+minimalism
+modern classical
+neoclassical
+opera
+choral
+chamber music
+symphony
+piano
+string quartet
+early music
+film score
+soundtrack
+video game music
+chiptune
+musical theatre
+cabaret
+chanson
+schlager
+easy listening
+exotica
+new age
+meditation
+sleep
+spoken word
+comedy
+children's music
+christmas
+worship
+christian rock
+experimental
+avant-garde
+noise
+musique concrete
+sound art
+field recordings
+lowercase
+plunderphonics
+hauntology
+dungeon synth
+medieval
+sea shanty
+polka
+march

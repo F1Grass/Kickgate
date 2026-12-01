@@ -8,12 +8,15 @@
 //! - [`home`]      "Made for you" mixes for the home page
 //! - [`radio`]     "more songs like this one" from style signals
 //! - [`taste`]     what Kickgate learns from how you listen (finish, skip, like)
+//! - [`flow`]      Flow: endless music for a mood and style, with "Why this?" reasons
+//! - [`why`]       "Why this?": short reasons under recommended songs
 //! - [`setup`]     first-run setup: checks the Spotify Client ID the user pastes
 //! - [`playback`]  the interface every audio backend must implement
 
 pub mod account;
 pub mod ai_filter;
 pub mod dj;
+pub mod flow;
 pub mod home;
 pub mod model;
 pub mod playback;
@@ -21,3 +24,4 @@ pub mod radio;
 pub mod recommend;
 pub mod setup;
 pub mod taste;
+pub mod why;

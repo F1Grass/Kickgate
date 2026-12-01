@@ -44,14 +44,14 @@ pub type FeatureState = Mutex<FeatureCache>;
 /// if known, its ISRC.
 #[derive(Deserialize)]
 pub struct SongRef {
-    id: String,
+    pub(crate) id: String,
     #[serde(default)]
-    isrc: Option<String>,
+    pub(crate) isrc: Option<String>,
     /// title and main artist, to find the song on Deezer when there is no ISRC
     #[serde(default)]
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     #[serde(default)]
-    artist: Option<String>,
+    pub(crate) artist: Option<String>,
 }
 
 fn file(app: &AppHandle) -> PathBuf {
@@ -74,10 +74,16 @@ fn valid_id(id: &str) -> bool {
 /// keyed by the ID as given.
 #[tauri::command]
 pub async fn track_features(app: AppHandle, cache: State<'_, FeatureState>, songs: Vec<SongRef>) -> Result<HashMap<String, AudioFeatures>, String> {
+    lookup(&app, &cache, songs, 150).await
+}
+
+/// Like [`track_features`], but asks Deezer about at most `deezer_max` songs
+/// ReccoBeats doesn't know (Deezer is slow: one song at a time). Flow uses 0.
+pub(crate) async fn lookup(app: &AppHandle, cache: &FeatureState, songs: Vec<SongRef>, deezer_max: usize) -> Result<HashMap<String, AudioFeatures>, String> {
     let mut cache = cache.lock().await;
     if !cache.loaded {
         cache.loaded = true;
-        if let Some(map) = std::fs::read_to_string(file(&app)).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+        if let Some(map) = std::fs::read_to_string(file(app)).ok().and_then(|s| serde_json::from_str(&s).ok()) {
             cache.map = map;
         }
     }
@@ -96,7 +102,7 @@ pub async fn track_features(app: AppHandle, cache: State<'_, FeatureState>, song
         let mut found = reccobeats(&client, &todo.iter().map(|s| spotify_id(&s.id).to_string()).collect::<Vec<_>>()).await;
         // tempo only, from Deezer, for songs ReccoBeats doesn't know
         let from_rb = found.len();
-        let missing: Vec<&&SongRef> = todo.iter().filter(|s| !found.contains_key(spotify_id(&s.id))).take(150).collect();
+        let missing: Vec<&&SongRef> = todo.iter().filter(|s| !found.contains_key(spotify_id(&s.id))).take(deezer_max).collect();
         let mut from_dz = 0;
         for s in missing {
             let isrc = s.isrc.as_deref().filter(|i| i.len() == 12 && i.chars().all(|c| c.is_ascii_alphanumeric()));
@@ -132,7 +138,7 @@ pub async fn track_features(app: AppHandle, cache: State<'_, FeatureState>, song
         }
         eprintln!("[features] looked up {} songs, {} unknown", todo.len(), errors);
         if let Ok(json) = serde_json::to_string(&cache.map) {
-            let path = file(&app);
+            let path = file(app);
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
