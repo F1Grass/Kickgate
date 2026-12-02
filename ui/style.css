@@ -1,6 +1,6 @@
 /* Kickgate design tokens. One accent colour, neutral surfaces, 4px spacing grid. */
 :root {
-  /* warm dark paper, one red accent, serif headings (Source Serif 4, bundled in ui/fonts) */
+  /* warm dark paper, one teal accent, serif headings (Source Serif 4, bundled in ui/fonts) */
   --bg: #16130f;
   --side: #1c1814;
   --surface: #1f1b16;
@@ -11,11 +11,14 @@
   --text: #ece5d8;
   --text-2: #a89d8f;
   --text-3: #756c60;
-  --accent: #e2533a;
+  --accent: #3fae9a;
   --accent-ink: #16130f;
-  --accent-soft: rgba(226, 83, 58, .13);
+  --accent-soft: rgba(63, 174, 154, .14);
+  --viz-1: #3fae9a;
+  --viz-2: #8fd3c3;
+  --viz-3: #ece5d8;
   --good: #8fbf7a;
-  --coral: #e2533a;
+  --coral: #d8574a;
   --amber: #d9a441;
   --r-sm: 4px;
   --r-md: 4px;
@@ -118,7 +121,7 @@ h1 { font-family: var(--serif); font-size: 36px; font-weight: 700; letter-spacin
 .btn:hover { background: var(--surface-3); }
 .btn:active { transform: translateY(1px); }
 .btn.primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
-.btn.primary:hover { background: #ee6a52; }
+.btn.primary:hover { filter: brightness(1.1); }
 .btn:disabled { opacity: .4; pointer-events: none; }
 .btn svg { width: 16px; height: 16px; }
 .icon-btn { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r-sm); border: 0; background: none; color: var(--text-2); cursor: pointer; transition: color .15s, background .15s; }
@@ -458,7 +461,7 @@ input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bord
 .card.mix .art { overflow: hidden; border-radius: 3px; }
 .mix-label { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 12px 10px; font-family: var(--serif); font-weight: 700; font-size: 19px; letter-spacing: -.02em; line-height: 1.1;
   background: linear-gradient(transparent, rgba(0,0,0,.75)); pointer-events: none; display: grid; }
-.mix-label small { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #f0b9a8; }
+.mix-label small { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #9fe0d2; }
 .songs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 28px; }
 .song-chip { display: flex; align-items: center; gap: 12px; padding: 6px 4px; border-bottom: 1px solid #221d18; cursor: pointer; min-width: 0; }
 .song-chip:hover { background: var(--surface); }

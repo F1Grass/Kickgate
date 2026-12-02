@@ -107,7 +107,7 @@
     return dpr;
   }
 
-  // Colours: the cover colours from the background (--c1..--c3), made brighter,
+  // Colours: the cover colours (--c1..--c3, made brighter) when the cover tint is on,
   // read again every second so they follow the song.
   let palette = ["#c6f45d", "#ff6bb5", "#4df0c4"], paletteAt = 0;
   function bright(v, fallback) {
@@ -118,8 +118,10 @@
     if (now - paletteAt > 1000) {
       paletteAt = now;
       const css = getComputedStyle(document.documentElement);
-      const acc = css.getPropertyValue("--accent").trim() || "#c6f45d";
-      palette = ["--c1", "--c2", "--c3"].map((k, i) => bright(document.documentElement.style.getPropertyValue(k), [acc, "#ff6bb5", "#4df0c4"][i]));
+      // "Light tint from the cover" on: the cover's colours. Off: the app's own (--viz-1..3 in style.css).
+      const app = [1, 2, 3].map((i) => css.getPropertyValue("--viz-" + i).trim() || "#e8e2d6");
+      const tint = document.body.classList.contains("tinted");
+      palette = ["--c1", "--c2", "--c3"].map((k, i) => (tint ? bright(document.documentElement.style.getPropertyValue(k), app[i]) : app[i]));
     }
     return palette;
   }
