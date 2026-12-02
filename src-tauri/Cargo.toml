@@ -10,22 +10,13 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 kickgate-core = { path = "../crates/kickgate-core" }
+kickgate-backend = { path = "../crates/kickgate-backend" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["sync", "time"] }
-futures-util = "0.3"
-# opens the Spotify dashboard in the browser from the setup wizard (already used by librespot)
-open = "5"
-# Spotify playback. Default features are off so no Spotify Connect discovery
-# (mDNS) is included; rustls avoids needing OpenSSL on Windows.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
-librespot = { version = "0.8.0", default-features = false, features = ["rodio-backend", "rustls-tls-webpki-roots"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
-# Listens to the speakers (Windows loopback) so the visualizer follows the real sound.
 [target.'cfg(windows)'.dependencies]
-cpal = "0.16"
 # turns off WebView2's browser features (src/native.rs); same versions Tauri already uses
 webview2-com = "0.39"
 windows-core = "0.62"
-windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Diagnostics_ToolHelp"] }

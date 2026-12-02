@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/kickgate-core", "src-tauri"]
+members = ["crates/kickgate-core", "crates/kickgate-backend", "crates/kickgate-app", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

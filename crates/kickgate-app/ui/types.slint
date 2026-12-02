@@ -1,0 +1,60 @@
+// Data the Rust side hands to the screens.
+
+export struct Song {
+    id: string,
+    title: string,
+    artists: string,
+    album: string,
+    duration: string,
+    // real cover once downloaded; until then a coloured tile with a letter
+    cover: image,
+    has-cover: bool,
+    tint: color,
+    initial: string,
+    liked: bool,
+    // "Why this?" in a few words (Flow, radio)
+    why: string,
+}
+
+export struct PlaylistItem {
+    id: string,
+    name: string,
+    count: int,
+    cover: image,
+    has-cover: bool,
+    tint: color,
+    initial: string,
+}
+
+export struct MixCard {
+    id: string,
+    title: string,
+    subtitle: string,
+    covers: [image],
+    tints: [color],
+    initials: [string],
+}
+
+export struct Choice {
+    id: string,
+    label: string,
+}
+
+export enum Page { home, flow, search, radio, stats, dj, playlist, settings }
+
+export struct NowPlaying {
+    has-song: bool,
+    title: string,
+    artists: string,
+    album: string,
+    source: string,
+    cover: image,
+    has-cover: bool,
+    tint: color,
+    initial: string,
+    liked: bool,
+    why: string,
+    playing: bool,
+    position-ms: int,
+    duration-ms: int,
+}

@@ -1,0 +1,249 @@
+// Small building blocks used on every screen.
+
+import { Theme } from "theme.slint";
+import { Choice } from "types.slint";
+
+export component Icon inherits Image {
+    in property <string> name;
+    width: 18px;
+    height: 18px;
+    colorize: Theme.text;
+    image-fit: contain;
+    source: name == "home" ? @image-url("icons/home.svg")
+        : name == "search" ? @image-url("icons/search.svg")
+        : name == "library" ? @image-url("icons/library.svg")
+        : name == "play" ? @image-url("icons/play.svg")
+        : name == "pause" ? @image-url("icons/pause.svg")
+        : name == "next" ? @image-url("icons/next.svg")
+        : name == "prev" ? @image-url("icons/prev.svg")
+        : name == "shuffle" ? @image-url("icons/shuffle.svg")
+        : name == "repeat" ? @image-url("icons/repeat.svg")
+        : name == "heart" ? @image-url("icons/heart.svg")
+        : name == "heartFill" ? @image-url("icons/heartFill.svg")
+        : name == "shield" ? @image-url("icons/shield.svg")
+        : name == "volume" ? @image-url("icons/volume.svg")
+        : name == "sliders" ? @image-url("icons/sliders.svg")
+        : name == "chevron" ? @image-url("icons/chevron.svg")
+        : name == "plus" ? @image-url("icons/plus.svg")
+        : name == "x" ? @image-url("icons/x.svg")
+        : name == "more" ? @image-url("icons/more.svg")
+        : name == "panel" ? @image-url("icons/panel.svg")
+        : name == "expand" ? @image-url("icons/expand.svg")
+        : name == "queue" ? @image-url("icons/queue.svg")
+        : name == "check" ? @image-url("icons/check.svg")
+        : name == "chart" ? @image-url("icons/chart.svg")
+        : name == "disc" ? @image-url("icons/disc.svg")
+        : name == "blend" ? @image-url("icons/blend.svg")
+        : @image-url("icons/disc.svg");
+}
+
+// A round-cornered button that only shows an icon (tooltip text in `label`).
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <length> size: 32px;
+    in property <length> icon-size: 18px;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: Theme.radius;
+    background: touch.has-hover && enabled ? Theme.surface-2 : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    Icon {
+        name: icon;
+        width: icon-size;
+        height: icon-size;
+        colorize: !enabled ? Theme.text-3 : active ? Theme.accent : touch.has-hover ? Theme.text : Theme.text-2;
+    }
+    touch := TouchArea {
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { if (enabled) { root.clicked(); } }
+    }
+}
+
+// Teal button for the main action of a screen.
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    callback clicked;
+    height: 36px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? Theme.accent.darker(0.15) : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+    accessible-role: button;
+    accessible-label: text;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 18px;
+        spacing: 10px;
+        alignment: center;
+        if icon != "": Icon {
+            y: (parent.height - self.height) / 2;
+            name: icon;
+            width: 14px;
+            height: 14px;
+            colorize: Theme.accent-ink;
+        }
+        Text {
+            text: root.text;
+            color: Theme.accent-ink;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Plain outlined button ("Clear", "Retry"...).
+export component GhostButton inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 30px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+    background: touch.has-hover ? Theme.surface-2 : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text { text: root.text; color: Theme.text-2; vertical-alignment: center; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Album cover, or a coloured tile with the first letter until the real one is downloaded.
+export component Cover inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-source;
+    in property <color> tint: Theme.surface-3;
+    in property <string> initial;
+    border-radius: 3px;
+    clip: true;
+    background: tint;
+    if !has-source: Text {
+        x: parent.width * 0.1;
+        y: parent.height - self.height - parent.height * 0.02;
+        text: initial;
+        font-family: Theme.serif;
+        font-weight: 700;
+        font-size: max(10px, parent.height * 0.42);
+        // dark letter on light tiles, light letter on dark ones
+        color: (tint.red * 0.3 + tint.green * 0.59 + tint.blue * 0.11) > 150 ? #16130f : #ece5d8;
+    }
+    if has-source: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: cover;
+    }
+}
+
+// Heading of a section with a quiet note on the right.
+export component SectionHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> note;
+    height: 32px;
+    Text {
+        text: title;
+        font-family: Theme.serif;
+        font-weight: 700;
+        font-size: 21px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Rectangle { horizontal-stretch: 1; }
+    Text {
+        text: note;
+        color: Theme.text-2;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+}
+
+// "Mood  Any mood ⌄": a small labelled picker; the list opens below it.
+export component Dropdown inherits Rectangle {
+    in property <string> label;
+    in property <[Choice]> choices;
+    in property <string> current-id;
+    // shown on the button (the Rust side sets it with the choice)
+    in property <string> current-label;
+    callback picked(string);
+    height: 36px;
+    min-width: 150px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+    background: Theme.surface;
+    accessible-role: combobox;
+    accessible-label: label;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 12px;
+        Text { text: label; color: Theme.text-2; vertical-alignment: center; }
+        value := Text {
+            text: root.current-label;
+            color: Theme.text;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Icon { y: (parent.height - self.height) / 2; name: "chevron"; width: 16px; height: 16px; colorize: Theme.text-2; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: max(root.width, 200px);
+        Rectangle {
+            background: Theme.surface-2;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.line-strong;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: #00000088;
+            VerticalLayout {
+                padding: 4px;
+                for c in choices: Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius;
+                    background: row.has-hover ? Theme.surface-3 : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        Text {
+                            text: c.label;
+                            color: c.id == root.current-id ? Theme.accent : Theme.text;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if c.id == root.current-id: Icon { y: (parent.height - self.height) / 2; name: "check"; width: 14px; height: 14px; colorize: Theme.accent; }
+                    }
+                    row := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.picked(c.id); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Thin line between parts of a page.
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
