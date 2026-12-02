@@ -859,16 +859,16 @@ impl App {
 
     /// Downloads covers that the screens asked for and don't have yet.
     fn fetch_covers(&mut self) {
-        for url in self.covers.take_missing() {
+        for (url, size) in self.covers.take_missing() {
             let client = self.http.clone();
             self.ctx.spawn(async move {
-                let res = covers::download(client, url.clone()).await;
+                let res = covers::download(client, url.clone(), size).await;
                 later(move |app| match res {
                     Ok(px) => {
-                        app.covers.insert(url, px);
+                        app.covers.insert(&url, size, px);
                         app.covers_dirty = true;
                     }
-                    Err(_) => app.covers.failed(&url),
+                    Err(_) => app.covers.failed(&url, size),
                 });
             });
         }

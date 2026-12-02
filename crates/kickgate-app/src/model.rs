@@ -71,7 +71,10 @@ pub fn song(t: &UiTrack, covers: &mut Covers, liked: bool, why: &str) -> Song {
 
 pub fn now_playing(t: Option<&UiTrack>, covers: &mut Covers, source: &str, liked: bool, why: &str, playing: bool, position_ms: u32) -> NowPlaying {
     let Some(t) = t else { return NowPlaying::default() };
-    let (img, has) = cover(covers, t.cover_url.as_deref());
+    let (img, has) = match t.cover_url.as_deref().and_then(|u| covers.get_big(u)) {
+        Some(img) => (img, true),
+        None => (Image::default(), false),
+    };
     NowPlaying {
         has_song: true,
         title: t.name.clone().into(),
