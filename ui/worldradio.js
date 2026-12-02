@@ -144,23 +144,8 @@ const WorldRadio = {
       <div class="section">${sectionHead(title)}<div id="wr-results">${this.resultsHtml()}</div></div>`;
   },
 
-  // the "live" pill in the top bar, visible on every page while radio plays
-  drawLive() {
-    let pill = document.getElementById("live-radio");
-    if (!this.station) { if (pill) pill.remove(); return; }
-    if (!pill) {
-      pill = document.createElement("div");
-      pill.id = "live-radio";
-      pill.className = "live-pill";
-      const actions = document.querySelector(".top-actions");
-      if (actions) actions.prepend(pill); else document.body.append(pill);
-    }
-    const st = this.station;
-    pill.classList.toggle("paused", !this.playing);
-    pill.innerHTML = `<button class="icon-btn" data-action="wr-toggle" aria-label="${this.playing ? "Pause radio" : "Play radio"}">${icon(this.playing ? "pause" : "play")}</button>
-      <a href="#/radio" class="t" title="${esc(st.name)}"><span class="live-tag">${this.buffering && this.playing ? "…" : "LIVE"}</span>${esc(st.name)}</a>
-      <button class="icon-btn" data-action="wr-stop" title="Stop the radio" aria-label="Stop the radio">${icon("x")}</button>`;
-  },
+  // the player bar always shows the station now, so there is no separate "live" pill
+  drawLive() {},
 };
 
 views.radio = () => WorldRadio.view();
@@ -176,29 +161,43 @@ WorldRadio.stageHtml = function () {
   const sub = [st.country, ...(st.tags || []).slice(0, 3)].filter(Boolean).join(" · ");
   const status = this.playing ? (this.buffering ? "Tuning in…" : "Live radio") : "Radio paused";
   return `
-    <div class="stage-top">
-      <div class="eyebrow">${status} · <span style="color:var(--accent)">Worldwide radio</span></div>
-      <span class="stage-top-actions"><button class="icon-btn dock-btn" data-action="player-pos" data-id="bottom" title="Move the player to the bottom" aria-label="Move the player to the bottom">${icon("dock")}</button></span>
-    </div>
-    <div class="stage-art"><div class="art-box">${st.favicon ? `<img class="art-glow" src="${esc(st.favicon)}" alt="" aria-hidden="true" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}${this.cover(st)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div></div>
-    <div class="stage-mini-art">${this.cover(st)}</div>
+    <div class="stage-art"><div class="art-box">${this.cover(st)}<button class="icon-btn full-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button></div></div>
     <div class="stage-meta">
-      <div class="t"><div class="tname">${esc(st.name)}</div><div class="tartist">${esc(sub || "Internet radio")}</div></div>
-      <button class="icon-btn ${this.isFav(st.id) ? "on" : ""}" data-action="wr-fav" data-id="${esc(st.id)}" title="${this.isFav(st.id) ? "Remove from your stations" : "Save to your stations"}" aria-label="Save station">${icon(this.isFav(st.id) ? "starFill" : "star")}</button>
+      <div class="stage-from">${status} · Worldwide radio</div>
+      <div class="tname">${esc(st.name)}</div>
+      <div class="tartist">${esc(sub || "Internet radio")}</div>
+      <div class="stage-actions">
+        <button class="icon-btn ${this.isFav(st.id) ? "on" : ""}" data-action="wr-fav" data-id="${esc(st.id)}" title="${this.isFav(st.id) ? "Remove from your stations" : "Save to your stations"}" aria-label="Save station">${icon(this.isFav(st.id) ? "starFill" : "star")}</button>
+        <a class="icon-btn" href="#/radio" title="More stations" aria-label="More stations">${icon("radio")}</a>
+      </div>
     </div>
-    <div class="scrub"><span class="live-tag ${this.playing && !this.buffering ? "" : "off"}">LIVE</span><div class="seek-wrap ${state.viz ? "viz-on" : ""}">${state.viz ? `<canvas class="seek-viz" id="viz-stage" aria-hidden="true"></canvas>` : `<div class="radio-line"></div>`}</div><span></span></div>
-    <div class="transport">
-      <button class="icon-btn" data-action="wr-stop" title="Stop the radio" aria-label="Stop the radio">${icon("x")}</button>
-      <button class="icon-btn keep" data-action="wr-prev" title="Previous station" aria-label="Previous station">${icon("prev")}</button>
-      <button class="play-main" data-action="wr-toggle" id="btn-play" aria-label="${this.playing ? "Pause radio" : "Play radio"}">${icon(this.playing ? "pause" : "play")}</button>
-      <button class="icon-btn keep" data-action="wr-next" title="Next station" aria-label="Next station">${icon("next")}</button>
-      <a class="icon-btn" href="#/radio" title="More stations" aria-label="More stations">${icon("radio")}</a>
-    </div>
-    <button class="icon-btn undock-btn" data-action="player-pos" data-id="side" title="Open the player panel" aria-label="Open the player panel">${icon("undock")}</button>
-    <button class="icon-btn full-btn-bar" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button>
-    <button class="icon-btn queue-btn-bar ${state.queuePop ? "on" : ""}" data-action="q-pop" title="Next stations" aria-label="Next stations" aria-pressed="${state.queuePop}">${icon("queue")}</button>
-    <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
     ${this.upNextHtml()}`;
+};
+WorldRadio.barHtml = function () {
+  const st = this.station;
+  const sub = [st.country, ...(st.tags || []).slice(0, 3)].filter(Boolean).join(" · ");
+  const panel = state.playerPos !== "bottom";
+  return `
+    <div class="bar-song">
+      <div class="stage-mini-art">${this.cover(st)}</div>
+      <div class="t"><div class="tname">${esc(st.name)}</div><div class="tartist">${esc(sub || "Internet radio")}</div></div>
+    </div>
+    <div class="bar-mid">
+      <div class="transport">
+        <button class="icon-btn" data-action="wr-stop" title="Stop the radio" aria-label="Stop the radio">${icon("x")}</button>
+        <button class="icon-btn keep" data-action="wr-prev" title="Previous station" aria-label="Previous station">${icon("prev")}</button>
+        <button class="play-main" data-action="wr-toggle" id="btn-play" aria-label="${this.playing ? "Pause radio" : "Play radio"}">${icon(this.playing ? "pause" : "play")}</button>
+        <button class="icon-btn keep" data-action="wr-next" title="Next station" aria-label="Next station">${icon("next")}</button>
+        <span class="icon-btn" aria-hidden="true"></span>
+      </div>
+      <div class="scrub"><span class="live-tag ${this.playing && !this.buffering ? "" : "off"}">LIVE</span><div class="seek-wrap ${state.viz ? "viz-on" : ""}">${state.viz ? `<canvas class="seek-viz" id="viz-stage" aria-hidden="true"></canvas>` : `<div class="radio-line"></div>`}</div><span></span></div>
+    </div>
+    <div class="bar-end">
+      ${panel ? "" : `<button class="icon-btn ${state.queuePop ? "on" : ""}" data-action="q-pop" title="Next stations" aria-label="Next stations" aria-pressed="${state.queuePop}">${icon("queue")}</button>`}
+      <button class="icon-btn ${panel ? "on" : ""}" data-action="player-pos" data-id="${panel ? "bottom" : "side"}" title="${panel ? "Hide the panel on the right" : "Show the panel on the right"}" aria-label="Panel on the right" aria-pressed="${panel}">${icon("panel")}</button>
+      <button class="icon-btn" data-action="np-open" title="Full screen (F)" aria-label="Full screen">${icon("expand")}</button>
+      <div class="vol">${icon("volume")}<input type="range" id="volume" min="0" max="100" value="${state.volume}" aria-label="Volume" style="--p:${state.volume}%"></div>
+    </div>`;
 };
 // Full screen for the radio: the station logo in the middle (with the ring
 // visualizer around it in "Visualizer" mode), name, country and style, LIVE.
@@ -314,6 +313,8 @@ WorldRadio.syncStage = function () {
     st.classList.toggle("q-closed", state.queueView === "closed");
     st.classList.toggle("q-pop", state.queuePop);
     st.innerHTML = WorldRadio.stageHtml();
+    document.body.classList.remove("no-song");
+    $("#bar").innerHTML = WorldRadio.barHtml();
     Viz.attach($("#viz-stage"), "seek");
     renderFull();
   };

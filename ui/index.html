@@ -8,31 +8,28 @@
   <link rel="stylesheet" href="flow.css">
 </head>
 <body>
-  <!-- Soft moving colour field. Its colours follow the song that is playing. -->
-  <div class="aurora" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
+  <!-- A light wash of the cover's colours behind the page (Settings > Appearance, off by default). -->
+  <div class="tint" aria-hidden="true"></div>
 
-  <header class="topbar">
-    <a class="brand" href="#/home" aria-label="Kickgate home">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--accent)"/><path d="M11 8v16M11 16l9-8M14 13.5 21 24" stroke="var(--accent-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
-      <span>Kickgate</span>
-    </a>
-    <nav id="nav" class="tabs" aria-label="Main"></nav>
+  <aside class="sidebar">
+    <a class="brand" href="#/home" aria-label="Kickgate home">Kickgate</a>
     <label class="search-field">
       <span data-icon="search"></span>
-      <input id="top-search" type="search" placeholder="Search songs, artists, albums" autocomplete="off">
+      <input id="top-search" type="search" placeholder="Search" autocomplete="off">
       <kbd>Ctrl K</kbd>
     </label>
+    <nav id="nav" class="tabs" aria-label="Main"></nav>
+    <div id="side-lists" class="side-lists"></div>
     <div class="top-actions">
       <a href="#/settings/ai" class="shield" id="shield"></a>
-      <a href="#/settings" class="icon-btn round" data-route="settings" title="Settings" aria-label="Settings"><span data-icon="sliders"></span></a>
+      <a href="#/settings" class="icon-btn" data-route="settings" title="Settings" aria-label="Settings"><span data-icon="sliders"></span></a>
       <span class="avatar" id="avatar" title="You">&middot;</span>
     </div>
-  </header>
+  </aside>
 
-  <div class="shell">
-    <main id="view" class="panel" tabindex="-1"></main>
-    <aside id="stage" class="panel stage" aria-label="Player"></aside>
-  </div>
+  <main id="view" tabindex="-1"></main>
+  <aside id="stage" class="stage" aria-label="Now playing"></aside>
+  <footer id="bar" class="bar" aria-label="Player"></footer>
 
   <div id="toast" class="toast" role="status" hidden></div>
 
