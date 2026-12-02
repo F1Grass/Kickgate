@@ -2,7 +2,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Cover } from "widgets.slint";
+import { Icon, IconButton, Cover, VizBars } from "widgets.slint";
 import { NowPlaying, Song } from "types.slint";
 
 export global Fmt {
@@ -229,6 +229,9 @@ component QueueRow inherits Rectangle {
 
 export component NowPanel inherits Rectangle {
     in property <NowPlaying> now;
+    in property <bool> cover-tint;
+    in property <bool> viz-on;
+    in property <[float]> levels;
     in property <[Song]> up-next;
     in property <string> up-next-note;
     callback like();
@@ -239,6 +242,10 @@ export component NowPanel inherits Rectangle {
 
     width: Theme.stage-w;
     background: Theme.side;
+    // "Light tint from the cover" (off by default): a faint wash of its colour at the top
+    if cover-tint && now.has-song: Rectangle {
+        background: @linear-gradient(180deg, now.glow.with-alpha(0.30) 0%, now.glow.with-alpha(0.08) 45%, transparent 75%);
+    }
     Rectangle { x: 0; width: 1px; background: Theme.line; }
 
     VerticalLayout {
@@ -252,6 +259,22 @@ export component NowPanel inherits Rectangle {
             has-source: now.has-cover;
             tint: now.has-song ? now.tint : Theme.surface-2;
             initial: now.initial;
+            // visualizer along the bottom of the cover; cover colours only with the tint on
+            if viz-on && now.has-song: Rectangle {
+                y: parent.height - 64px;
+                height: 64px;
+                background: @linear-gradient(180deg, transparent 0%, #00000080 100%);
+                VizBars {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    height: parent.height - 14px;
+                    levels: root.levels;
+                    low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
+                    high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
+                    top: Theme.viz-3;
+                }
+            }
         }
         Rectangle { height: 14px; }
         if now.has-song: VerticalLayout {

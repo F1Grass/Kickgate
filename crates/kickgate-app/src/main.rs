@@ -28,8 +28,16 @@ fn main() -> Result<(), slint::PlatformError> {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("could not start the async runtime");
     let demo = std::env::var_os("KICKGATE_DEMO").is_some();
     let dir = if demo { std::env::temp_dir().join("kickgate-demo") } else { data_dir() };
-    // events from the backend (librespot player, visualizer) aren't used by this window yet
-    let ctx = Ctx::new(dir, runtime.handle().clone(), Box::new(|_name, _payload| {}));
+    // events from the backend: the visualizer's levels (librespot's events aren't used here)
+    let ctx = Ctx::new(
+        dir,
+        runtime.handle().clone(),
+        Box::new(|name, payload| {
+            if name == "viz-levels" {
+                app::later(move |app| app.viz_feed(payload));
+            }
+        }),
+    );
 
     // Drawn by the CPU by default: for a mostly still window it uses far less
     // memory than the GPU path (no OpenGL driver loaded). KICKGATE_GPU=1 switches

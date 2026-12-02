@@ -28,6 +28,7 @@ mod menu;
 mod settings;
 mod song_radio;
 mod stats;
+mod viz;
 mod world;
 
 thread_local! {
@@ -143,6 +144,7 @@ pub struct App {
     stats_view: Option<kickgate_backend::filters::StatsView>,
     stats_sp: Option<serde_json::Value>,
     volume_dirty: bool,
+    viz: viz::Viz,
     listen: Listen,
     toast_until: Option<std::time::Instant>,
     demo: bool,
@@ -183,6 +185,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         stats_view: None,
         stats_sp: None,
         volume_dirty: false,
+        viz: viz::Viz::default(),
         listen: Listen::default(),
         toast_until: None,
         demo,
@@ -292,9 +295,20 @@ fn wire(ui: &AppWindow) {
     ui.on_play_queued(|i| with_app(move |app| { app.listen.ended = "next"; let a = app.queue.jump_to(i as usize); app.act(a) }));
     ui.on_remove_queued(|i| with_app(move |app| { app.queue.remove_upcoming(i as usize); app.refresh_player() }));
     ui.on_clear_queue(|| with_app(move |app| { app.queue.clear_upcoming(); app.refresh_player() }));
+    // full screen "now playing" view, in a full screen window
     ui.on_fullscreen(|| with_app(move |app| {
-        let w = app.ui.window();
-        w.set_fullscreen(!w.is_fullscreen());
+        app.ui.set_full_open(true);
+        app.ui.window().set_fullscreen(true);
+    }));
+    ui.on_setup_link(|n| with_app(move |app| {
+        if let Err(e) = kickgate_backend::setup::open_link(n.to_string()) {
+            app.toast(&e)
+        }
+    }));
+    ui.on_setup_connect(|id| with_app(move |app| app.setup_connect(id.to_string())));
+    ui.on_close_full(|| with_app(move |app| {
+        app.ui.set_full_open(false);
+        app.ui.window().set_fullscreen(false);
     }));
     ui.on_volume_changed(|v| with_app(move |app| {
         app.cmd(json!({ "type": "volume", "value": v }));
@@ -360,11 +374,12 @@ impl App {
     fn boot(&mut self) {
         let setup = kickgate_backend::setup::setup_status(self.ctx.clone());
         if !setup.connected {
-            self.ui.set_home_status(
-                "Kickgate isn't connected to Spotify yet. Run the setup once in the old window (cargo tauri dev), then start this window again.".into(),
-            );
+            // first start: the setup page shows on Home until Spotify is connected
+            self.ui.set_setup_needed(true);
+            self.ui.set_setup_client_id(setup.client_id.into());
             return;
         }
+        self.ui.set_setup_needed(false);
         self.connected = true;
         self.ui.set_home_status("Loading your music…".into());
         let ctx = self.ctx.clone();

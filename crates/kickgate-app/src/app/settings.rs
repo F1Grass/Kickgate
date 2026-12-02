@@ -61,7 +61,9 @@ impl App {
         let flag = |k: &str| s.get(k).and_then(|v| v.as_bool());
         self.ui.set_panel_open(s.get("playerPos").and_then(|v| v.as_str()) != Some("bottom"));
         self.ui.set_cover_tint(flag("coverTint").unwrap_or(false));
-        self.ui.set_viz(flag("viz").unwrap_or(false));
+        let viz = flag("viz").unwrap_or(false);
+        self.ui.set_viz(viz);
+        self.viz_set(viz);
         if let Some(v) = s.get("volume").and_then(|v| v.as_f64()) {
             // the web window saves 0..100
             self.ui.set_volume((v as f32 / 100.0).clamp(0.0, 1.0));
@@ -92,6 +94,7 @@ impl App {
             }
             "viz" => {
                 self.ui.set_viz(on);
+                self.viz_set(on);
                 self.save_setting("viz", json!(on));
             }
             "normalize" => {
@@ -164,6 +167,36 @@ impl App {
                     app.refresh_settings();
                 }
                 Err(e) => app.toast(&e),
+            });
+        });
+    }
+
+    /// The setup page: check the Client ID with Spotify, then log in in the browser.
+    pub(super) fn setup_connect(&mut self, client_id: String) {
+        self.ui.set_setup_busy(true);
+        self.ui.set_setup_status("Checking with Spotify…".into());
+        let ctx = self.ctx.clone();
+        self.ctx.spawn(async move {
+            let check = kickgate_backend::setup::check_client_id(client_id).await;
+            // "unreachable" = couldn't check: try to log in anyway
+            let go = check.result == "ok" || check.result == "unreachable";
+            let res = if go {
+                later(|app| app.ui.set_setup_status("Log in to Spotify in your browser, then come back here.".into()));
+                Some(kickgate_backend::player::web_login(ctx, check.client_id.clone()).await)
+            } else {
+                None
+            };
+            later(move |app| {
+                app.ui.set_setup_busy(false);
+                match res {
+                    None => app.ui.set_setup_status(check.message.into()),
+                    Some(Err(e)) => app.ui.set_setup_status(e.into()),
+                    Some(Ok(())) => {
+                        app.ui.set_setup_status("".into());
+                        app.toast("Spotify is connected");
+                        app.boot();
+                    }
+                }
             });
         });
     }

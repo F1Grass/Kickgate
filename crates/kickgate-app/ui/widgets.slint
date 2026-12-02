@@ -367,3 +367,24 @@ export component Switch inherits Rectangle {
     }
     TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!on); } }
 }
+
+// Visualizer: thin bars (levels 0..1), low notes on the left.
+export component VizBars inherits Rectangle {
+    in property <[float]> levels;
+    in property <color> low: Theme.viz-1;
+    in property <color> high: Theme.viz-2;
+    in property <color> top: Theme.viz-3;
+    in property <length> gap: 2px;
+    HorizontalLayout {
+        spacing: root.gap;
+        for v[i] in levels: Rectangle {
+            Rectangle {
+                y: parent.height - self.height;
+                height: max(2px, parent.height * v);
+                border-radius: 1px;
+                background: @linear-gradient(0deg, (i < levels.length / 2 ? root.low : root.high) 0%, root.top.with-alpha(0.9) 100%);
+                opacity: 0.55 + v * 0.45;
+            }
+        }
+    }
+}

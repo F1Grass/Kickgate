@@ -41,15 +41,19 @@ extensions, and WebView2's "low memory" mode.
    (Flow with mood/style, Made for you, On repeat, Jump back in), playlist
    table, player bar, side panel with Up next, Liked Songs heart, real
    playback through the hidden player, listening history for the algorithm.
-3. **Done (this step):** Search (songs + playlists); the full Flow page (mood,
+3. **Done:** Search (songs + playlists); the full Flow page (mood,
    style mode, every genre with search, click a chosen style again to remove
    it); song radio (a song from Home or search plays with similar songs after
    it, and any list that runs out keeps going like a radio); world radio
    (country, style, saved stations, prev/next station, streams through the
    same hidden player); song menu (start radio, hide song or artist forever,
    report as AI, "is a real artist").
-4. Stats, Settings, AI filter page, setup wizard, full screen view, visualizer,
-   cover tint.
+4. **Done (this step):** Stats (Kickgate's counts + Spotify's top lists),
+   Settings (account, ListenBrainz token, start over, normalize, AI filter
+   switches and every list, appearance), first-start setup page (check the
+   Client ID with Spotify, log in), full screen view (F / Esc), visualizer
+   (real levels on Windows, a steady pulse elsewhere; cover colours only with
+   the tint on), "Light tint from the cover" (off by default).
 5. Remove the old web window.
 
 ## Try it

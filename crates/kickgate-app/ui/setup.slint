@@ -1,0 +1,105 @@
+// First start: make your own free Spotify app and connect it (Spotify lets one
+// developer app serve only 5 people, so everyone makes their own).
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PrimaryButton, GhostButton } from "widgets.slint";
+
+component Step inherits HorizontalLayout {
+    in property <int> n;
+    in property <string> title;
+    spacing: 16px;
+    alignment: start;
+    Rectangle {
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: Theme.accent-soft;
+        Text { text: n; color: Theme.accent; font-weight: 700; }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 6px;
+        Text { text: title; color: Theme.text; font-weight: 600; font-size: 15px; height: 28px; vertical-alignment: center; }
+        @children
+    }
+}
+
+export component SetupPage inherits Rectangle {
+    in-out property <string> client-id;
+    in property <string> status;
+    in property <bool> busy;
+    callback link(string);
+    callback connect(string);
+
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-left: 36px;
+            padding-right: 36px;
+            padding-top: 28px;
+            padding-bottom: 36px;
+            spacing: 0px;
+            Text { text: "SET UP KICKGATE"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+            Rectangle { height: 4px; }
+            Text { text: "Connect your Spotify"; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; }
+            Rectangle { height: 6px; }
+            Text {
+                text: "Kickgate plays through your own free Spotify developer app. Spotify lets one app serve only 5 people, so everyone makes their own. It takes about 3 minutes, once. Spotify Premium is required.";
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+            Rectangle { height: 24px; }
+            VerticalLayout {
+                spacing: 22px;
+                Step {
+                    n: 1;
+                    title: "Open Spotify for Developers";
+                    Text { text: "Log in with your Premium account and accept the developer terms if asked."; color: Theme.text-2; font-size: 13px; wrap: word-wrap; }
+                    HorizontalLayout { alignment: start; GhostButton { text: "Open Spotify for Developers"; clicked => { link("create-app"); } } }
+                }
+                Step {
+                    n: 2;
+                    title: "Create the app";
+                    Text { text: "App name: Kickgate. Description: My personal Kickgate player."; color: Theme.text-2; font-size: 13px; wrap: word-wrap; }
+                    Text { text: "Redirect URI: http://127.0.0.1:8898/login, then click Add (exactly this, with 127.0.0.1, not localhost)."; color: Theme.text-2; font-size: 13px; wrap: word-wrap; }
+                    Text { text: "Tick Web API and Web Playback SDK, agree to the terms and click Save."; color: Theme.text-2; font-size: 13px; wrap: word-wrap; }
+                }
+                Step {
+                    n: 3;
+                    title: "Paste the Client ID";
+                    Text { text: "Open your app's Settings and copy the Client ID (32 letters and digits). Never copy the Client secret: Kickgate doesn't need it."; color: Theme.text-2; font-size: 13px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 36px;
+                            border-radius: Theme.radius;
+                            border-width: 1px;
+                            border-color: input.has-focus ? Theme.accent : Theme.line;
+                            background: Theme.surface;
+                            input := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                text <=> root.client-id;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                single-line: true;
+                                accepted => { if (!root.busy) { root.connect(self.text); } }
+                                Text { x: 0; width: parent.width; height: parent.height; visible: parent.text == ""; text: "Client ID"; color: Theme.text-3; vertical-alignment: center; }
+                            }
+                        }
+                        PrimaryButton { text: busy ? "Checking…" : "Check and log in"; clicked => { if (!root.busy) { root.connect(root.client-id); } } }
+                    }
+                    if status != "": Text { text: status; color: Theme.text-2; font-size: 13px; wrap: word-wrap; }
+                }
+                Step {
+                    n: 4;
+                    title: "Log in";
+                    Text { text: "Your browser opens Spotify's login page. Log in, click Agree and come back here. Next time Kickgate logs in by itself."; color: Theme.text-2; font-size: 13px; wrap: word-wrap; }
+                    HorizontalLayout { alignment: start; GhostButton { text: "Full guide with pictures"; clicked => { link("guide"); } } }
+                }
+            }
+        }
+    }
+}

@@ -104,6 +104,7 @@ pub fn now_playing(t: Option<&UiTrack>, covers: &mut Covers, source: &str, liked
         position_ms: position_ms as i32,
         duration_ms: t.duration_ms as i32,
         live: false,
+        glow: t.cover_url.as_deref().and_then(|u| covers.color(u)).map(|(r, g, b)| Color::from_rgb_u8(r, g, b)).unwrap_or_else(|| tint(&t.album_or_id())),
     }
 }
 
@@ -130,6 +131,7 @@ pub fn station_now(st: &Station, covers: &mut Covers, playing: bool, buffering: 
         position_ms: 0,
         duration_ms: 0,
         live: true,
+        glow: st.favicon.as_deref().and_then(|u| covers.color(u)).map(|(r, g, b)| Color::from_rgb_u8(r, g, b)).unwrap_or_else(|| tint(&st.id)),
     }
 }
 
