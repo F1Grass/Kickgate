@@ -84,17 +84,17 @@ Short version of what's planned and why some things wait. Details: [docs/ROADMAP
 
 ## Building it yourself (Windows)
 
-1. Install [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
-   (Microsoft C++ Build Tools; WebView2 is already in Windows 10/11).
-2. Install the Tauri CLI: `cargo install tauri-cli --version "^2"`
-3. In the project folder: `cargo tauri dev`
+1. Install [Rust](https://rustup.rs) and the Microsoft C++ Build Tools
+   (WebView2, used only for the hidden Spotify player, is already in Windows 10/11).
+2. In the project folder: `cargo run -p kickgate-app --release`
 
 Tests: `cargo test -p kickgate-core`. Note that `main` may already contain unreleased changes.
 
 ```
 crates/kickgate-core/   Rust logic with no UI: AI filter, recommendations, radio, DJ ordering
-src-tauri/              the Windows app (Tauri 2): Spotify login, data, everything that talks to the network
-ui/                     the interface (HTML/CSS/JS)
+crates/kickgate-backend/ Spotify login, data, everything that talks to the network
+crates/kickgate-app/    the window (Slint, all Rust) and the hidden Spotify player
+installer/              the Windows installer script (NSIS)
 blocklist/              community list of AI-generated artists
 docs/                   setup guides, roadmap, playback notes
 ```

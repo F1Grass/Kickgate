@@ -1,6 +1,6 @@
 # Native interface (Slint)
 
-Kickgate is moving from an HTML interface inside a web view to a real Rust
+Kickgate moved from an HTML interface inside a web view to a real Rust
 interface drawn with [Slint](https://slint.dev) (GPL-3.0, like Kickgate). The
 goal: a Rust app, less memory, and the same look as the 0.2 design (warm dark
 colours, serif headings, teal accent, sidebar, player bar, side panel).
@@ -10,12 +10,12 @@ colours, serif headings, teal accent, sidebar, player bar, side panel).
 ```
 crates/kickgate-core      rules: AI filter, Flow, radio, taste, shuffle... (no network)
 crates/kickgate-backend   the app's work: Spotify, storage, filters, stats, the queue
-crates/kickgate-app       the native window (Slint)          <- new
-src-tauri + ui/           the old web window (still works, uses kickgate-backend)
+crates/kickgate-app       the window (Slint) and the hidden Spotify player
+installer/                the Windows installer (NSIS), built by the Release workflow
 ```
 
-Both windows use the same `kickgate-backend` and the same data folder, so
-logins, settings and what Kickgate learned are shared.
+It keeps the old web window's data folder (`%APPDATA%\app.kickgate.desktop`), so
+people who update keep their login, settings and what Kickgate learned.
 
 ### Playing music
 
@@ -48,13 +48,14 @@ extensions, and WebView2's "low memory" mode.
    (country, style, saved stations, prev/next station, streams through the
    same hidden player); song menu (start radio, hide song or artist forever,
    report as AI, "is a real artist").
-4. **Done (this step):** Stats (Kickgate's counts + Spotify's top lists),
+4. **Done:** Stats (Kickgate's counts + Spotify's top lists),
    Settings (account, ListenBrainz token, start over, normalize, AI filter
    switches and every list, appearance), first-start setup page (check the
    Client ID with Spotify, log in), full screen view (F / Esc), visualizer
    (real levels on Windows, a steady pulse elsewhere; cover colours only with
    the tint on), "Light tint from the cover" (off by default).
-5. Remove the old web window.
+5. **Done:** the old web window (`src-tauri`, `ui/`) is removed. Releases build
+   `kickgate.exe` and an NSIS installer (per user, no admin rights).
 
 ## Try it
 
@@ -62,8 +63,8 @@ extensions, and WebView2's "low memory" mode.
 cargo run -p kickgate-app --release
 ```
 
-Set Kickgate up once in the old window (`cargo tauri dev` in `src-tauri`), the
-native window then uses the same login. `KICKGATE_DEMO=1` shows made-up songs
+The first start shows the setup page (your own Spotify app's Client ID, then
+log in). `KICKGATE_DEMO=1` shows made-up songs
 without Spotify. The window is drawn by the CPU by default (less memory);
 `KICKGATE_GPU=1` uses the GPU instead.
 

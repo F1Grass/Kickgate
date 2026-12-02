@@ -1,5 +1,6 @@
-//! Kickgate's native window (Slint). Starts next to the old web window while
-//! the screens move over one by one; see docs/NATIVE-UI.md.
+//! Kickgate's window (Slint, all Rust). Spotify only plays inside its official
+//! web player, so that alone runs in a tiny hidden WebView2 (webplayer.rs).
+//! See docs/NATIVE-UI.md.
 //!
 //! Run it with `cargo run -p kickgate-app`. `KICKGATE_DEMO=1` fills it with
 //! made-up songs (for screenshots, nothing is asked from Spotify).
@@ -18,8 +19,8 @@ mod webplayer;
 
 use kickgate_backend::Ctx;
 
-/// Same folder as the web window (Tauri's app data folder for "app.kickgate.desktop"),
-/// so settings, logins and what Kickgate learned are shared.
+/// The same folder the old web window used ("app.kickgate.desktop"), so people who
+/// update keep their settings, login and what Kickgate learned.
 fn data_dir() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("app.kickgate.desktop")
 }

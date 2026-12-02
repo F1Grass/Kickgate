@@ -1,12 +1,12 @@
 [package]
 name = "kickgate-app"
-description = "Kickgate's native window (Slint). Replaces the web window step by step."
+description = "Kickgate: the app window (Slint) with a hidden Spotify player."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "kickgate-native"
+name = "kickgate"
 path = "src/main.rs"
 
 [dependencies]

@@ -28,31 +28,33 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
       - name: Check that the tag matches the app version
         shell: bash
         run: |
-          app=$(grep -m1 '"version"' src-tauri/tauri.conf.json | sed -E 's/.*"([0-9][^"]*)".*/\1/')
+          app=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([0-9][^"]*)".*/\1/')
           tag="${TAG#v}"
           tag="${tag%%-*}"
           echo "app version $app, tag $TAG"
           [ "$app" = "$tag" ] || { echo "Tag $TAG does not match app version $app"; exit 1; }
 
-      - name: Run core tests
-        run: cargo test -p kickgate-core --locked
+      - name: Run tests
+        run: cargo test -p kickgate-core -p kickgate-backend --locked
 
-      - name: Build installer
-        run: npx --yes @tauri-apps/cli@2 build -- --locked
+      - name: Build Kickgate
+        run: cargo build --release -p kickgate-app --locked
+
+      - name: Build installer (NSIS, already on GitHub's Windows machines)
+        shell: bash
+        run: |
+          v="${TAG#v}"
+          "/c/Program Files (x86)/NSIS/makensis.exe" -DVERSION="$v" installer/kickgate.nsi
 
       - name: Create draft pre-release with the installer
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          exe=$(ls target/release/bundle/nsis/*.exe | head -1)
+          exe=$(ls target/release/Kickgate_*_x64-setup.exe | head -1)
           notes="docs/releases/${TAG}.md"
           [ -f "$notes" ] || notes=/dev/null
           if gh release view "$TAG" >/dev/null 2>&1; then
