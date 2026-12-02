@@ -252,29 +252,37 @@ export component NowPanel inherits Rectangle {
         padding: 20px;
         spacing: 0px;
 
-        Cover {
+        if !now.live: Cover {
             width: parent.width - 40px;
             height: self.width;
             source: now.cover;
             has-source: now.has-cover;
             tint: now.has-song ? now.tint : Theme.surface-2;
             initial: now.initial;
-            // visualizer along the bottom of the cover; cover colours only with the tint on
-            if viz-on && now.has-song: Rectangle {
-                y: parent.height - 64px;
-                height: 64px;
-                background: @linear-gradient(180deg, transparent 0%, #00000080 100%);
-                VizBars {
-                    x: 10px;
-                    y: 8px;
-                    width: parent.width - 20px;
-                    height: parent.height - 14px;
-                    levels: root.levels;
-                    low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
-                    high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
-                    top: Theme.viz-3;
-                }
+        }
+        // radio logos are tiny: shown small and sharp in the middle of a plain tile, not stretched
+        if now.live: Rectangle {
+            width: parent.width - 40px;
+            height: self.width;
+            border-radius: Theme.radius;
+            background: Theme.surface-2;
+            if now.has-cover: Rectangle {
+                width: 45%;
+                height: 45%;
+                border-radius: Theme.radius;
+                background: #ffffff;
+                clip: true;
+                Image { width: parent.width - 16px; height: parent.height - 16px; source: now.cover; image-fit: contain; }
             }
+            if !now.has-cover: Text { text: now.initial; font-family: Theme.serif; font-weight: 700; font-size: 96px; color: Theme.text-2; }
+        }
+        // visualizer in its own strip under the cover (on top of a light cover the bars were hard to see)
+        if viz-on && now.has-song: VizBars {
+            height: 34px;
+            levels: root.levels;
+            low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
+            high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
+            top: Theme.viz-3;
         }
         Rectangle { height: 14px; }
         if now.has-song: VerticalLayout {

@@ -25,7 +25,7 @@ export component FullView inherits Rectangle {
         padding: 56px;
         spacing: 56px;
         alignment: center;
-        Cover {
+        if !now.live: Cover {
             y: (parent.height - self.height) / 2 - 30px;
             width: root.art;
             height: root.art;
@@ -35,6 +35,22 @@ export component FullView inherits Rectangle {
             initial: now.initial;
             drop-shadow-blur: 40px;
             drop-shadow-color: #00000099;
+        }
+        if now.live: Rectangle {
+            y: (parent.height - self.height) / 2 - 30px;
+            width: root.art;
+            height: root.art;
+            border-radius: Theme.radius;
+            background: Theme.surface-2;
+            if now.has-cover: Rectangle {
+                width: 40%;
+                height: 40%;
+                border-radius: Theme.radius;
+                background: #ffffff;
+                clip: true;
+                Image { width: parent.width - 20px; height: parent.height - 20px; source: now.cover; image-fit: contain; }
+            }
+            if !now.has-cover: Text { text: now.initial; font-family: Theme.serif; font-weight: 700; font-size: 140px; color: Theme.text-2; }
         }
         VerticalLayout {
             width: min(520px, root.width - root.art - 170px);
