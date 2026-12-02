@@ -8,6 +8,7 @@
 //! Answers are kept in the app's data folder (features.json), so each song is
 //! looked up once. Songs nobody knows are asked again after two weeks.
 
+use crate::Ctx;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,7 +16,6 @@ use std::time::Duration;
 use kickgate_core::dj::camelot;
 use kickgate_core::model::AudioFeatures;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 
 const USER_AGENT: &str = concat!("Kickgate/", env!("CARGO_PKG_VERSION"), " ( https://github.com/F1Grass/Kickgate )");
@@ -54,7 +54,7 @@ pub struct SongRef {
     pub(crate) artist: Option<String>,
 }
 
-fn file(app: &AppHandle) -> PathBuf {
+fn file(app: &Ctx) -> PathBuf {
     app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("features.json")
 }
 
@@ -72,14 +72,13 @@ fn valid_id(id: &str) -> bool {
 
 /// Tempo, key and energy for these songs. Returns only the songs that are known,
 /// keyed by the ID as given.
-#[tauri::command]
-pub async fn track_features(app: AppHandle, cache: State<'_, FeatureState>, songs: Vec<SongRef>) -> Result<HashMap<String, AudioFeatures>, String> {
+pub async fn track_features(app: Ctx, cache: &FeatureState, songs: Vec<SongRef>) -> Result<HashMap<String, AudioFeatures>, String> {
     lookup(&app, &cache, songs, 150).await
 }
 
 /// Like [`track_features`], but asks Deezer about at most `deezer_max` songs
 /// ReccoBeats doesn't know (Deezer is slow: one song at a time). Flow uses 0.
-pub(crate) async fn lookup(app: &AppHandle, cache: &FeatureState, songs: Vec<SongRef>, deezer_max: usize) -> Result<HashMap<String, AudioFeatures>, String> {
+pub(crate) async fn lookup(app: &Ctx, cache: &FeatureState, songs: Vec<SongRef>, deezer_max: usize) -> Result<HashMap<String, AudioFeatures>, String> {
     let mut cache = cache.lock().await;
     if !cache.loaded {
         cache.loaded = true;
@@ -236,7 +235,7 @@ async fn deezer_bpm(client: &reqwest::Client, id: &str) -> Option<f32> {
 /// mood steady. Uses what is already remembered and asks only ReccoBeats
 /// (a few batched requests, not Spotify) about the rest. Songs whose energy
 /// is unknown are left out.
-pub async fn energies(app: &AppHandle, cache: &FeatureState, ids: &[String]) -> HashMap<String, f32> {
+pub async fn energies(app: &Ctx, cache: &FeatureState, ids: &[String]) -> HashMap<String, f32> {
     let mut cache = cache.lock().await;
     if !cache.loaded {
         cache.loaded = true;

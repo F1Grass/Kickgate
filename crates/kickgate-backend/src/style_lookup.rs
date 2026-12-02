@@ -7,6 +7,7 @@
 //! looked up once. Artists Deezer doesn't know are asked again after a month.
 //! Deezer allows about 50 requests per 5 seconds; Kickgate stays below that.
 
+use crate::Ctx;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -14,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
 
 use crate::radio_build::norm;
 use crate::storage;
@@ -58,11 +58,11 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
-fn file(app: &AppHandle) -> PathBuf {
+fn file(app: &Ctx) -> PathBuf {
     app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("artist-styles.json")
 }
 
-fn ensure_loaded(app: &AppHandle) {
+fn ensure_loaded(app: &Ctx) {
     let mut c = cache().lock().unwrap();
     if !c.loaded {
         c.loaded = true;
@@ -72,7 +72,7 @@ fn ensure_loaded(app: &AppHandle) {
     }
 }
 
-fn save(app: &AppHandle) {
+fn save(app: &Ctx) {
     let json = {
         let mut c = cache().lock().unwrap();
         if !c.dirty {
@@ -113,7 +113,7 @@ fn store(name: String, style: ArtistStyle) {
 }
 
 /// Genres already known on this computer, without asking Deezer.
-pub fn known_genres(app: &AppHandle, artist_name: &str) -> Option<Vec<u32>> {
+pub fn known_genres(app: &Ctx, artist_name: &str) -> Option<Vec<u32>> {
     ensure_loaded(app);
     cached(&norm(artist_name)).map(|s| s.genres).filter(|g| !g.is_empty())
 }
@@ -199,7 +199,7 @@ async fn fetch_related(client: &reqwest::Client, deezer_id: u64) -> Option<Vec<S
     Some(v["data"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).map(norm).filter(|n| !n.is_empty()).collect())
 }
 
-async fn style_of(app: &AppHandle, client: &reqwest::Client, name: &str, with_related: bool) -> Option<ArtistStyle> {
+async fn style_of(app: &Ctx, client: &reqwest::Client, name: &str, with_related: bool) -> Option<ArtistStyle> {
     let key = norm(name);
     if key.is_empty() {
         return None;
@@ -231,7 +231,7 @@ pub struct SeedStyle {
     pub related: HashSet<String>,
 }
 
-pub async fn seed_style(app: &AppHandle, artist_name: &str) -> SeedStyle {
+pub async fn seed_style(app: &Ctx, artist_name: &str) -> SeedStyle {
     let s = style_of(app, &client(), artist_name, true).await.unwrap_or_default();
     save(app);
     SeedStyle { genres: s.genres, related: s.related.unwrap_or_default().into_iter().collect() }
@@ -240,7 +240,7 @@ pub async fn seed_style(app: &AppHandle, artist_name: &str) -> SeedStyle {
 /// Genres for many artists (by name), best-first: cached ones at once, the rest
 /// from Deezer until `budget` runs out. Returns simplified name -> genres for the
 /// artists whose genres are known.
-pub async fn genres_for(app: &AppHandle, names: Vec<String>, max_lookups: usize, budget: Duration) -> HashMap<String, Vec<u32>> {
+pub async fn genres_for(app: &Ctx, names: Vec<String>, max_lookups: usize, budget: Duration) -> HashMap<String, Vec<u32>> {
     ensure_loaded(app);
     let now = storage::now();
     let mut out = HashMap::new();

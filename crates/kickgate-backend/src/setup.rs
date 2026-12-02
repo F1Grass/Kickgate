@@ -10,11 +10,11 @@
 //! The rules (what a Client ID looks like, what Spotify's answers mean) are in
 //! kickgate-core/src/setup.rs, with tests.
 
+use crate::Ctx;
 use std::time::Duration;
 
 use kickgate_core::setup::{self, ClientCheck};
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
 
 #[derive(Serialize)]
 pub struct SetupStatus {
@@ -26,8 +26,7 @@ pub struct SetupStatus {
 }
 
 /// Is this computer set up already? Called when Kickgate starts.
-#[tauri::command]
-pub fn setup_status(app: AppHandle) -> SetupStatus {
+pub fn setup_status(app: Ctx) -> SetupStatus {
     let client_id = crate::player::saved_web_client_id(&app).unwrap_or_default();
     SetupStatus {
         connected: !client_id.is_empty() && client_id != crate::player::LOGIN_CLIENT_ID,
@@ -48,7 +47,6 @@ pub struct ClientIdCheck {
 /// Checks a pasted Client ID: first that it looks right, then asks Spotify whether
 /// the app exists and accepts Kickgate's redirect URI. Nothing is logged in and
 /// nothing is saved; this only opens Spotify's login page address and reads the answer.
-#[tauri::command]
 pub async fn check_client_id(client_id: String) -> ClientIdCheck {
     let id = match setup::normalize_client_id(&client_id) {
         Ok(id) => id,
@@ -92,7 +90,6 @@ async fn probe(client_id: &str) -> ClientCheck {
 
 /// Opens one of the wizard's web pages in the normal browser.
 /// Only the pages listed in kickgate-core (setup::link) can be opened.
-#[tauri::command]
 pub fn open_link(name: String) -> Result<(), String> {
     let url = setup::link(&name).ok_or("unknown link")?;
     open::that_detached(url).map_err(|e| format!("Could not open the browser: {e}"))
@@ -120,8 +117,7 @@ pub struct WebAccount {
 
 /// Reads who is logged in through the user's own Spotify app (after the wizard's
 /// login, or at start when the login was saved). Fails for Free accounts.
-#[tauri::command]
-pub async fn web_account(app: AppHandle) -> Result<WebAccount, String> {
+pub async fn web_account(app: Ctx) -> Result<WebAccount, String> {
     let me: Me = crate::spotify::Api::new(&app).await?.get("/me").await?;
     let premium = setup::premium_from_product(me.product.as_deref());
     if premium == Some(false) {

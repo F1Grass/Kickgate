@@ -3,23 +3,22 @@
 //! millions of listeners play together, and only uses Spotify to play them.
 //! API rules: at most 1 request per second and a User-Agent naming the app.
 
+use crate::Ctx;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
 
 /// The user's free ListenBrainz token is kept in the app's data folder only.
-fn token_file(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+fn token_file(app: &Ctx) -> Result<std::path::PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("listenbrainz-token"))
 }
 
-fn token(app: &AppHandle) -> Option<String> {
+fn token(app: &Ctx) -> Option<String> {
     let t = std::fs::read_to_string(token_file(app).ok()?).ok()?;
     let t = t.trim().to_string();
     (!t.is_empty()).then_some(t)
 }
 
 /// Saves (or with an empty string, removes) the ListenBrainz token.
-#[tauri::command]
-pub fn lb_set_token(app: AppHandle, token: String) -> Result<(), String> {
+pub fn lb_set_token(app: Ctx, token: String) -> Result<(), String> {
     let file = token_file(&app)?;
     let token = token.trim();
     if token.is_empty() {
@@ -36,8 +35,7 @@ pub fn lb_set_token(app: AppHandle, token: String) -> Result<(), String> {
 }
 
 /// Whether a ListenBrainz token is saved.
-#[tauri::command]
-pub fn lb_has_token(app: AppHandle) -> bool {
+pub fn lb_has_token(app: Ctx) -> bool {
     token(&app).is_some()
 }
 
@@ -88,7 +86,6 @@ fn client() -> Result<reqwest::Client, String> {
 
 /// Genre/style tags for an artist from MusicBrainz (open data, no account needed),
 /// most-voted first. Used when ListenBrainz knows too little about the artist itself.
-#[tauri::command]
 pub async fn mb_artist_tags(artist: String) -> Result<Vec<String>, String> {
     #[derive(Deserialize)]
     struct Search {
@@ -132,8 +129,7 @@ pub async fn mb_artist_tags(artist: String) -> Result<Vec<String>, String> {
 
 /// Songs for an LB Radio prompt. `kind` is "artist" (the artist and similar
 /// artists) or "tag" (a genre/style). `mode` is "easy" (close), "medium" or "hard".
-#[tauri::command]
-pub async fn lb_radio(app: AppHandle, artist: String, mode: Option<String>, kind: Option<String>) -> Result<Vec<LbSong>, String> {
+pub async fn lb_radio(app: Ctx, artist: String, mode: Option<String>, kind: Option<String>) -> Result<Vec<LbSong>, String> {
     let token = token(&app).ok_or("NO_TOKEN: add your free ListenBrainz token in Settings → Playback.")?;
     let mode = match mode.as_deref() {
         Some("medium") => "medium",

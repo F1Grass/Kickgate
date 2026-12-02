@@ -17,6 +17,7 @@
 //! The page only sends what it already shows (the song, your playlists) and
 //! gets back the songs to play; all network calls and decisions happen here.
 
+use crate::Ctx;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -28,7 +29,6 @@ use kickgate_core::radio::{plan, score, Candidate, Signals};
 use kickgate_core::style::genres_gap;
 use kickgate_core::why;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
 
 use crate::features::{self, FeatureState};
 use crate::player::{self, PlayerState};
@@ -232,15 +232,15 @@ impl From<&SpTrack> for SpTrackLite {
     }
 }
 
-fn matches_file(app: &AppHandle) -> PathBuf {
+fn matches_file(app: &Ctx) -> PathBuf {
     app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("lb-matches.json")
 }
 
-pub(crate) fn load_matches(app: &AppHandle) -> Matches {
+pub(crate) fn load_matches(app: &Ctx) -> Matches {
     std::fs::read_to_string(matches_file(app)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
-pub(crate) fn save_matches(app: &AppHandle, m: &mut Matches) {
+pub(crate) fn save_matches(app: &Ctx, m: &mut Matches) {
     if m.len() > 4000 {
         let extra: Vec<String> = m.keys().take(m.len() - 4000).cloned().collect();
         extra.iter().for_each(|k| {
@@ -299,12 +299,11 @@ fn split_artists(s: &str) -> &str {
 
 // ---------- the radio ----------
 
-#[tauri::command]
 pub async fn radio_build(
-    app: AppHandle,
-    player_state: State<'_, PlayerState>,
-    storage: State<'_, Storage>,
-    feature_state: State<'_, FeatureState>,
+    app: Ctx,
+    player_state: &PlayerState,
+    storage: &Storage,
+    feature_state: &FeatureState,
     req: RadioRequest,
 ) -> Result<RadioResult, String> {
     let seed = &req.seed;
@@ -349,7 +348,7 @@ pub async fn radio_build(
         if seed.uri.is_empty() {
             return vec![];
         }
-        player::spotify_radio(seed.uri.clone(), Some(40), player_state.clone()).await.unwrap_or_else(|e| {
+        player::spotify_radio(seed.uri.clone(), Some(40), player_state).await.unwrap_or_else(|e| {
             eprintln!("[radio] Spotify radio: {e}");
             vec![]
         })

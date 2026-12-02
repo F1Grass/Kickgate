@@ -11,6 +11,7 @@
 //! kickgate-core/src/flow.rs picks the ones that fit the mood and says why.
 //! The page asks for more whenever the queue runs low, so Flow never ends.
 
+use crate::Ctx;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -18,7 +19,6 @@ use std::time::{Duration, Instant};
 use kickgate_core::flow::{plan, random_style, FlowCandidate, FlowSignals, Mood};
 use kickgate_core::model::{Artist, Track};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
 
 use crate::features::{self, FeatureState, SongRef};
 use crate::radio_build::{find_on_spotify, load_matches, save_matches, Searcher};
@@ -78,7 +78,7 @@ pub struct FlowResult {
 }
 
 /// Your most played artists (ID, name), asked from Spotify at most once an hour.
-async fn top_artists(app: &AppHandle) -> Vec<(String, String)> {
+async fn top_artists(app: &Ctx) -> Vec<(String, String)> {
     type Saved = Option<(Instant, Vec<(String, String)>)>;
     static CACHE: OnceLock<Mutex<Saved>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(None));
@@ -124,8 +124,7 @@ fn add(cands: &mut Cands, t: UiTrack, f: impl FnOnce(&mut FlowSignals)) {
     f(&mut e.1);
 }
 
-#[tauri::command]
-pub async fn flow_next(app: AppHandle, storage: State<'_, Storage>, features_state: State<'_, FeatureState>, req: FlowRequest) -> Result<FlowResult, String> {
+pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureState, req: FlowRequest) -> Result<FlowResult, String> {
     let salt = storage::now() ^ 0x0005_DEEC_E66D;
     let mood = req.mood;
     let style = if req.random {

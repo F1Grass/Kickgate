@@ -18,6 +18,7 @@
 //! and only looks things up in it; every decision is made here and in
 //! kickgate-core/src/ai_filter.rs. Radio and Home use [`ai_filter`].
 
+use crate::Ctx;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -29,7 +30,6 @@ use kickgate_core::ai_filter::{
 use kickgate_core::model::Artist;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
 
 use crate::spotify::Api;
 use crate::storage::now;
@@ -125,7 +125,7 @@ fn f() -> &'static Filters {
 }
 
 /// Loads everything saved. Called once from main.rs at start.
-pub fn install(app: &AppHandle) {
+pub fn install(app: &Ctx) {
     let dir = app
         .path()
         .app_data_dir()
@@ -342,13 +342,11 @@ fn change(edit: impl FnOnce(&mut Saved)) -> Result<Snapshot, String> {
 }
 
 /// Everything the page needs to label and hide songs.
-#[tauri::command]
 pub fn filter_snapshot() -> Snapshot {
     snapshot()
 }
 
 /// The "Hide AI songs" and "Strict mode" switches.
-#[tauri::command]
 pub fn filter_settings(enabled: bool, strict: bool) -> Result<Snapshot, String> {
     change(|s| {
         s.enabled = enabled;
@@ -359,7 +357,6 @@ pub fn filter_settings(enabled: bool, strict: bool) -> Result<Snapshot, String> 
 /// Adds (`on` = true) or removes an entry from one of your lists:
 /// "hidden_artist", "hidden_track", "allow" (a real artist) or "report" (AI).
 /// `extra`: for a song, its artist; for a report, the song's name.
-#[tauri::command]
 pub fn filter_set(
     list: String,
     id: String,
@@ -412,7 +409,6 @@ pub struct ReportSong {
 /// "Report as AI": hides the artist for you right away and opens a ready-filled
 /// GitHub issue in the browser, so the community list can grow. `open_issue`
 /// false = only hide it here.
-#[tauri::command]
 pub fn filter_report(
     song: ReportSong,
     artist_id: String,
@@ -463,7 +459,6 @@ pub fn filter_report(
 
 /// Opens the evidence for a blocklisted artist in the browser. Only links that
 /// are in the blocklist can be opened.
-#[tauri::command]
 pub fn open_evidence(artist_id: String) -> Result<(), String> {
     let list = community();
     let entry = list
@@ -477,7 +472,6 @@ pub fn open_evidence(artist_id: String) -> Result<(), String> {
 }
 
 /// Downloads the newest community list from GitHub (called once at start).
-#[tauri::command]
 pub async fn blocklist_refresh() -> Result<Snapshot, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -539,7 +533,7 @@ struct AlbumItem {
 }
 
 async fn spotify_catalog(
-    app: &AppHandle,
+    app: &Ctx,
     artist_id: &str,
 ) -> Result<(u32, u32, u32, Option<u32>), String> {
     let api = Api::new(app).await?;
@@ -661,9 +655,8 @@ async fn musicbrainz_presence(name: &str) -> Result<bool, String> {
 
 /// Checks the artist of the song that is playing (at most one every 20 s, each
 /// artist once a month). Returns a new snapshot when something was checked.
-#[tauri::command]
 pub async fn ai_check_artist(
-    app: AppHandle,
+    app: Ctx,
     id: String,
     name: String,
 ) -> Result<Option<Snapshot>, String> {
@@ -720,7 +713,6 @@ pub async fn ai_check_artist(
 // ---------- true shuffle ----------
 
 /// A new random order for these songs (see kickgate-core/src/shuffle.rs).
-#[tauri::command]
 pub fn shuffle_order(items: Vec<kickgate_core::shuffle::Item>) -> Vec<String> {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -741,7 +733,6 @@ pub struct NoteSong {
 }
 
 /// Remembers a song's name (and its artists' names) for the stats page.
-#[tauri::command]
 pub fn stats_note(song: NoteSong) -> Result<(), String> {
     let mut c = f().catalog.lock().unwrap();
     if c.tracks.len() >= MAX_CATALOG && !c.tracks.contains_key(&song.id) {
@@ -788,9 +779,8 @@ pub struct StatsView {
 }
 
 /// Your listening stats: `days` back (None = all time), in your time zone.
-#[tauri::command]
 pub fn stats(
-    storage: tauri::State<crate::storage::Storage>,
+    storage: &crate::storage::Storage,
     days: Option<u32>,
     utc_offset_min: i32,
 ) -> StatsView {
@@ -838,8 +828,7 @@ pub fn stats(
 /// Spotify's own view of your top songs and artists ("short_term" = 4 weeks,
 /// "medium_term" = 6 months, "long_term" = about a year). Kept for 30 minutes,
 /// so opening the page again costs no Spotify requests.
-#[tauri::command]
-pub async fn stats_spotify(app: AppHandle, range: String) -> Result<Value, String> {
+pub async fn stats_spotify(app: Ctx, range: String) -> Result<Value, String> {
     if !["short_term", "medium_term", "long_term"].contains(&range.as_str()) {
         return Err("bad range".into());
     }

@@ -171,7 +171,6 @@ pub struct StationQuery {
 }
 
 /// Stations matching the search, most popular first.
-#[tauri::command]
 pub async fn radio_stations(query: StationQuery) -> Result<Vec<Station>, String> {
     let clean = |s: &str, max: usize| s.trim().chars().take(max).collect::<String>();
     let mut q: Vec<(&str, String)> = vec![
@@ -206,7 +205,6 @@ pub struct Country {
 }
 
 /// Countries that have stations, A to Z (asked once per run).
-#[tauri::command]
 pub async fn radio_countries() -> Result<Vec<Country>, String> {
     static CACHE: OnceLock<Mutex<Option<Vec<Country>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(None));
@@ -235,7 +233,6 @@ pub async fn radio_countries() -> Result<Vec<Country>, String> {
 }
 
 /// Tells Radio Browser a station was played (it asks apps to do this).
-#[tauri::command]
 pub async fn radio_click(id: String) -> Result<(), String> {
     if id.len() > 40 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return Err("bad station id".into());

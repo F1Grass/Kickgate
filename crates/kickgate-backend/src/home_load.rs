@@ -3,13 +3,13 @@
 //! and the "Made for you" mixes (kickgate-core/src/home.rs + what Kickgate
 //! learned about you). The page only draws it.
 
+use crate::Ctx;
 use std::collections::{HashMap, HashSet};
 
 use futures_util::future::join_all;
 use kickgate_core::model::Track;
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, State};
 
 use crate::spotify::{best_image, Api, SpImage, SpTrack, UiTrack};
 use crate::storage::{self, Storage};
@@ -68,8 +68,7 @@ fn daily(id: &str, day: u64) -> u64 {
     x
 }
 
-#[tauri::command]
-pub async fn home_load(app: AppHandle, storage: State<'_, Storage>, allowlist: Vec<String>) -> Result<HomeData, String> {
+pub async fn home_load(app: Ctx, storage: &Storage, allowlist: Vec<String>) -> Result<HomeData, String> {
     let api = Api::new(&app).await?;
     let paths = [
         "/me/top/tracks?limit=50&time_range=short_term".to_string(),
@@ -138,7 +137,7 @@ pub async fn home_load(app: AppHandle, storage: State<'_, Storage>, allowlist: V
     }
     if !unknown.is_empty() {
         let app = app.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             style_lookup::genres_for(&app, unknown, 60, std::time::Duration::from_secs(30)).await;
         });
     }

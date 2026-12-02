@@ -15,7 +15,6 @@ use std::sync::Mutex;
 
 use kickgate_core::taste::{PlayEvent, Taste};
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
 
 /// Most listening events kept (older ones are dropped first).
 const MAX_EVENTS: usize = 10_000;
@@ -29,8 +28,8 @@ pub struct Storage {
 }
 
 impl Storage {
-    pub fn load(app: &AppHandle) -> Storage {
-        let dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
+    pub fn load(dir: &Path) -> Storage {
+        let dir = dir.to_path_buf();
         let mut values = HashMap::new();
         if let Ok(entries) = std::fs::read_dir(dir.join("store")) {
             for e in entries.flatten() {
@@ -92,8 +91,7 @@ fn write_atomic(path: &Path, data: &str) -> Result<(), String> {
 }
 
 /// Saves one value (a JSON string) under `key`; an empty value removes it.
-#[tauri::command]
-pub fn store_set(storage: State<Storage>, key: String, value: String) -> Result<(), String> {
+pub fn store_set(storage: &Storage, key: String, value: String) -> Result<(), String> {
     if !valid_key(&key) {
         return Err(format!("bad store key {key:?}"));
     }
@@ -116,8 +114,7 @@ pub fn store_set(storage: State<Storage>, key: String, value: String) -> Result<
 }
 
 /// Remembers how you listened to one song (sent by the UI when a song ends or is skipped).
-#[tauri::command]
-pub fn rec_event(storage: State<Storage>, mut event: PlayEvent) -> Result<(), String> {
+pub fn rec_event(storage: &Storage, mut event: PlayEvent) -> Result<(), String> {
     if event.at == 0 {
         event.at = now();
     }
@@ -132,9 +129,8 @@ pub fn rec_event(storage: State<Storage>, mut event: PlayEvent) -> Result<(), St
 
 /// "Not for this mix" (`on` = true) or undo it. The song leaves the mix/radio
 /// built around `mix_artist` only (empty = everywhere); other mixes keep it.
-#[tauri::command]
 /// Returns true when the song is now hidden everywhere (removed 3 times: 30 days off).
-pub fn rec_dislike(storage: State<Storage>, track_id: String, artists: Vec<String>, mix_artist: String, on: bool) -> Result<bool, String> {
+pub fn rec_dislike(storage: &Storage, track_id: String, artists: Vec<String>, mix_artist: String, on: bool) -> Result<bool, String> {
     let mut events = storage.events.lock().unwrap();
     events.retain(|e| !(e.ended == "dislike" && e.track_id == track_id && e.source == mix_artist));
     if on {
@@ -161,8 +157,7 @@ pub struct Disliked {
 }
 
 /// Songs you removed, and from which mix/radio (by its artist ID).
-#[tauri::command]
-pub fn rec_disliked(storage: State<Storage>) -> Vec<Disliked> {
+pub fn rec_disliked(storage: &Storage) -> Vec<Disliked> {
     storage
         .events
         .lock()
@@ -180,25 +175,22 @@ pub struct RecSummary {
 }
 
 /// For Settings: how much Kickgate has learned.
-#[tauri::command]
-pub fn rec_summary(storage: State<Storage>) -> RecSummary {
+pub fn rec_summary(storage: &Storage) -> RecSummary {
     let events = storage.events.lock().unwrap();
     let disliked = events.iter().filter(|e| e.ended == "dislike").count();
     RecSummary { listens: events.len() - disliked, disliked }
 }
 
 /// Forgets everything learned from your listening (Settings button).
-#[tauri::command]
-pub fn rec_forget(storage: State<Storage>) -> Result<(), String> {
+pub fn rec_forget(storage: &Storage) -> Result<(), String> {
     let mut events = storage.events.lock().unwrap();
     events.clear();
     storage.save_events(&events)
 }
 
-/// Used by the window set-up in main.rs.
-pub fn install(app: &tauri::App) -> String {
-    let storage = Storage::load(app.handle());
-    let script = storage.boot_script();
-    app.manage(storage);
-    script
+/// Every saved value (the web window hands them to the page before it starts).
+impl Storage {
+    pub fn get(&self, key: &str) -> Option<String> {
+        self.values.lock().unwrap().get(key).cloned()
+    }
 }

@@ -8,6 +8,7 @@
 //! Rules (see docs/PLAYBACK.md): audio is only played, never written to disk.
 //! That is why the librespot cache is created WITHOUT an audio folder.
 
+use crate::Ctx;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +26,6 @@ use librespot::playback::config::{AudioFormat, PlayerConfig};
 use librespot::playback::mixer::{self, Mixer, MixerConfig};
 use librespot::playback::player::{Player, PlayerEvent};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 /// Client ID and scopes librespot uses for its login (the same as Spotify's desktop app).
@@ -86,7 +86,7 @@ enum UiEvent {
     Stopped,
 }
 
-fn cache(app: &AppHandle) -> Result<Cache, String> {
+fn cache(app: &Ctx) -> Result<Cache, String> {
     let dir: PathBuf = app
         .path()
         .app_data_dir()
@@ -97,7 +97,7 @@ fn cache(app: &AppHandle) -> Result<Cache, String> {
 }
 
 async fn connect(
-    app: &AppHandle,
+    app: &Ctx,
     state: &PlayerState,
     credentials: Credentials,
 ) -> Result<Account, String> {
@@ -152,9 +152,9 @@ async fn connect(
 }
 
 /// Passes librespot's player events on to the UI.
-fn forward_events(app: AppHandle, player: &Player) {
+fn forward_events(app: Ctx, player: &Player) {
     let mut events = player.get_player_event_channel();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         while let Some(event) = events.recv().await {
             let uri = |id: &SpotifyUri| id.to_uri().unwrap_or_default();
             let ui = match event {
@@ -238,10 +238,9 @@ async fn with_engine<T>(state: &PlayerState, f: impl FnOnce(&Engine) -> T) -> Re
 // ---------------- commands called from the UI ----------------
 
 /// Opens the browser for Spotify login, then connects.
-#[tauri::command]
 pub async fn spotify_login(
-    app: AppHandle,
-    state: State<'_, PlayerState>,
+    app: Ctx,
+    state: &PlayerState,
 ) -> Result<Account, String> {
     let client = OAuthClientBuilder::new(LOGIN_CLIENT_ID, LOGIN_REDIRECT, LOGIN_SCOPES.to_vec())
         .open_in_browser()
@@ -264,10 +263,9 @@ pub async fn spotify_login(
 }
 
 /// Logs in silently with remembered credentials, if there are any.
-#[tauri::command]
 pub async fn spotify_restore(
-    app: AppHandle,
-    state: State<'_, PlayerState>,
+    app: Ctx,
+    state: &PlayerState,
 ) -> Result<Option<Account>, String> {
     if state.0.lock().await.is_some() {
         return Ok(None);
@@ -278,8 +276,7 @@ pub async fn spotify_restore(
     }
 }
 
-#[tauri::command]
-pub async fn spotify_logout(app: AppHandle, state: State<'_, PlayerState>) -> Result<(), String> {
+pub async fn spotify_logout(app: Ctx, state: &PlayerState) -> Result<(), String> {
     if let Some(engine) = state.0.lock().await.take() {
         engine.player.stop();
         engine.session.shutdown();
@@ -295,8 +292,7 @@ pub async fn spotify_logout(app: AppHandle, state: State<'_, PlayerState>) -> Re
 }
 
 /// Looks up a track (name, artists, cover) without playing it.
-#[tauri::command]
-pub async fn track_info(input: String, state: State<'_, PlayerState>) -> Result<TrackInfo, String> {
+pub async fn track_info(input: String, state: &PlayerState) -> Result<TrackInfo, String> {
     let uri = parse_track(&input).ok_or("That is not a Spotify track link.")?;
     let id = match &uri {
         SpotifyUri::Track { id } => id.to_base62().map_err(|e| e.to_string())?,
@@ -324,11 +320,10 @@ pub async fn track_info(input: String, state: State<'_, PlayerState>) -> Result<
     })
 }
 
-#[tauri::command]
 pub async fn play_track(
     input: String,
     position_ms: Option<u32>,
-    state: State<'_, PlayerState>,
+    state: &PlayerState,
 ) -> Result<(), String> {
     let uri = parse_track(&input).ok_or("That is not a Spotify track link.")?;
     with_engine(&state, |e| {
@@ -337,24 +332,20 @@ pub async fn play_track(
     .await
 }
 
-#[tauri::command]
-pub async fn pause(state: State<'_, PlayerState>) -> Result<(), String> {
+pub async fn pause(state: &PlayerState) -> Result<(), String> {
     with_engine(&state, |e| e.player.pause()).await
 }
 
-#[tauri::command]
-pub async fn resume(state: State<'_, PlayerState>) -> Result<(), String> {
+pub async fn resume(state: &PlayerState) -> Result<(), String> {
     with_engine(&state, |e| e.player.play()).await
 }
 
-#[tauri::command]
-pub async fn seek(position_ms: u32, state: State<'_, PlayerState>) -> Result<(), String> {
+pub async fn seek(position_ms: u32, state: &PlayerState) -> Result<(), String> {
     with_engine(&state, |e| e.player.seek(position_ms)).await
 }
 
 /// `volume` from 0.0 to 1.0
-#[tauri::command]
-pub async fn set_volume(volume: f32, state: State<'_, PlayerState>) -> Result<(), String> {
+pub async fn set_volume(volume: f32, state: &PlayerState) -> Result<(), String> {
     let v = (volume.clamp(0.0, 1.0) * u16::MAX as f32) as u16;
     with_engine(&state, |e| e.mixer.set_volume(v)).await
 }
@@ -374,19 +365,19 @@ pub struct WebToken {
 /// web player keeps working after restarts without logging in again.
 static WEB_OAUTH: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
 
-fn refresh_file(app: &AppHandle) -> Option<PathBuf> {
+fn refresh_file(app: &Ctx) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("spotify").join("web-refresh"))
 }
 
 /// The Client ID saved with the last web player login, if any.
-pub(crate) fn saved_web_client_id(app: &AppHandle) -> Option<String> {
+pub(crate) fn saved_web_client_id(app: &Ctx) -> Option<String> {
     let saved = std::fs::read_to_string(refresh_file(app)?).ok()?;
     let (id, _) = saved.trim().split_once('\n')?;
     Some(id.trim().to_string())
 }
 
 /// Saved as two lines: the client ID the token belongs to, then the refresh token.
-fn remember_web_token(app: &AppHandle, client_id: &str, token: &librespot::oauth::OAuthToken) {
+fn remember_web_token(app: &Ctx, client_id: &str, token: &librespot::oauth::OAuthToken) {
     *WEB_OAUTH.lock().unwrap() = Some((token.access_token.clone(), token.expires_at));
     if let Some(file) = refresh_file(app) {
         if let Some(dir) = file.parent() {
@@ -404,7 +395,7 @@ fn remember_web_token(app: &AppHandle, client_id: &str, token: &librespot::oauth
 /// Spotify reject the second one and invalidate the saved login.
 static REFRESH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-async fn oauth_web_token(app: &AppHandle) -> Result<WebToken, String> {
+async fn oauth_web_token(app: &Ctx) -> Result<WebToken, String> {
     let _guard = REFRESH_LOCK.lock().await;
     if let Some((access, until)) = WEB_OAUTH.lock().unwrap().clone() {
         if until > std::time::Instant::now() + Duration::from_secs(60) {
@@ -444,8 +435,7 @@ async fn oauth_web_token(app: &AppHandle) -> Result<WebToken, String> {
 /// make it hang silently), so there is no other fallback here.
 /// Logs in for the web player with the user's own Spotify developer app
 /// (developer.spotify.com/dashboard, redirect URI http://127.0.0.1:8898/login).
-#[tauri::command]
-pub async fn web_login(app: AppHandle, client_id: String) -> Result<(), String> {
+pub async fn web_login(app: Ctx, client_id: String) -> Result<(), String> {
     let mut client_id = client_id.trim().to_string();
     if client_id.is_empty() {
         // reconnecting: reuse the Client ID saved with the last web player login
@@ -484,35 +474,32 @@ const WEB_LOGIN_SCOPES: &[&str] = &[
 ];
 
 /// The web player token, for Spotify Web API calls made from Rust.
-pub(crate) async fn web_access_token(app: &AppHandle) -> Result<String, String> {
+pub(crate) async fn web_access_token(app: &Ctx) -> Result<String, String> {
     Ok(oauth_web_token(app).await?.access_token)
 }
 
-#[tauri::command]
-pub async fn web_token(app: AppHandle) -> Result<WebToken, String> {
+pub async fn web_token(app: Ctx) -> Result<WebToken, String> {
     oauth_web_token(&app).await
 }
 
 
 // ---------------- "Normalize volume" setting ----------------
 
-fn normalize_file(app: &AppHandle) -> Option<PathBuf> {
+fn normalize_file(app: &Ctx) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("normalize-volume"))
 }
 
-fn normalize_enabled(app: &AppHandle) -> bool {
+fn normalize_enabled(app: &Ctx) -> bool {
     normalize_file(app).map(|f| f.exists()).unwrap_or(false)
 }
 
-#[tauri::command]
-pub fn get_normalize(app: AppHandle) -> bool {
+pub fn get_normalize(app: Ctx) -> bool {
     normalize_enabled(&app)
 }
 
 /// Turns volume normalization on or off. It applies to Kickgate's own player
 /// (librespot) from the next start; Spotify's web player has no such option.
-#[tauri::command]
-pub fn set_normalize(app: AppHandle, on: bool) -> Result<(), String> {
+pub fn set_normalize(app: Ctx, on: bool) -> Result<(), String> {
     let file = normalize_file(&app).ok_or("no app folder")?;
     if on {
         if let Some(dir) = file.parent() {
@@ -560,11 +547,10 @@ fn collect_track_uris(v: &serde_json::Value, out: &mut Vec<String>) {
 
 /// Spotify's own song radio for a track (what the official app plays after it),
 /// in Spotify's order. Used as one signal among others by Kickgate's radio.
-#[tauri::command]
 pub async fn spotify_radio(
     input: String,
     count: Option<usize>,
-    state: State<'_, PlayerState>,
+    state: &PlayerState,
 ) -> Result<Vec<RadioSong>, String> {
     let uri = parse_track(&input).ok_or("That is not a Spotify track link.")?;
     let session = with_engine(&state, |e| e.session.clone()).await?;

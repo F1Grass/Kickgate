@@ -7,6 +7,7 @@
 //!
 //! Answers are kept in the app's data folder, so each artist is looked up once.
 
+use crate::Ctx;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -14,7 +15,6 @@ use std::time::{Duration, Instant};
 
 use kickgate_core::flow::builtin_genres;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
 
 const USER_AGENT: &str = concat!("Kickgate/", env!("CARGO_PKG_VERSION"), " ( https://github.com/F1Grass/Kickgate )");
@@ -23,7 +23,7 @@ const LIST_MAX_AGE_S: u64 = 30 * 86_400;
 /// Ask again about artists nobody knew after this long.
 const RETRY_UNKNOWN_S: u64 = 14 * 86_400;
 
-fn data_file(app: &AppHandle, name: &str) -> PathBuf {
+fn data_file(app: &Ctx, name: &str) -> PathBuf {
     app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join(name)
 }
 
@@ -93,7 +93,7 @@ async fn download_list() -> Result<Vec<String>, String> {
 
 /// All genres for the style picker: Kickgate's own list plus MusicBrainz's
 /// (downloaded once a month), sorted A to Z.
-pub(crate) async fn all_genres(app: &AppHandle) -> Vec<String> {
+pub(crate) async fn all_genres(app: &Ctx) -> Vec<String> {
     let mut cache = list_cache().lock().await;
     if let Some(list) = cache.as_ref() {
         return list.clone();
@@ -119,8 +119,7 @@ pub(crate) async fn all_genres(app: &AppHandle) -> Vec<String> {
 }
 
 /// The style picker's genre list.
-#[tauri::command]
-pub async fn genre_list(app: AppHandle) -> Vec<String> {
+pub async fn genre_list(app: Ctx) -> Vec<String> {
     all_genres(&app).await
 }
 
@@ -208,8 +207,7 @@ async fn deezer_genres(isrc: &str) -> Option<Vec<String>> {
 
 /// The genre(s) of a song, from its main artist: at most two, most fitting
 /// first, empty when nobody knows. Shown under the song that is playing.
-#[tauri::command]
-pub async fn song_genre(app: AppHandle, artist_id: String, artist_name: String, isrc: Option<String>) -> Vec<String> {
+pub async fn song_genre(app: Ctx, artist_id: String, artist_name: String, isrc: Option<String>) -> Vec<String> {
     let file = data_file(&app, "genres-artists.json");
     {
         let mut cache = artist_cache().lock().await;

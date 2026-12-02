@@ -19,9 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::AppHandle;
-#[cfg(windows)]
-use tauri::Emitter;
+use crate::Ctx;
 
 /// Number of bars the UI draws (must match BANDS in ui/visualizer.js).
 pub const BANDS: usize = 48;
@@ -31,14 +29,12 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// File that exists only while we are starting to listen. If Kickgate crashed
 /// during that moment, the file is still there next time and we don't try again.
-fn guard_file(app: &AppHandle) -> Option<std::path::PathBuf> {
-    use tauri::Manager;
+fn guard_file(app: &Ctx) -> Option<std::path::PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("viz-starting"))
 }
 
 // async: runs off the main thread, so the window never freezes while Windows answers.
-#[tauri::command]
-pub async fn viz_start(app: AppHandle) -> Result<(), String> {
+pub async fn viz_start(app: Ctx) -> Result<(), String> {
     let guard = guard_file(&app);
     if guard.as_ref().is_some_and(|g| g.exists()) {
         return Err("listening to Kickgate's sound crashed last time, so it stays off (delete the file viz-starting in Kickgate's app data folder to try again)".into());
@@ -57,7 +53,7 @@ pub async fn viz_start(app: AppHandle) -> Result<(), String> {
         }
         RUNNING.store(false, Ordering::SeqCst);
     });
-    let res = tauri::async_runtime::spawn_blocking(move || {
+    let res = tokio::task::spawn_blocking(move || {
         rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| Err("the sound device did not answer".into()))
     })
     .await
@@ -72,7 +68,6 @@ pub async fn viz_start(app: AppHandle) -> Result<(), String> {
     res
 }
 
-#[tauri::command]
 pub fn viz_stop() {
     RUNNING.store(false, Ordering::SeqCst);
 }
@@ -148,7 +143,7 @@ fn open_capture(host: &cpal::Host) -> Result<Capture, String> {
 }
 
 #[cfg(windows)]
-fn run(app: AppHandle, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+fn run(app: Ctx, ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
     let host = cpal::default_host();
@@ -373,7 +368,7 @@ impl OutroDetector {
 }
 
 #[cfg(not(windows))]
-fn run(_app: AppHandle, _ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+fn run(_app: Ctx, _ready: &std::sync::mpsc::Sender<Result<(), String>>) -> Result<(), String> {
     Err("listening to the speakers works only on Windows for now".into())
 }
 

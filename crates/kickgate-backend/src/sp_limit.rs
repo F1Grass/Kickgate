@@ -87,7 +87,6 @@ pub fn background_ok() -> bool {
 }
 
 /// The page hit a 429 itself (its own requests count toward the same limit).
-#[tauri::command]
 pub fn spotify_limit_hit(secs: Option<u64>) {
     hit(secs.map(Duration::from_secs));
 }

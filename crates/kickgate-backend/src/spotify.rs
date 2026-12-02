@@ -1,12 +1,12 @@
 //! Spotify Web API from Rust: song types and an authenticated GET.
 //! Uses the same token as the web player (the user's own Spotify app).
 
+use crate::Ctx;
 use std::time::Duration;
 
 use kickgate_core::model::Artist;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
 
 use crate::sp_limit;
 
@@ -95,7 +95,7 @@ pub struct Api {
 }
 
 impl Api {
-    pub async fn new(app: &AppHandle) -> Result<Api, String> {
+    pub async fn new(app: &Ctx) -> Result<Api, String> {
         let token = crate::player::web_access_token(app).await?;
         let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
         Ok(Api { client, token })
@@ -152,8 +152,7 @@ fn search_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String,
 
 /// Songs and playlists for a search. Returns Spotify's answer as it is (the page
 /// already knows its shape). On Spotify's limit the error is "LIMIT:<seconds>".
-#[tauri::command]
-pub async fn spotify_search(app: AppHandle, q: String) -> Result<serde_json::Value, String> {
+pub async fn spotify_search(app: Ctx, q: String) -> Result<serde_json::Value, String> {
     let q: String = q.trim().chars().take(240).collect(); // Spotify refuses queries over 250 characters
     if q.is_empty() {
         return Ok(serde_json::json!({}));

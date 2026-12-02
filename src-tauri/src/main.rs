@@ -1,63 +1,23 @@
 // Hides the extra console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod features;
-mod filters;
-mod flow_build;
-mod genres;
-mod home_load;
-mod listenbrainz;
+mod commands;
 mod native;
-mod player;
-mod radio_build;
-mod setup;
-mod sp_limit;
-mod spotify;
-mod storage;
-mod style_lookup;
-mod viz;
-mod world_radio;
 
-use kickgate_core::dj::{order_playlist, plan_transitions, Transition};
-use kickgate_core::model::Track;
-use serde::Serialize;
+use commands::*;
+use kickgate_backend::Ctx;
+use tauri::{Emitter, Manager};
 
-pub(crate) const BLOCKLIST: &str = include_str!("../../blocklist/ai-artists.toml");
-
-#[derive(Serialize)]
-struct AppInfo {
-    version: &'static str,
-    blocked_artists: usize,
-}
-
-/// Called from the UI (ui/main.js) to show that Rust and the UI talk to each other.
 #[tauri::command]
-fn app_info() -> AppInfo {
-    AppInfo {
-        version: env!("CARGO_PKG_VERSION"),
-        blocked_artists: filters::ai_filter(Vec::new()).blocklist.len(),
-    }
+fn app_info() -> kickgate_backend::AppInfo {
+    kickgate_backend::app_info()
 }
 
-#[derive(Serialize)]
-struct BlockedArtist {
-    id: String,
-    name: String,
-    evidence: String,
-}
-
-/// The community AI blocklist, used to hide songs and to list it in Settings.
 #[tauri::command]
-fn blocklist() -> Vec<BlockedArtist> {
-    filters::ai_filter(Vec::new())
-        .blocklist
-        .confirmed()
-        .into_iter()
-        .map(|e| BlockedArtist { id: e.id, name: e.name, evidence: e.evidence })
-        .collect()
+fn blocklist() -> Vec<kickgate_backend::BlockedArtist> {
+    kickgate_backend::blocklist()
 }
 
-/// Orders radio candidates (see kickgate-core/src/radio.rs). Returns track IDs.
 #[tauri::command]
 fn radio_plan(
     candidates: Vec<kickgate_core::radio::Candidate>,
@@ -65,40 +25,14 @@ fn radio_plan(
     allowlist: Vec<String>,
     seed_artist: Option<String>,
     limit: usize,
-    storage: tauri::State<storage::Storage>,
+    ctx: tauri::State<Ctx>,
 ) -> Vec<String> {
-    let filter = filters::ai_filter(allowlist);
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    // small random nudge per song, so every radio is a bit different
-    let jitter = |id: &str| {
-        let mut h = seed ^ 0x9E37_79B9_7F4A_7C15;
-        for b in id.bytes() {
-            h = (h ^ b as u64).wrapping_mul(0x0100_0000_01B3);
-        }
-        (h % 1000) as f32 / 1000.0
-    };
-    let taste = storage.taste();
-    kickgate_core::radio::plan(candidates, &exclude.into_iter().collect(), &filter, &taste, seed_artist.as_deref(), jitter, limit)
+    kickgate_backend::radio_plan(&ctx, candidates, exclude, allowlist, seed_artist, limit)
 }
 
-#[derive(Serialize)]
-struct MixPlan {
-    /// Track IDs in mix order.
-    order: Vec<String>,
-    transitions: Vec<Transition>,
-}
-
-/// Orders a playlist DJ-style and plans the blends. Called from the DJ Mix screen.
 #[tauri::command]
-fn plan_mix(tracks: Vec<Track>) -> MixPlan {
-    let ordered = order_playlist(&tracks);
-    MixPlan {
-        order: ordered.iter().map(|t| t.id.clone()).collect(),
-        transitions: plan_transitions(&ordered),
-    }
+fn plan_mix(tracks: Vec<kickgate_core::model::Track>) -> kickgate_backend::MixPlan {
+    kickgate_backend::plan_mix(tracks)
 }
 
 /// Prints messages from the UI (console warnings, errors, blocked requests) to the terminal,
@@ -109,14 +43,20 @@ fn ui_log(level: String, message: String) {
 }
 
 fn main() {
+    // One runtime for Tauri and Kickgate's own background work.
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("could not start the async runtime");
+    tauri::async_runtime::set(runtime.handle().clone());
     tauri::Builder::default()
-        .manage(player::PlayerState::default())
-        .manage(features::FeatureState::default())
-        .setup(|app| {
+        .setup(move |app| {
+            let data_dir = app.path().app_data_dir()?;
+            let handle = app.handle().clone();
+            let ctx = Ctx::new(data_dir, runtime.handle().clone(), Box::new(move |name, payload| {
+                let _ = handle.emit(name, payload);
+            }));
             // The window is made here (not from tauri.conf.json) so that everything
             // Kickgate saved is handed to the page before it starts.
-            let boot = storage::install(app);
-            filters::install(app.handle());
+            let boot = ctx.storage().boot_script();
+            app.manage(ctx);
             let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window in tauri.conf.json")?;
             tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.initialization_script(&boot).build()?;
             native::setup(app);

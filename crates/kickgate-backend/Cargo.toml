@@ -1,0 +1,24 @@
+[package]
+name = "kickgate-backend"
+description = "Kickgate's app logic (Spotify, filters, Flow, radio, stats, storage), independent of the window that shows it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kickgate-core = { path = "../kickgate-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt"] }
+futures-util = "0.3"
+# opens links (Spotify dashboard, evidence pages) in the browser
+open = "5"
+# Spotify playback. Default features are off so no Spotify Connect discovery
+# (mDNS) is included; rustls avoids needing OpenSSL on Windows.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+librespot = { version = "0.8.0", default-features = false, features = ["rodio-backend", "rustls-tls-webpki-roots"] }
+
+# Listens to the speakers (Windows loopback) so the visualizer follows the real sound.
+[target.'cfg(windows)'.dependencies]
+cpal = "0.16"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Diagnostics_ToolHelp"] }
