@@ -45,7 +45,7 @@ const USER_AGENT: &str = concat!(
     " ( https://github.com/F1Grass/Kickgate )"
 );
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone)]
 pub struct LbSong {
     pub title: String,
     pub artist: String,

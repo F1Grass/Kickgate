@@ -136,12 +136,37 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
 
     // a chosen style doesn't need your top artists to ask ListenBrainz: do both at once
     let lb_mode = mood.lb_mode().to_string();
-    let (top, style_lb) = match &style {
-        Some(st) => {
-            let (top, lb) = futures_util::future::join(top_artists(&app), listenbrainz::lb_radio(app.clone(), st.clone(), Some(lb_mode.clone()), Some("tag".into()))).await;
-            (top, Some(lb))
+    // ListenBrainz builds its playlist while we wait and is sometimes very slow: never wait
+    // more than 8 s for it (Spotify's genre search below fills in)
+    let lb_wait = Duration::from_secs(8);
+    let lb_capped = |prompt: String, kind: &'static str, mode: String| {
+        let app = app.clone();
+        async move {
+            tokio::time::timeout(lb_wait, listenbrainz::lb_radio(app, prompt, Some(mode), Some(kind.into())))
+                .await
+                .unwrap_or_else(|_| Err("ListenBrainz took longer than 8 s, skipped this time".into()))
         }
-        None => (top_artists(&app).await, None),
+    };
+    let token = player::web_access_token(&app).await.ok();
+    // for a style: Spotify's genre search at the same time as ListenBrainz and your top artists
+    let (style_q, token_q) = (style.clone(), token.clone());
+    let genre_search = async move {
+        let mut found = Vec::new();
+        let Some(st) = style_q else { return found };
+        let s = Searcher::new(token_q);
+        let year = 1990 + (salt % 30) as u32;
+        let qs = [format!("genre:\"{st}\""), format!("genre:\"{st}\" year:{year}-{}", year + 8)];
+        let (a, b) = futures_util::future::join(s.clone_fresh().search_owned(qs[0].clone()), s.search_owned(qs[1].clone())).await;
+        found.extend(a);
+        found.extend(b);
+        found
+    };
+    let (top, style_lb, genre_found) = match &style {
+        Some(st) => {
+            let (top, lb, g) = futures_util::future::join3(top_artists(&app), lb_capped(st.clone(), "tag", lb_mode.clone()), genre_search).await;
+            (top, Some(lb), g)
+        }
+        None => (top_artists(&app).await, None, Vec::new()),
     };
     let top_ids: HashSet<&str> = top.iter().map(|(id, _)| id.as_str()).collect();
     let liked_ids: HashSet<&str> = req.liked.iter().map(|t| t.id.as_str()).collect();
@@ -164,7 +189,7 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
     let mut lb_songs = Vec::new();
     let lb_answer = match (style_lb, &prompt) {
         (Some(done), _) => Some(done),
-        (None, Some(p)) => Some(listenbrainz::lb_radio(app.clone(), p.clone(), Some(lb_mode), Some(kind.into())).await),
+        (None, Some(p)) => Some(lb_capped(p.clone(), kind, lb_mode).await),
         (None, None) => None,
     };
     if let Some(answer) = lb_answer {
@@ -181,12 +206,41 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
     }
 
     let mut cands: Cands = HashMap::new();
-    let token = player::web_access_token(&app).await.ok();
-    let mut searcher = Searcher::new(token);
+    let mut searcher = Searcher::new(token.clone());
     let mut matches = load_matches(&app);
     let mut lb_found = 0;
-    for (rank, song) in lb_songs.iter().take(20).enumerate() {
-        if let Some(t) = find_on_spotify(&mut searcher, &mut matches, song).await {
+    // ListenBrainz songs -> Spotify songs, six at a time instead of one after another
+    let wanted: Vec<&listenbrainz::LbSong> = lb_songs.iter().take(16).collect();
+    let mut found: Vec<Option<crate::radio_build::SpTrackLite>> = vec![None; wanted.len()];
+    let mut todo: Vec<(usize, String, listenbrainz::LbSong)> = Vec::new();
+    for (i, song) in wanted.iter().enumerate() {
+        let key = crate::radio_build::match_key(song);
+        match matches.get(&key) {
+            Some(hit) => found[i] = hit.clone(),
+            None => todo.push((i, key, (*song).clone())),
+        }
+    }
+    for chunk in todo.chunks(6) {
+        let jobs = chunk.iter().cloned().map(|(i, key, song)| {
+            let tok = token.clone();
+            async move {
+                let mut s = Searcher::new(tok);
+                let mut m: crate::radio_build::Matches = HashMap::new();
+                let hit = find_on_spotify(&mut s, &mut m, &song).await;
+                let searched = m.contains_key(&key);
+                (i, key, hit, searched, s.used)
+            }
+        });
+        for (i, key, hit, searched, used) in futures_util::future::join_all(jobs).await {
+            searcher.used += used;
+            if searched {
+                matches.insert(key, hit.clone());
+            }
+            found[i] = hit;
+        }
+    }
+    for (rank, hit) in found.into_iter().enumerate() {
+        if let Some(t) = hit {
             lb_found += 1;
             let ui = UiTrack { id: format!("sp-{}", t.id), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
             let in_style = style.is_some();
@@ -202,24 +256,50 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
 
     // 2. a style but little from ListenBrainz: Spotify search by genre
     let mut from_search = 0;
-    if let Some(st) = &style {
-        if lb_found < 8 {
-            let year = 1990 + (salt % 30) as u32;
-            for q in [format!("genre:\"{st}\""), format!("genre:\"{st}\" year:{year}-{}", year + 8)] {
-                for t in searcher.search(&q).await {
-                    from_search += 1;
-                    add(&mut cands, t.ui(), |s| s.in_style = true);
+    // (asked at the same time as ListenBrainz, above); used fully when ListenBrainz found little
+    for t in genre_found.into_iter().take(if lb_found < 8 { 20 } else { 8 }) {
+        from_search += 1;
+        add(&mut cands, t.ui(), |s| s.in_style = true);
+    }
+
+    // what Kickgate already knows about each artist's styles (MusicBrainz, remembered on this computer)
+    let artist_ids: Vec<String> = cands.values().flat_map(|(t, _)| t.artists.iter().take(2).map(|a| a.id.clone())).chain(req.liked.iter().flat_map(|t| t.artists.iter().take(2).map(|a| a.id.clone()))).collect();
+    let artist_styles = match &style {
+        Some(_) => crate::genres::artist_genres(&app, &artist_ids).await,
+        None => HashMap::new(),
+    };
+    // Some(true) = the artist is known to play this style, Some(false) = known, but other styles
+    let fits_style = |t: &UiTrack| -> Option<bool> {
+        let st = style.as_deref()?;
+        let mut known_any = false;
+        for a in t.artists.iter().take(2) {
+            if let Some(gs) = artist_styles.get(&a.id).filter(|g| !g.is_empty()) {
+                known_any = true;
+                if gs.iter().any(|g| style_close(g, st)) {
+                    return Some(true);
                 }
             }
         }
+        known_any.then_some(false)
+    };
+    let mut dropped = 0;
+    if style.is_some() {
+        let before = cands.len();
+        cands.retain(|_, (t, _)| fits_style(t) != Some(false));
+        dropped = before - cands.len();
     }
 
-    // 3. your Liked Songs: all of them for "my taste", only fitting artists for a style
+    // 3. your Liked Songs: all of them for "my taste"; for a style, the ones whose artist is
+    // known to play it (or that ListenBrainz/Spotify also brought up)
     let style_artists: HashSet<String> = cands.values().flat_map(|(t, _)| t.artists.iter().map(|a| a.id.clone())).collect();
     let mut liked: Vec<&UiTrack> = req
         .liked
         .iter()
-        .filter(|t| style.is_none() || t.artists.iter().any(|a| style_artists.contains(&a.id)))
+        .filter(|t| match fits_style(t) {
+            _ if style.is_none() => true,
+            Some(fit) => fit,
+            None => t.artists.iter().any(|a| style_artists.contains(&a.id)),
+        })
         .collect();
     liked.sort_by_key(|t| hash(&t.id) ^ salt);
     let in_style = style.is_some();
@@ -239,16 +319,18 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
 
     // 4. energy and tempo, to judge the mood (ReccoBeats, remembered on this computer)
     let refs: Vec<SongRef> = cands.keys().map(|id| SongRef { id: id.clone(), isrc: None, name: None, artist: None }).collect();
-    let feats = features::lookup(&app, &features_state, refs, 0).await.unwrap_or_default();
+    // at most 4 s: songs without energy still get picked, just judged on less
+    let feats = tokio::time::timeout(Duration::from_secs(4), features::lookup(&app, &features_state, refs, 0)).await.ok().and_then(|r| r.ok()).unwrap_or_default();
 
     eprintln!(
-        "[flow] {} / {}: ListenBrainz {} songs ({} on Spotify), search {}, {} searches, {} candidates, {} with energy, {:.1} s",
+        "[flow] {} / {}: ListenBrainz {} songs ({} on Spotify), search {}, {} searches, {} off-style dropped, {} candidates, {} with energy, {:.1} s",
         mood.label(),
         style.as_deref().unwrap_or("my taste"),
         lb_songs.len(),
         lb_found,
         from_search,
         searcher.used,
+        dropped,
         cands.len(),
         feats.len(),
         started.elapsed().as_secs_f32()
@@ -295,4 +377,28 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         sources.push("your Liked Songs");
     }
     Ok(FlowResult { songs, style, sources, need_token })
+}
+
+/// An artist style that counts for the chosen one: the same, one inside the other
+/// ("house" / "electro house"), or both ending the same way past the first word
+/// ("bass house" / "electro house"), so close relatives stay in.
+fn style_close(artist_style: &str, chosen: &str) -> bool {
+    let (a, c) = (artist_style.trim(), chosen.trim());
+    if a == c || a.contains(c) || c.contains(a) {
+        return true;
+    }
+    let last = |s: &str| s.rsplit(' ').next().unwrap_or(s).to_string();
+    a.contains(' ') && c.contains(' ') && last(a) == last(c)
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::style_close;
+    #[test]
+    fn close_styles() {
+        assert!(style_close("electro house", "bass house"));
+        assert!(style_close("house", "electro house"));
+        assert!(!style_close("pop", "electro house"));
+        assert!(!style_close("trance", "eurodance"));
+    }
 }

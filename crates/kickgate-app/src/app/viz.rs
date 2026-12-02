@@ -12,6 +12,9 @@ const BANDS: usize = kickgate_backend::viz::BANDS;
 pub(crate) struct Viz {
     levels: Vec<f32>,
     noise: Vec<f32>,
+    /// the little caps over the bars: height, and frames left before they start to fall
+    peaks: Vec<f32>,
+    hold: Vec<u8>,
     real: Option<(Instant, Vec<f32>)>,
     timer: Option<slint::Timer>,
     started: Option<Instant>,
@@ -53,23 +56,25 @@ impl Viz {
                 ((body * (0.5 + self.noise[i] * 0.7) + low + high) * 0.75).min(1.0)
             };
             let cur = self.levels[i];
-            // quick to rise, slow to fall: the bars breathe instead of flicker
-            let speed = if target > cur { 0.5 } else { 0.14 };
+            let speed = if target > cur { 0.6 } else { 0.2 };
             self.levels[i] = cur + (target - cur) * speed;
         }
-    }
-
-    /// What the bars show: neighbours blended (smoother shape), halved to 24 bands and
-    /// mirrored, so the bass sits in the middle and the highs fade out to both sides.
-    fn shown(&self) -> Vec<f32> {
-        let n = self.levels.len();
-        if n == 0 {
-            return vec![];
+        // caps (like the web window): jump up with the bar, hang a moment, then drift down
+        if self.peaks.len() != BANDS {
+            self.peaks = vec![0.0; BANDS];
+            self.hold = vec![0; BANDS];
         }
-        let at = |i: isize| self.levels[i.clamp(0, n as isize - 1) as usize];
-        let smooth: Vec<f32> = (0..n as isize).map(|i| at(i - 1) * 0.25 + at(i) * 0.5 + at(i + 1) * 0.25).collect();
-        let half: Vec<f32> = smooth.chunks(2).map(|c| c.iter().copied().fold(0.0, f32::max)).collect();
-        half.iter().rev().chain(half.iter()).copied().collect()
+        for i in 0..BANDS {
+            let v = self.levels[i].max(0.0).powf(0.85);
+            if v >= self.peaks[i] {
+                self.peaks[i] = v;
+                self.hold[i] = 18;
+            } else if self.hold[i] > 0 {
+                self.hold[i] -= 1;
+            } else {
+                self.peaks[i] = (self.peaks[i] - 0.012).max(0.0);
+            }
+        }
     }
 }
 
@@ -118,11 +123,13 @@ impl App {
             return;
         }
         self.viz.step(playing);
-        let quiet = self.viz.levels.iter().all(|v| *v < 0.005);
+        let quiet = self.viz.levels.iter().chain(&self.viz.peaks).all(|v| *v < 0.005);
         if quiet && self.viz.quiet {
             return; // nothing moves: don't redraw
         }
         self.viz.quiet = quiet;
-        self.ui.set_viz_levels(ModelRc::new(VecModel::from(self.viz.shown())));
+        // the bands, then the caps (VizBars reads both from one list)
+        let both: Vec<f32> = self.viz.levels.iter().chain(&self.viz.peaks).copied().collect();
+        self.ui.set_viz_levels(ModelRc::new(VecModel::from(both)));
     }
 }

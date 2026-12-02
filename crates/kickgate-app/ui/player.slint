@@ -283,7 +283,7 @@ export component NowPanel inherits Rectangle {
         }
         // visualizer in its own strip under the cover (on top of a light cover the bars were hard to see)
         if viz-on && now.has-song: VizBars {
-            height: 40px;
+            height: 34px;
             levels: root.levels;
             low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
             high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;

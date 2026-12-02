@@ -122,6 +122,16 @@ pub(crate) struct Searcher {
 }
 
 impl Searcher {
+    /// Another searcher on the same connection, with its own counters.
+    pub(crate) fn clone_fresh(&self) -> Searcher {
+        Searcher { client: self.client.clone(), token: self.token.clone(), used: 0, failed: 0 }
+    }
+
+    /// `search` that owns its searcher, so two can run at the same time.
+    pub(crate) async fn search_owned(mut self, q: String) -> Vec<SpTrack> {
+        self.search(&q).await
+    }
+
     pub(crate) fn new(token: Option<String>) -> Self {
         static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
         let client = CLIENT
@@ -129,6 +139,7 @@ impl Searcher {
                 reqwest::Client::builder()
                     .connect_timeout(Duration::from_secs(5))
                     .timeout(Duration::from_secs(8))
+                    .pool_idle_timeout(Duration::from_secs(20))
                     .build()
                     .unwrap_or_default()
             })
@@ -162,13 +173,20 @@ impl Searcher {
             #[serde(default)]
             items: Vec<serde_json::Value>,
         }
-        let res = self
-            .client
-            .get("https://api.spotify.com/v1/search")
-            .query(&[("type", "track"), ("limit", "10"), ("market", "from_token"), ("q", q.as_str())])
-            .bearer_auth(token)
-            .send()
-            .await;
+        let send = || {
+            self.client
+                .get("https://api.spotify.com/v1/search")
+                .query(&[("type", "track"), ("limit", "10"), ("market", "from_token"), ("q", q.as_str())])
+                .bearer_auth(token)
+                .send()
+        };
+        let res = match send().await {
+            Ok(r) => Ok(r),
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                send().await
+            }
+        };
         let res = match res {
             Ok(r) => r,
             Err(e) => {
@@ -285,8 +303,12 @@ pub(crate) fn save_matches(app: &Ctx, m: &mut Matches) {
     }
 }
 
+pub(crate) fn match_key(song: &listenbrainz::LbSong) -> String {
+    format!("{}|{}", norm(&song.artist), norm(&song.title))
+}
+
 pub(crate) async fn find_on_spotify(s: &mut Searcher, matches: &mut Matches, song: &listenbrainz::LbSong) -> Option<SpTrackLite> {
-    let key = format!("{}|{}", norm(&song.artist), norm(&song.title));
+    let key = match_key(song);
     if let Some(hit) = matches.get(&key) {
         return hit.clone();
     }
