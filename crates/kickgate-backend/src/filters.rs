@@ -205,46 +205,46 @@ pub fn ai_filter(extra_allowlist: Vec<String>) -> AiFilter {
 #[derive(Serialize)]
 pub struct Mark {
     /// "blocked" (confirmed AI), "suspicious" (maybe AI) or "hidden" (you hid it).
-    status: &'static str,
+    pub status: &'static str,
     /// Why, in words, for the label's tooltip.
-    why: String,
+    pub why: String,
 }
 
 #[derive(Serialize)]
 pub struct Listed {
-    id: String,
-    name: String,
-    extra: String,
-    at: u64,
+    pub id: String,
+    pub name: String,
+    pub extra: String,
+    pub at: u64,
 }
 
 #[derive(Serialize)]
 pub struct AutoFlag {
-    id: String,
-    name: String,
-    score: f32,
-    reasons: Vec<String>,
+    pub id: String,
+    pub name: String,
+    pub score: f32,
+    pub reasons: Vec<String>,
 }
 
 #[derive(Serialize)]
 pub struct Snapshot {
-    enabled: bool,
-    strict: bool,
+    pub enabled: bool,
+    pub strict: bool,
     /// Artist ID -> label. Artists not listed are fine.
-    artists: HashMap<String, Mark>,
+    pub artists: HashMap<String, Mark>,
     /// Song IDs you hid forever.
-    tracks: Vec<String>,
-    confirmed: Vec<BlocklistEntry>,
-    suspects: Vec<BlocklistEntry>,
-    reported: Vec<Listed>,
-    hidden_artists: Vec<Listed>,
-    hidden_tracks: Vec<Listed>,
-    allowlist: Vec<Listed>,
-    auto: Vec<AutoFlag>,
+    pub tracks: Vec<String>,
+    pub confirmed: Vec<BlocklistEntry>,
+    pub suspects: Vec<BlocklistEntry>,
+    pub reported: Vec<Listed>,
+    pub hidden_artists: Vec<Listed>,
+    pub hidden_tracks: Vec<Listed>,
+    pub allowlist: Vec<Listed>,
+    pub auto: Vec<AutoFlag>,
     /// Artists checked automatically so far.
-    checked: usize,
+    pub checked: usize,
     /// The community list is the newest one from GitHub (not only the one in the app).
-    from_github: bool,
+    pub from_github: bool,
 }
 
 fn listed(m: &HashMap<String, Named>) -> Vec<Listed> {
@@ -339,6 +339,23 @@ fn change(edit: impl FnOnce(&mut Saved)) -> Result<Snapshot, String> {
         write_json("filters.json", &*saved)?;
     }
     Ok(snapshot())
+}
+
+impl Snapshot {
+    /// Should this song stay out of lists and queues? (`id` with or without "sp-")
+    pub fn hides(&self, id: &str, artist_ids: &[&str]) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let bare = id.strip_prefix("sp-").unwrap_or(id);
+        if self.tracks.iter().any(|t| t == id || t.strip_prefix("sp-").unwrap_or(t) == bare) {
+            return true;
+        }
+        artist_ids.iter().any(|a| match self.artists.get(*a) {
+            Some(m) => m.status == "blocked" || m.status == "hidden" || (self.strict && m.status == "suspicious"),
+            None => false,
+        })
+    }
 }
 
 /// Everything the page needs to label and hide songs.

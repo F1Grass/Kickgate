@@ -1,0 +1,94 @@
+<!doctype html>
+<!--
+  Kickgate's hidden player page. Spotify only plays music inside its official
+  web player (Web Playback SDK, needs Widevine), so this tiny invisible page runs
+  it and nothing else. Everything else (what to play, the queue, the screens) is
+  in Rust: Rust sends commands with KG.cmd({...}) and this page reports back with
+  window.ipc.postMessage(JSON).
+-->
+<html>
+<head><meta charset="utf-8"><title>Kickgate player</title></head>
+<body style="margin:0;background:#16130f">
+<script>
+(() => {
+  const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+  const log = (level, ...args) => send({ type: "log", level, message: args.map(String).join(" ") });
+  window.addEventListener("error", (e) => log("error", e.message, e.filename + ":" + e.lineno));
+  window.addEventListener("unhandledrejection", (e) => log("error", "unhandled:", e.reason));
+
+  let player = null;
+  let token = null;
+  let tokenUntil = 0;
+  const waiting = []; // SDK callbacks waiting for a token from Rust
+
+  function giveToken(cb) {
+    if (token && Date.now() < tokenUntil - 60000) return cb(token);
+    waiting.push(cb);
+    if (waiting.length === 1) send({ type: "need-token" });
+  }
+
+  function loadSdk() {
+    return new Promise((resolve, reject) => {
+      if (window.Spotify) return resolve();
+      window.onSpotifyWebPlaybackSDKReady = resolve;
+      const s = document.createElement("script");
+      s.src = "https://sdk.scdn.co/spotify-player.js";
+      s.onerror = () => reject(new Error("Could not load Spotify's web player"));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function start() {
+    if (player) return;
+    try {
+      await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{ audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }] }]);
+    } catch (_) {
+      send({ type: "error", kind: "widevine", message: "Widevine (Spotify's protection module) is not available" });
+      return;
+    }
+    try { await loadSdk(); } catch (e) { send({ type: "error", kind: "sdk", message: String(e.message || e) }); return; }
+    player = new Spotify.Player({ name: "Kickgate", volume: 0.8, getOAuthToken: giveToken });
+    for (const kind of ["initialization_error", "authentication_error", "account_error", "playback_error"]) {
+      player.addListener(kind, ({ message }) => {
+        if (/no list was loaded/i.test(message)) return; // harmless: a pause between songs
+        send({ type: "error", kind, message });
+      });
+    }
+    player.addListener("ready", ({ device_id }) => send({ type: "ready", device_id }));
+    player.addListener("not_ready", () => send({ type: "not-ready" }));
+    player.addListener("player_state_changed", (s) => {
+      if (!s) return;
+      const t = s.track_window && s.track_window.current_track;
+      const uri = t ? ((t.linked_from && t.linked_from.uri) || t.uri) : "";
+      send({ type: "state", uri, paused: s.paused, position: Math.round(s.position) });
+    });
+    const ok = await player.connect();
+    if (!ok) send({ type: "error", kind: "connect", message: "Spotify's web player could not connect" });
+  }
+
+  window.KG = {
+    cmd(c) {
+      switch (c.type) {
+        case "token":
+          token = c.token;
+          tokenUntil = Date.now() + c.expires_in_secs * 1000;
+          waiting.splice(0).forEach((cb) => cb(token));
+          break;
+        case "token-failed":
+          token = null;
+          waiting.splice(0);
+          break;
+        case "start": start(); break;
+        case "pause": player && player.pause(); break;
+        case "resume": player && player.resume(); break;
+        case "seek": player && player.seek(c.ms); break;
+        case "volume": player && player.setVolume(c.value); break;
+        case "activate": player && player.activateElement && player.activateElement(); break;
+      }
+    },
+  };
+  send({ type: "page-ready" });
+})();
+</script>
+</body>
+</html>

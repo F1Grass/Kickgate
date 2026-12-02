@@ -17,27 +17,27 @@ use crate::style_lookup;
 
 #[derive(Serialize)]
 pub struct HomeArtist {
-    id: String,
-    name: String,
-    image: Option<String>,
+    pub id: String,
+    pub name: String,
+    pub image: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct HomeMix {
-    artist_id: String,
-    artist_name: String,
-    tracks: Vec<UiTrack>,
+    pub artist_id: String,
+    pub artist_name: String,
+    pub tracks: Vec<UiTrack>,
 }
 
 #[derive(Serialize, Default)]
 pub struct HomeData {
-    on_repeat: Vec<UiTrack>,
-    recent: Vec<UiTrack>,
-    forgotten: Vec<UiTrack>,
-    artists: Vec<HomeArtist>,
+    pub on_repeat: Vec<UiTrack>,
+    pub recent: Vec<UiTrack>,
+    pub forgotten: Vec<UiTrack>,
+    pub artists: Vec<HomeArtist>,
     /// your Liked Songs among these (for the heart buttons)
-    liked_ids: Vec<String>,
-    mixes: Vec<HomeMix>,
+    pub liked_ids: Vec<String>,
+    pub mixes: Vec<HomeMix>,
 }
 
 /// Songs out of a Spotify list answer (top tracks, recently played, liked songs).

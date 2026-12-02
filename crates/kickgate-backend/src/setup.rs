@@ -19,10 +19,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize)]
 pub struct SetupStatus {
     /// The web player login is saved, made with the user's own Spotify app.
-    connected: bool,
+    pub connected: bool,
     /// The Client ID saved with that login (empty if none).
-    client_id: String,
-    redirect_uri: &'static str,
+    pub client_id: String,
+    pub redirect_uri: &'static str,
 }
 
 /// Is this computer set up already? Called when Kickgate starts.
@@ -38,7 +38,7 @@ pub fn setup_status(app: Ctx) -> SetupStatus {
 #[derive(Serialize)]
 pub struct ClientIdCheck {
     /// The cleaned-up Client ID (spaces and labels removed).
-    client_id: String,
+    pub client_id: String,
     /// "ok", "unknown_client", "redirect_missing", "unreachable" or "bad_format".
     result: &'static str,
     message: String,

@@ -131,6 +131,33 @@ impl Api {
         }
         Err(format!("LIMIT:{}", sp_limit::secs_left().max(1)))
     }
+
+    /// GET a full URL Spotify gave us (the `next` page of a list).
+    pub async fn get_url<T: DeserializeOwned>(&self, url: &str) -> Result<T, String> {
+        let path = url.strip_prefix("https://api.spotify.com/v1").unwrap_or(url);
+        self.get(path).await
+    }
+
+    /// PUT/POST/DELETE to the Web API (start a song on Kickgate's player, save to
+    /// Liked Songs...). Returns the answer's JSON, or `null` when there is none.
+    /// Errors start with the HTTP status, e.g. "404 /me/player/play".
+    pub async fn send(&self, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+        let mut req = self.client.request(method, format!("https://api.spotify.com/v1{path}")).bearer_auth(&self.token);
+        req = match body {
+            Some(b) => req.json(&b),
+            None => req.header(reqwest::header::CONTENT_LENGTH, 0),
+        };
+        let r = req.send().await.map_err(|e| e.to_string())?;
+        let status = r.status().as_u16();
+        if status == 429 {
+            sp_limit::hit(sp_limit::retry_after(r.headers()));
+        }
+        if !r.status().is_success() {
+            return Err(format!("{status} {}", path.split('?').next().unwrap_or(path)));
+        }
+        let text = r.text().await.unwrap_or_default();
+        Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+    }
 }
 
 // ---------- search (what you type in the search bar) ----------

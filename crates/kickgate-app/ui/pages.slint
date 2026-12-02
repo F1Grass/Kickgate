@@ -1,0 +1,311 @@
+// The middle of the window: Home, a playlist, and pages still to come.
+
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconButton, Cover, PrimaryButton, SectionHead, Dropdown, Divider } from "widgets.slint";
+import { Song, MixCard, Choice } from "types.slint";
+
+// One song in a compact list (On repeat, search results).
+component SongTile inherits Rectangle {
+    in property <Song> song;
+    in property <bool> current;
+    callback play();
+    height: 53px;
+    border-radius: Theme.radius;
+    background: touch.has-hover ? Theme.surface-2 : transparent;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 6px;
+        spacing: 12px;
+        Cover { y: (parent.height - self.height) / 2; width: 40px; height: 40px; source: song.cover; has-source: song.has-cover; tint: song.tint; initial: song.initial; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text { text: song.title; color: current ? Theme.accent : Theme.text; overflow: elide; }
+            Text { text: song.artists; color: Theme.text-2; font-size: 12px; overflow: elide; }
+        }
+        if touch.has-hover: Icon { y: (parent.height - self.height) / 2; name: "play"; width: 14px; height: 14px; colorize: Theme.text; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { play(); } }
+}
+
+// A "Made for you" mix: four covers, the title on top.
+component MixTile inherits VerticalLayout {
+    in property <MixCard> mix;
+    callback play();
+    spacing: 8px;
+    art := Rectangle {
+        height: self.width;
+        border-radius: Theme.radius;
+        clip: true;
+        for i in 4: Cover {
+            x: Math.mod(i, 2) * parent.width / 2;
+            y: Math.floor(i / 2) * parent.height / 2;
+            width: parent.width / 2;
+            height: parent.height / 2;
+            border-radius: 0;
+            source: i < mix.covers.length ? mix.covers[i] : @image-url("");
+            has-source: i < mix.covers.length;
+            tint: i < mix.tints.length ? mix.tints[i] : Theme.surface-3;
+            initial: i < mix.initials.length ? mix.initials[i] : "";
+        }
+        Rectangle {
+            y: parent.height * 0.55;
+            height: parent.height * 0.45;
+            background: @linear-gradient(180deg, #00000000 0%, #000000b0 100%);
+        }
+        VerticalLayout {
+            padding: 12px;
+            alignment: end;
+            spacing: 0px;
+            Text { text: mix.title; font-family: Theme.serif; font-weight: 700; font-size: 19px; color: #ffffff; overflow: elide; }
+            Text { text: "MIX"; font-size: 10px; font-weight: 700; letter-spacing: 1px; color: Theme.viz-2; }
+        }
+        if hover.has-hover: Rectangle {
+            x: parent.width - 52px;
+            y: parent.height - 52px;
+            width: 40px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.accent;
+            Icon { name: "play"; width: 16px; height: 16px; colorize: Theme.accent-ink; }
+        }
+        hover := TouchArea { mouse-cursor: pointer; clicked => { play(); } }
+    }
+    Text { text: mix.title + " Mix"; color: Theme.text; font-weight: 600; overflow: elide; }
+    Text { text: mix.subtitle; color: Theme.text-2; font-size: 12px; overflow: elide; }
+}
+
+export component HomePage inherits Rectangle {
+    in property <string> date;
+    in property <string> greeting;
+    in property <bool> flow-playing;
+    in property <[Choice]> moods;
+    in property <[Choice]> styles;
+    in property <string> mood;
+    in property <string> mood-label;
+    in property <string> style;
+    in property <string> style-label;
+    in property <string> flow-note;
+    in property <[MixCard]> mixes;
+    in property <[Song]> on-repeat;
+    in property <[Song]> recent;
+    in property <string> status;
+    in property <string> current-id;
+    callback flow-toggle();
+    callback pick-mood(string);
+    callback pick-style(string);
+    callback play-mix(int);
+    callback play-on-repeat(int);
+    callback play-recent(int);
+    // width of the page's content (from the window, not from what is inside)
+    property <length> inner-w: max(600px, root.width - 72px - 14px);
+
+    ScrollView {
+        VerticalLayout {
+            padding-left: 36px;
+            padding-right: 36px;
+            padding-top: 28px;
+            padding-bottom: 36px;
+            spacing: 0px;
+
+            Text { text: date; color: Theme.text-2; font-size: 13px; }
+            Rectangle { height: 4px; }
+            Text { text: greeting; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; }
+            Rectangle { height: 16px; }
+            Divider { }
+            HorizontalLayout {
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 12px;
+                PrimaryButton {
+                    text: flow-playing ? "Pause Flow" : "Play Flow";
+                    icon: flow-playing ? "pause" : "play";
+                    clicked => { flow-toggle(); }
+                }
+                Dropdown {
+                    label: "Mood";
+                    choices: moods;
+                    current-id: mood;
+                    current-label: mood-label;
+                    picked(id) => { pick-mood(id); }
+                }
+                Dropdown {
+                    label: "Style";
+                    choices: styles;
+                    current-id: style;
+                    current-label: style-label;
+                    picked(id) => { pick-style(id); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: flow-note; color: Theme.text-3; font-size: 13px; vertical-alignment: center; }
+            }
+            Divider { }
+
+            if status != "": Text {
+                text: status;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+
+            Rectangle { height: 28px; }
+            if mixes.length > 0: SectionHead { title: "Made for you"; note: "From what you play"; }
+            if mixes.length > 0: Rectangle { height: 12px; }
+            if mixes.length > 0: HorizontalLayout {
+                spacing: 16px;
+                for m[i] in mixes: MixTile {
+                    width: (root.inner-w - 48px) / 4;
+                    mix: m;
+                    play => { play-mix(i); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            Rectangle { height: 28px; }
+            if on-repeat.length > 0: SectionHead { title: "On repeat"; note: "Your most played lately"; }
+            if on-repeat.length > 0: Rectangle { height: 8px; }
+            if on-repeat.length > 0: HorizontalLayout {
+                spacing: 28px;
+                for col in 3: VerticalLayout {
+                    width: (root.inner-w - 56px) / 3;
+                    alignment: start;
+                    for s[i] in on-repeat: SongTile {
+                        visible: Math.mod(i, 3) == col && i < 9;
+                        height: self.visible ? 53px : 0px;
+                        song: s;
+                        current: s.id == current-id;
+                        play => { play-on-repeat(i); }
+                    }
+                }
+            }
+
+            Rectangle { height: 28px; }
+            if recent.length > 0: SectionHead { title: "Jump back in"; note: "Played lately"; }
+            if recent.length > 0: Rectangle { height: 8px; }
+            if recent.length > 0: HorizontalLayout {
+                spacing: 28px;
+                for col in 3: VerticalLayout {
+                    width: (root.inner-w - 56px) / 3;
+                    alignment: start;
+                    for s[i] in recent: SongTile {
+                        visible: Math.mod(i, 3) == col && i < 9;
+                        height: self.visible ? 53px : 0px;
+                        song: s;
+                        current: s.id == current-id;
+                        play => { play-recent(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One row of the playlist table.
+component TrackRow inherits Rectangle {
+    in property <Song> song;
+    in property <int> index;
+    in property <bool> current;
+    callback play();
+    callback like();
+    height: 52px;
+    border-radius: Theme.radius;
+    background: touch.has-hover ? Theme.surface-2 : transparent;
+    touch := TouchArea { mouse-cursor: pointer; double-clicked => { play(); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 14px;
+        Rectangle {
+            width: 28px;
+            if !touch.has-hover: Text { text: index + 1; color: current ? Theme.accent : Theme.text-3; font-size: 13px; horizontal-alignment: right; width: parent.width; }
+            if touch.has-hover: IconButton { icon: "play"; label: "Play"; size: 26px; icon-size: 14px; clicked => { play(); } }
+        }
+        Cover { y: (parent.height - self.height) / 2; width: 38px; height: 38px; source: song.cover; has-source: song.has-cover; tint: song.tint; initial: song.initial; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 3;
+            Text { text: song.title; color: current ? Theme.accent : Theme.text; overflow: elide; }
+            Text { text: song.artists; color: Theme.text-2; font-size: 12px; overflow: elide; }
+        }
+        Text { text: song.album; color: Theme.text-2; font-size: 13px; vertical-alignment: center; horizontal-alignment: left; overflow: elide; horizontal-stretch: 2; min-width: 0; }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: song.liked ? "heartFill" : "heart";
+            active: song.liked;
+            label: song.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+            size: 28px;
+            icon-size: 16px;
+            opacity: song.liked || touch.has-hover ? 1 : 0;
+            clicked => { like(); }
+        }
+        Text { text: song.duration; color: Theme.text-3; font-size: 13px; vertical-alignment: center; width: 44px; horizontal-alignment: right; }
+    }
+}
+
+export component PlaylistPage inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <[Song]> songs;
+    in property <string> status;
+    in property <string> current-id;
+    callback play(int);
+    callback like(int);
+
+    VerticalLayout {
+        padding-left: 36px;
+        padding-right: 36px;
+        padding-top: 28px;
+        spacing: 0px;
+        Text { text: "PLAYLIST"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+        Rectangle { height: 4px; }
+        Text { text: title; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; overflow: elide; }
+        Rectangle { height: 4px; }
+        Text { text: subtitle; color: Theme.text-2; }
+        HorizontalLayout {
+            padding-top: 16px;
+            padding-bottom: 16px;
+            alignment: start;
+            PrimaryButton { text: "Play"; icon: "play"; clicked => { play(0); } }
+        }
+        if status != "": Text { text: status; color: Theme.text-2; wrap: word-wrap; }
+        HorizontalLayout {
+            height: 30px;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 14px;
+            Text { text: "#"; width: 28px; color: Theme.text-3; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+            Rectangle { width: 38px; }
+            Text { text: "Title"; color: Theme.text-3; font-size: 12px; horizontal-stretch: 3; vertical-alignment: center; }
+            Text { text: "Album"; color: Theme.text-3; font-size: 12px; horizontal-stretch: 2; vertical-alignment: center; }
+            Rectangle { width: 28px; }
+            Text { text: "Time"; width: 44px; color: Theme.text-3; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+        }
+        Divider { }
+        ListView {
+            vertical-stretch: 1;
+            for s[i] in songs: TrackRow {
+                song: s;
+                index: i;
+                current: s.id == current-id;
+                play => { play(i); }
+                like => { like(i); }
+            }
+        }
+    }
+}
+
+// Pages that are still only in the old window.
+export component ComingPage inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    VerticalLayout {
+        padding: 36px;
+        spacing: 8px;
+        alignment: start;
+        Text { text: title; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; }
+        Text { text: note; color: Theme.text-2; wrap: word-wrap; }
+    }
+}

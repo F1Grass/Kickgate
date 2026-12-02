@@ -1,0 +1,66 @@
+# Native interface (Slint)
+
+Kickgate is moving from an HTML interface inside a web view to a real Rust
+interface drawn with [Slint](https://slint.dev) (GPL-3.0, like Kickgate). The
+goal: a Rust app, less memory, and the same look as the 0.2 design (warm dark
+colours, serif headings, teal accent, sidebar, player bar, side panel).
+
+## How it is built
+
+```
+crates/kickgate-core      rules: AI filter, Flow, radio, taste, shuffle... (no network)
+crates/kickgate-backend   the app's work: Spotify, storage, filters, stats, the queue
+crates/kickgate-app       the native window (Slint)          <- new
+src-tauri + ui/           the old web window (still works, uses kickgate-backend)
+```
+
+Both windows use the same `kickgate-backend` and the same data folder, so
+logins, settings and what Kickgate learned are shared.
+
+### Playing music
+
+Spotify only lets new accounts play through its official web player, which
+needs Widevine, which only runs in a browser engine. So the native window has
+one tiny web view (1×1 pixel, Windows WebView2) that runs that player and
+nothing else (`crates/kickgate-app/src/webplayer.html`). Everything else, what
+to play next, the queue, the screens, Spotify API calls, is Rust.
+
+```
+click "Play" (Slint) -> Queue (Rust) -> Spotify Web API "play on device X" (Rust)
+                                     -> hidden player plays it, reports position/end -> Queue
+```
+
+To keep memory low, the hidden player runs with one page process, no
+extensions, and WebView2's "low memory" mode.
+
+## Steps
+
+1. **Done:** logic out of Tauri into `kickgate-backend`; the old window's
+   commands only pass calls on.
+2. **Done (this step):** native window with sidebar + your playlists, Home
+   (Flow with mood/style, Made for you, On repeat, Jump back in), playlist
+   table, player bar, side panel with Up next, Liked Songs heart, real
+   playback through the hidden player, listening history for the algorithm.
+3. Search, the full Flow page, radio and world radio, song menu (hide, report as AI).
+4. Stats, Settings, AI filter page, setup wizard, full screen view, visualizer,
+   cover tint.
+5. Remove the old web window.
+
+## Try it
+
+```
+cargo run -p kickgate-app --release
+```
+
+Set Kickgate up once in the old window (`cargo tauri dev` in `src-tauri`), the
+native window then uses the same login. `KICKGATE_DEMO=1` shows made-up songs
+without Spotify. The window is drawn by the CPU by default (less memory);
+`KICKGATE_GPU=1` uses the GPU instead.
+
+## Memory
+
+| | RAM |
+|---|---|
+| Old web window, 0.2 dev build (Windows Task Manager, 10 processes) | 253.6 MB |
+| Native window alone (release build, Linux, demo songs) | ~33 MB |
+| Native window + hidden player on Windows | to be measured |

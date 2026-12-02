@@ -1,0 +1,964 @@
+//! The native window's controller: keeps what is on screen, answers clicks,
+//! starts background work and carries out what the player queue decides.
+//!
+//! Everything here runs on the UI thread. Background work (Spotify, covers)
+//! runs on the tokio runtime and comes back with [`later`].
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use kickgate_backend::filters::Snapshot;
+use kickgate_backend::library::Playlist;
+use kickgate_backend::queue::{Action, Queue};
+use kickgate_backend::spotify::{Api, UiTrack};
+use kickgate_backend::Ctx;
+use serde_json::json;
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use crate::covers::{self, Covers};
+use crate::model;
+use crate::webplayer::{Event, WebPlayer};
+use crate::{AppWindow, Choice, MixCard, Page, PlaylistItem, Song};
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the app, on the UI thread.
+pub fn with_app(f: impl FnOnce(&mut App) + 'static) {
+    APP.with(|a| {
+        if let Ok(mut guard) = a.try_borrow_mut() {
+            if let Some(app) = guard.as_mut() {
+                f(app);
+            }
+        } else {
+            // called while the app is busy (should not happen): try again right after
+            slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
+        }
+    })
+}
+
+/// Comes back to the UI thread from background work.
+pub fn later(f: impl FnOnce(&mut App) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with_app(f));
+}
+
+const MOODS: &[(&str, &str)] = &[("any", "Any mood"), ("chill", "Chill"), ("energy", "Energy"), ("focus", "Focus"), ("party", "Party"), ("discover", "Discover")];
+const STYLES: &[&str] = &[
+    "pop", "rock", "hip hop", "electronic", "house", "techno", "r&b", "jazz", "indie rock", "lo-fi hip hop", "metal", "drum and bass", "k-pop",
+    "reggaeton", "afrobeats", "classical", "ambient", "punk rock", "trap", "synthwave", "soul", "funk", "country", "folk",
+];
+
+fn seed() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+}
+
+#[derive(Default)]
+struct Home {
+    mixes: Vec<(String, Vec<UiTrack>)>,
+    on_repeat: Vec<UiTrack>,
+    recent: Vec<UiTrack>,
+}
+
+#[derive(Default)]
+struct Flow {
+    active: bool,
+    loading: bool,
+    mood: String,
+    /// "taste", "random" or a genre
+    style: String,
+    recent_styles: Vec<String>,
+}
+
+#[derive(Default)]
+struct Listen {
+    track: Option<UiTrack>,
+    played_ms: u32,
+    ended: &'static str,
+    source: String,
+}
+
+pub struct App {
+    pub ui: AppWindow,
+    ctx: Ctx,
+    http: Arc<reqwest::Client>,
+    covers: Covers,
+    covers_dirty: bool,
+    player: Option<WebPlayer>,
+    device_id: Option<String>,
+    transferred: bool,
+    connected: bool,
+    queue: Queue,
+    why: HashMap<String, String>,
+    liked: HashSet<String>,
+    filter: Snapshot,
+    home: Home,
+    playlists: Vec<Playlist>,
+    playlist_songs: Vec<UiTrack>,
+    open_playlist: String,
+    flow: Flow,
+    listen: Listen,
+    toast_until: Option<std::time::Instant>,
+    demo: bool,
+    _timers: Vec<slint::Timer>,
+}
+
+pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
+    let app = App {
+        ui: ui.clone_strong(),
+        ctx,
+        http: Arc::new(reqwest::Client::builder().timeout(Duration::from_secs(20)).build().expect("http client")),
+        covers: Covers::default(),
+        covers_dirty: false,
+        player: None,
+        device_id: None,
+        transferred: false,
+        connected: false,
+        queue: Queue::default(),
+        why: HashMap::new(),
+        liked: HashSet::new(),
+        filter: kickgate_backend::filters::filter_snapshot(),
+        home: Home::default(),
+        playlists: Vec::new(),
+        playlist_songs: Vec::new(),
+        open_playlist: String::new(),
+        flow: Flow { mood: "any".into(), style: "taste".into(), ..Default::default() },
+        listen: Listen::default(),
+        toast_until: None,
+        demo,
+        _timers: Vec::new(),
+    };
+    APP.with(|a| *a.borrow_mut() = Some(app));
+    wire(&ui);
+    with_app(move |app| {
+        app.static_texts();
+        app.start_timers();
+        if demo {
+            crate::demo::fill(app);
+        } else {
+            app.boot();
+        }
+    });
+}
+
+/// Connects every button of the window to the app.
+fn wire(ui: &AppWindow) {
+    ui.on_go(|p| with_app(move |app| app.go(p)));
+    ui.on_open(|id| with_app(move |app| app.open_playlist(id.to_string())));
+    ui.on_search(|_q| with_app(move |app| app.toast("Search moves to the native window in the next step")));
+    ui.on_flow_toggle(|| with_app(move |app| app.flow_toggle()));
+    ui.on_pick_mood(|id| with_app(move |app| app.pick_mood(id.to_string())));
+    ui.on_pick_style(|id| with_app(move |app| app.pick_style(id.to_string())));
+    ui.on_play_mix(|i| with_app(move |app| app.play_mix(i as usize)));
+    ui.on_play_on_repeat(|i| with_app(move |app| { let list = app.home.on_repeat.clone(); app.play_list(list, i as usize, "On repeat", false) }));
+    ui.on_play_recent(|i| with_app(move |app| { let list = app.home.recent.clone(); app.play_list(list, i as usize, "Jump back in", false) }));
+    ui.on_play_playlist(|i| with_app(move |app| {
+        let list = app.playlist_songs.clone();
+        let name = app.ui.get_playlist_title().to_string();
+        app.play_list(list, i as usize, &name, false)
+    }));
+    ui.on_like_playlist_song(|i| with_app(move |app| {
+        if let Some(t) = app.playlist_songs.get(i as usize).cloned() {
+            app.like(&t)
+        }
+    }));
+    ui.on_toggle(|| with_app(move |app| { let a = app.queue.toggle(); app.act(a) }));
+    ui.on_next(|| with_app(move |app| { app.listen.ended = "next"; let a = app.queue.next(false); app.act(a) }));
+    ui.on_prev(|| with_app(move |app| { let a = app.queue.prev(); app.act(a) }));
+    ui.on_seek(|ms| with_app(move |app| { let a = app.queue.seek(ms.max(0) as u32); app.act(a) }));
+    ui.on_set_shuffle(|on| with_app(move |app| { app.queue.set_shuffle(on, seed()); app.refresh_player() }));
+    ui.on_set_repeat(|on| with_app(move |app| { app.queue.repeat = on; app.refresh_player() }));
+    ui.on_like_current(|| with_app(move |app| {
+        if let Some(t) = app.queue.current.clone() {
+            app.like(&t)
+        }
+    }));
+    ui.on_play_queued(|i| with_app(move |app| { app.listen.ended = "next"; let a = app.queue.jump_to(i as usize); app.act(a) }));
+    ui.on_remove_queued(|i| with_app(move |app| { app.queue.remove_upcoming(i as usize); app.refresh_player() }));
+    ui.on_clear_queue(|| with_app(move |app| { app.queue.clear_upcoming(); app.refresh_player() }));
+    ui.on_fullscreen(|| with_app(move |app| {
+        let w = app.ui.window();
+        w.set_fullscreen(!w.is_fullscreen());
+    }));
+    ui.on_volume_changed(|v| with_app(move |app| app.cmd(json!({ "type": "volume", "value": v }))));
+}
+
+impl App {
+    fn static_texts(&mut self) {
+        let moods: Vec<Choice> = MOODS.iter().map(|(id, l)| Choice { id: (*id).into(), label: (*l).into() }).collect();
+        let mut styles = vec![
+            Choice { id: "taste".into(), label: "My taste".into() },
+            Choice { id: "random".into(), label: "Surprise me".into() },
+        ];
+        styles.extend(STYLES.iter().map(|s| Choice { id: (*s).into(), label: title_case(s).into() }));
+        self.ui.set_moods(ModelRc::new(VecModel::from(moods)));
+        self.ui.set_styles(ModelRc::new(VecModel::from(styles)));
+        let (date, greeting) = crate::clock::date_and_greeting();
+        self.ui.set_date(date.into());
+        self.ui.set_greeting(format!("{greeting}.").into());
+        self.refresh_flow_texts();
+        self.refresh_filter_note();
+    }
+
+    fn start_timers(&mut self) {
+        // the song clock, saving what was listened to, and the toast
+        let t = slint::Timer::default();
+        t.start(slint::TimerMode::Repeated, Duration::from_secs(1), || with_app(move |app| app.tick()));
+        // redraw lists when new covers came in (not for every single cover)
+        let c = slint::Timer::default();
+        c.start(slint::TimerMode::Repeated, Duration::from_millis(250), || with_app(move |app| {
+            if app.covers_dirty {
+                app.covers_dirty = false;
+                app.refresh_all();
+            }
+        }));
+        self._timers = vec![t, c];
+    }
+
+    // ---------- start-up ----------
+
+    fn boot(&mut self) {
+        let setup = kickgate_backend::setup::setup_status(self.ctx.clone());
+        if !setup.connected {
+            self.ui.set_home_status(
+                "Kickgate isn't connected to Spotify yet. Run the setup once in the old window (cargo tauri dev), then start this window again.".into(),
+            );
+            return;
+        }
+        self.connected = true;
+        self.ui.set_home_status("Loading your music…".into());
+        let ctx = self.ctx.clone();
+        // newest community AI list (new AI artists without a new app version)
+        self.ctx.spawn(async move {
+            if let Ok(snap) = kickgate_backend::filters::blocklist_refresh().await {
+                later(move |app| {
+                    app.filter = snap;
+                    app.refresh_filter_note();
+                    app.refresh_all();
+                });
+            }
+        });
+        let c = ctx.clone();
+        self.ctx.spawn(async move {
+            let name = kickgate_backend::library::display_name(&c).await.unwrap_or_default();
+            later(move |app| {
+                let first = name.split_whitespace().next().unwrap_or("").to_string();
+                let (_, greeting) = crate::clock::date_and_greeting();
+                app.ui.set_greeting(if first.is_empty() { format!("{greeting}.") } else { format!("{greeting}, {first}.") }.into());
+                app.ui.set_avatar(model::initial(&name));
+            });
+        });
+        self.load_home();
+        self.load_playlists();
+        self.start_player();
+    }
+
+    fn allowlist(&self) -> Vec<String> {
+        self.filter.allowlist.iter().map(|a| a.id.clone()).collect()
+    }
+
+    fn load_home(&mut self) {
+        let ctx = self.ctx.clone();
+        let allow = self.allowlist();
+        self.ctx.spawn(async move {
+            let res = kickgate_backend::home_load::home_load(ctx.clone(), ctx.storage(), allow).await;
+            later(move |app| match res {
+                Ok(d) => {
+                    app.liked.extend(d.liked_ids.iter().cloned());
+                    app.home.on_repeat = d.on_repeat;
+                    app.home.recent = d.recent;
+                    app.home.mixes = d.mixes.into_iter().map(|m| (m.artist_name, m.tracks)).collect();
+                    app.ui.set_home_status("".into());
+                    app.refresh_home();
+                }
+                Err(e) => app.ui.set_home_status(friendly(&e).into()),
+            });
+        });
+    }
+
+    fn load_playlists(&mut self) {
+        let ctx = self.ctx.clone();
+        self.ctx.spawn(async move {
+            let res = kickgate_backend::library::playlists(&ctx).await;
+            later(move |app| match res {
+                Ok(list) => {
+                    app.playlists = list;
+                    app.ui.set_library_note("".into());
+                    app.refresh_playlists();
+                }
+                Err(e) => app.ui.set_library_note(friendly(&e).into()),
+            });
+        });
+    }
+
+    // ---------- the hidden Spotify player ----------
+
+    fn start_player(&mut self) {
+        let window = self.ui.window();
+        match WebPlayer::new(window, self.ctx.data_dir(), |ev| later(move |app| app.on_player_event(ev))) {
+            Ok(p) => self.player = Some(p),
+            Err(e) => self.toast(&format!("Spotify's player could not start: {e}")),
+        }
+    }
+
+    fn cmd(&self, c: serde_json::Value) {
+        if let Some(p) = &self.player {
+            p.cmd(c);
+        }
+    }
+
+    fn on_player_event(&mut self, ev: Event) {
+        match ev {
+            Event::PageReady => self.cmd(json!({ "type": "start" })),
+            Event::NeedToken => {
+                let ctx = self.ctx.clone();
+                self.ctx.spawn(async move {
+                    let res = kickgate_backend::player::web_token(ctx).await;
+                    later(move |app| match res {
+                        Ok(t) => app.cmd(json!({ "type": "token", "token": t.access_token, "expires_in_secs": t.expires_in_secs })),
+                        Err(e) => {
+                            app.cmd(json!({ "type": "token-failed" }));
+                            app.toast(&format!("Spotify login: {e}"));
+                        }
+                    });
+                });
+            }
+            Event::Ready { device_id } => {
+                eprintln!("[player] ready");
+                self.device_id = Some(device_id);
+                self.transferred = false;
+                self.cmd(json!({ "type": "volume", "value": self.ui.get_volume() }));
+            }
+            Event::NotReady => self.device_id = None,
+            Event::State { uri, paused, position } => {
+                let a = self.queue.on_player_state(&uri, paused, position);
+                if a != Action::Nothing {
+                    self.listen.ended = "end";
+                }
+                self.act(a);
+                self.refresh_player();
+            }
+            Event::Error { kind, message } => {
+                eprintln!("[player] {kind}: {message}");
+                if kind == "account_error" {
+                    self.toast("Kickgate works only with Spotify Premium");
+                } else if kind != "platform" {
+                    self.toast(&format!("Player: {message}"));
+                }
+            }
+            Event::Log { level, message } => eprintln!("[player {level}] {message}"),
+        }
+    }
+
+    /// Carries out what the queue decided.
+    fn act(&mut self, a: Action) {
+        match a {
+            Action::Nothing => {}
+            Action::Play { uri, position_ms } => self.play_uri(uri, position_ms),
+            Action::Pause => self.cmd(json!({ "type": "pause" })),
+            Action::Resume => self.cmd(json!({ "type": "resume" })),
+            Action::Seek(ms) => self.cmd(json!({ "type": "seek", "ms": ms })),
+            Action::OutOfSongs => self.out_of_songs(),
+        }
+        self.refresh_player();
+    }
+
+    fn play_uri(&mut self, uri: String, position_ms: u32) {
+        let Some(device) = self.device_id.clone() else {
+            self.toast(if self.connected { "Spotify's player is still starting, try again in a moment" } else { "Connect Spotify first" });
+            self.queue.playing = false;
+            return;
+        };
+        self.cmd(json!({ "type": "activate" }));
+        let ctx = self.ctx.clone();
+        let transferred = self.transferred;
+        self.ctx.spawn(async move {
+            let res = play_on_device(&ctx, &device, &uri, position_ms, transferred).await;
+            later(move |app| match res {
+                Ok(()) => app.transferred = true,
+                Err(e) => {
+                    app.transferred = false;
+                    app.toast(&friendly(&e));
+                }
+            });
+        });
+    }
+
+    fn out_of_songs(&mut self) {
+        if self.flow.active {
+            self.flow_fetch(false);
+        }
+    }
+
+    // ---------- clicks ----------
+
+    fn go(&mut self, p: Page) {
+        self.ui.set_page(p);
+    }
+
+    pub fn play_list(&mut self, list: Vec<UiTrack>, start: usize, source: &str, keep_flow: bool) {
+        let list: Vec<UiTrack> = list.into_iter().filter(|t| !self.hidden(t)).collect();
+        if !keep_flow {
+            self.flow.active = false;
+            self.refresh_flow_texts();
+        }
+        self.listen.ended = "other";
+        let a = self.queue.play_list(list, start, source, seed());
+        self.act(a);
+    }
+
+    fn play_mix(&mut self, i: usize) {
+        if let Some((name, songs)) = self.home.mixes.get(i).cloned() {
+            self.play_list(songs, 0, &format!("{name} Mix"), false);
+        }
+    }
+
+    fn open_playlist(&mut self, id: String) {
+        let Some(p) = self.playlists.iter().find(|p| p.id == id).cloned() else { return };
+        self.open_playlist = id.clone();
+        self.ui.set_open_playlist(id.clone().into());
+        self.ui.set_page(Page::Playlist);
+        self.ui.set_playlist_title(p.name.clone().into());
+        self.ui.set_playlist_subtitle(format!("{} · {} songs", p.owner, p.total).into());
+        self.ui.set_playlist_status("Loading…".into());
+        self.playlist_songs.clear();
+        self.refresh_playlist_songs();
+        if self.demo {
+            self.playlist_songs = crate::demo::songs(p.total as usize);
+            self.ui.set_playlist_status("".into());
+            self.refresh_playlist_songs();
+            return;
+        }
+        let ctx = self.ctx.clone();
+        self.ctx.spawn(async move {
+            let res = kickgate_backend::library::playlist_tracks(&ctx, &id).await;
+            later(move |app| {
+                if app.open_playlist != id {
+                    return;
+                }
+                match res {
+                    Ok(songs) => {
+                        if id == "liked" {
+                            app.liked.extend(songs.iter().map(|t| t.id.clone()));
+                        }
+                        app.playlist_songs = songs.into_iter().filter(|t| !app.hidden(t)).collect();
+                        app.ui.set_playlist_status(if app.playlist_songs.is_empty() { "No songs here.".into() } else { "".into() });
+                    }
+                    Err(e) if e == "LOCKED" => app.ui.set_playlist_status(
+                        "Spotify doesn't show this playlist's songs to personal apps like Kickgate (playlists made by others).".into(),
+                    ),
+                    Err(e) => app.ui.set_playlist_status(friendly(&e).into()),
+                }
+                app.refresh_playlist_songs();
+            });
+        });
+    }
+
+    fn like(&mut self, t: &UiTrack) {
+        let on = !self.liked.contains(&t.id);
+        if on {
+            self.liked.insert(t.id.clone());
+        } else {
+            self.liked.remove(&t.id);
+        }
+        self.refresh_all();
+        let ctx = self.ctx.clone();
+        let (id, uri) = (t.id.clone(), t.uri.clone());
+        self.ctx.spawn(async move {
+            let method = if on { reqwest::Method::PUT } else { reqwest::Method::DELETE };
+            let res = async {
+                let api = Api::new(&ctx).await?;
+                api.send(method, &format!("/me/library?uris={}", urlencode(&uri)), None).await
+            }
+            .await;
+            later(move |app| match res {
+                Ok(_) => app.toast(if on { "Added to Liked Songs" } else { "Removed from Liked Songs" }),
+                Err(e) => {
+                    // undo on screen
+                    if on { app.liked.remove(&id); } else { app.liked.insert(id.clone()); }
+                    app.refresh_all();
+                    app.toast(&friendly(&e));
+                }
+            });
+        });
+    }
+
+    // ---------- Flow (mood + style, endless) ----------
+
+    fn flow_toggle(&mut self) {
+        if self.flow.active {
+            let a = self.queue.toggle();
+            self.act(a);
+        } else {
+            self.flow_fetch(true);
+        }
+        self.refresh_flow_texts();
+    }
+
+    fn pick_mood(&mut self, id: String) {
+        self.flow.mood = id;
+        self.refresh_flow_texts();
+        if self.flow.active {
+            self.flow_refill();
+        }
+    }
+
+    fn pick_style(&mut self, id: String) {
+        self.flow.style = id;
+        self.refresh_flow_texts();
+        if self.flow.active {
+            self.flow_refill();
+        }
+    }
+
+    /// Mood or style changed while Flow plays: what comes next follows the new choice.
+    fn flow_refill(&mut self) {
+        self.queue.clear_upcoming();
+        self.refresh_player();
+        self.flow_fetch(false);
+    }
+
+    fn flow_fetch(&mut self, fresh: bool) {
+        if !self.connected {
+            self.toast("Connect Spotify first");
+            return;
+        }
+        if self.flow.loading {
+            return; // the running fetch reads the newest mood/style when it is done (see below)
+        }
+        self.flow.loading = true;
+        let (mood, style) = (self.flow.mood.clone(), self.flow.style.clone());
+        let mut exclude: Vec<String> = self.queue.history.iter().chain(self.queue.current.iter()).chain(self.queue.upcoming.iter()).map(|t| t.id.clone()).collect();
+        exclude.truncate(400);
+        let liked: Vec<serde_json::Value> = Vec::new();
+        let req = json!({
+            "mood": mood,
+            "style": if style == "taste" || style == "random" { serde_json::Value::Null } else { json!(style) },
+            "random": style == "random",
+            "recentStyles": self.flow.recent_styles,
+            "liked": liked,
+            "exclude": exclude,
+            "allowlist": self.allowlist(),
+            "limit": 12,
+        });
+        let ctx = self.ctx.clone();
+        self.ctx.spawn(async move {
+            let res = match serde_json::from_value(req) {
+                Ok(req) => kickgate_backend::flow_build::flow_next(ctx.clone(), ctx.storage(), ctx.features(), req).await,
+                Err(e) => Err(e.to_string()),
+            };
+            later(move |app| {
+                app.flow.loading = false;
+                // the choice changed while we were fetching: fetch again for the new one
+                if app.flow.mood != mood || app.flow.style != style {
+                    app.flow_fetch(fresh);
+                    return;
+                }
+                match res {
+                    Ok(r) => {
+                        if let Some(s) = &r.style {
+                            if !app.flow.recent_styles.contains(s) {
+                                app.flow.recent_styles.insert(0, s.clone());
+                                app.flow.recent_styles.truncate(8);
+                            }
+                        }
+                        let songs: Vec<UiTrack> = r
+                            .songs
+                            .into_iter()
+                            .map(|s| {
+                                app.why.insert(s.id.clone(), s.why.join(" · "));
+                                UiTrack { id: s.id, uri: s.uri, name: s.name, artists: s.artists, album: s.album, duration_ms: s.duration_ms, cover_url: s.cover_url, isrc: None }
+                            })
+                            .collect::<Vec<_>>();
+                        let songs: Vec<UiTrack> = songs.into_iter().filter(|t| !app.hidden(t)).collect();
+                        if songs.is_empty() {
+                            app.toast("Flow found no songs for this. Try another mood or style");
+                            return;
+                        }
+                        let label = app.flow_label();
+                        if fresh || app.queue.current.is_none() || !app.queue.playing && app.queue.upcoming.is_empty() && !app.flow.active {
+                            app.flow.active = true;
+                            app.play_list(songs, 0, &label, true);
+                        } else {
+                            let ended = app.queue.upcoming.is_empty() && !app.queue.playing;
+                            app.queue.extend(songs);
+                            app.queue.source = label;
+                            if ended {
+                                let a = app.queue.next(false);
+                                app.act(a);
+                            }
+                        }
+                        if r.need_token {
+                            app.toast("For Flow in any style, add your free ListenBrainz token in the old window's Settings");
+                        }
+                        app.refresh_flow_texts();
+                        app.refresh_player();
+                    }
+                    Err(e) => app.toast(&friendly(&e)),
+                }
+            });
+        });
+    }
+
+    fn flow_label(&self) -> String {
+        let mood = MOODS.iter().find(|m| m.0 == self.flow.mood).map(|m| m.1).unwrap_or("Any mood");
+        let style = match self.flow.style.as_str() {
+            "taste" => "your taste".to_string(),
+            "random" => self.flow.recent_styles.first().cloned().unwrap_or_else(|| "surprise".into()),
+            s => s.to_string(),
+        };
+        if self.flow.mood == "any" { format!("Flow · {style}") } else { format!("Flow · {mood} · {style}") }
+    }
+
+    fn refresh_flow_texts(&mut self) {
+        let mood_label = MOODS.iter().find(|m| m.0 == self.flow.mood).map(|m| m.1).unwrap_or("Any mood");
+        let style_label = match self.flow.style.as_str() {
+            "taste" => "My taste".to_string(),
+            "random" => "Surprise me".to_string(),
+            s => title_case(s),
+        };
+        self.ui.set_mood(self.flow.mood.clone().into());
+        self.ui.set_mood_label(mood_label.into());
+        self.ui.set_style(self.flow.style.clone().into());
+        self.ui.set_style_label(style_label.into());
+        self.ui.set_flow_playing(self.flow.active && self.queue.playing);
+        self.ui.set_flow_note(if self.flow.loading { "Finding songs…".into() } else if self.flow.active { self.flow_label().into() } else { "".into() });
+    }
+
+    // ---------- every second ----------
+
+    fn tick(&mut self) {
+        let a = self.queue.tick(1000);
+        if a != Action::Nothing {
+            self.listen.ended = "end";
+            self.act(a);
+        }
+        self.track_listen();
+        if self.toast_until.is_some_and(|t| t <= std::time::Instant::now()) {
+            self.toast_until = None;
+            self.ui.set_toast("".into());
+        }
+        self.refresh_now();
+    }
+
+    /// Learns from how you listen (finished / skipped), like the web window.
+    fn track_listen(&mut self) {
+        let cur = self.queue.current.clone();
+        let changed = match (&self.listen.track, &cur) {
+            (Some(a), Some(b)) => a.id != b.id,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        if changed {
+            self.finish_listen();
+        }
+        if self.listen.track.is_none() {
+            if let Some(c) = cur {
+                self.listen = Listen { track: Some(c), played_ms: 0, ended: "other", source: if self.flow.active { "radio".into() } else { "playlist".into() } };
+            }
+        } else if self.queue.playing {
+            self.listen.played_ms += 1000;
+        }
+    }
+
+    fn finish_listen(&mut self) {
+        let Some(t) = self.listen.track.take() else { return };
+        if t.uri.is_empty() || self.listen.played_ms < 1000 {
+            return;
+        }
+        let event = json!({
+            "track_id": t.id,
+            "artists": t.artists.iter().map(|a| a.id.clone()).filter(|a| !a.is_empty()).collect::<Vec<_>>(),
+            "played_ms": self.listen.played_ms.min(t.duration_ms.max(self.listen.played_ms)),
+            "duration_ms": t.duration_ms,
+            "ended": self.listen.ended,
+            "liked": self.liked.contains(&t.id),
+            "at": 0,
+            "source": self.listen.source,
+        });
+        if let Ok(ev) = serde_json::from_value(event) {
+            let _ = kickgate_backend::storage::rec_event(self.ctx.storage(), ev);
+        }
+        let song = json!({ "id": t.id, "name": t.name, "artists": t.artists, "coverUrl": t.cover_url });
+        if let Ok(s) = serde_json::from_value(song) {
+            let _ = kickgate_backend::filters::stats_note(s);
+        }
+    }
+
+    // ---------- drawing ----------
+
+    pub fn toast(&mut self, text: &str) {
+        self.ui.set_toast(text.into());
+        self.toast_until = Some(std::time::Instant::now() + Duration::from_secs(4));
+    }
+
+    fn hidden(&self, t: &UiTrack) -> bool {
+        let ids: Vec<&str> = t.artists.iter().map(|a| a.id.as_str()).collect();
+        self.filter.hides(&t.id, &ids)
+    }
+
+    fn refresh_filter_note(&mut self) {
+        let n = self.filter.confirmed.len();
+        self.ui.set_filter_note(if self.filter.enabled { format!("AI filter on · {n}") } else { "AI filter off".into() }.into());
+    }
+
+    fn songs(&mut self, list: &[UiTrack]) -> ModelRc<Song> {
+        let rows: Vec<Song> = list
+            .iter()
+            .map(|t| {
+                let liked = self.liked.contains(&t.id);
+                let why = self.why.get(&t.id).cloned().unwrap_or_default();
+                model::song(t, &mut self.covers, liked, &why)
+            })
+            .collect();
+        ModelRc::new(VecModel::from(rows))
+    }
+
+    pub fn refresh_all(&mut self) {
+        self.refresh_home();
+        self.refresh_playlists();
+        self.refresh_playlist_songs();
+        self.refresh_player();
+    }
+
+    pub fn refresh_home(&mut self) {
+        let on_repeat: Vec<UiTrack> = self.home.on_repeat.iter().filter(|t| !self.hidden(t)).take(9).cloned().collect();
+        let recent: Vec<UiTrack> = self.home.recent.iter().filter(|t| !self.hidden(t)).take(9).cloned().collect();
+        let m = self.songs(&on_repeat);
+        self.ui.set_on_repeat(m);
+        let m = self.songs(&recent);
+        self.ui.set_recent(m);
+        let mixes: Vec<MixCard> = self
+            .home
+            .mixes
+            .clone()
+            .iter()
+            .take(4)
+            .map(|(name, songs)| {
+                let four: Vec<&UiTrack> = songs.iter().take(4).collect();
+                let mut covers = Vec::new();
+                for t in &four {
+                    if let Some(img) = t.cover_url.as_deref().and_then(|u| self.covers.get(u)) {
+                        covers.push(img);
+                    }
+                }
+                // only real covers once all four are here, so the grid doesn't jump around
+                if covers.len() < four.len() {
+                    covers.clear();
+                }
+                let others: Vec<String> = songs.iter().flat_map(|t| t.artists.first()).map(|a| a.name.clone()).filter(|n| n != name).collect::<Vec<_>>();
+                let mut uniq = Vec::new();
+                for n in others {
+                    if !uniq.contains(&n) {
+                        uniq.push(n);
+                    }
+                }
+                MixCard {
+                    id: name.clone().into(),
+                    title: name.clone().into(),
+                    subtitle: uniq.into_iter().take(3).collect::<Vec<_>>().join(", ").into(),
+                    covers: ModelRc::new(VecModel::from(covers)),
+                    tints: ModelRc::new(VecModel::from(four.iter().map(|t| model::tint(&t.album)).collect::<Vec<_>>())),
+                    initials: ModelRc::new(VecModel::from(four.iter().map(|t| model::initial(&t.name)).collect::<Vec<SharedString>>())),
+                }
+            })
+            .collect();
+        self.ui.set_mixes(ModelRc::new(VecModel::from(mixes)));
+        self.fetch_covers();
+    }
+
+    pub fn refresh_playlists(&mut self) {
+        let rows: Vec<PlaylistItem> = self
+            .playlists
+            .clone()
+            .iter()
+            .map(|p| {
+                let (cover, has) = model::cover(&mut self.covers, p.cover_url.as_deref());
+                PlaylistItem {
+                    id: p.id.clone().into(),
+                    name: p.name.clone().into(),
+                    count: p.total as i32,
+                    cover,
+                    has_cover: has,
+                    tint: model::tint(&p.id),
+                    initial: model::initial(&p.name),
+                }
+            })
+            .collect();
+        self.ui.set_playlists(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn refresh_playlist_songs(&mut self) {
+        // covers for the first 200 songs (a 2000-song playlist would download 2000 pictures)
+        let list = self.playlist_songs.clone();
+        let rows: Vec<Song> = list
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let liked = self.liked.contains(&t.id);
+                if i < 200 {
+                    model::song(t, &mut self.covers, liked, "")
+                } else {
+                    let mut no_cover = t.clone();
+                    no_cover.cover_url = None;
+                    model::song(&no_cover, &mut self.covers, liked, "")
+                }
+            })
+            .collect();
+        let current = self.ui.get_playlist_songs();
+        if current.row_count() == rows.len() {
+            // same list: update in place so the scroll position stays
+            for (i, r) in rows.into_iter().enumerate() {
+                current.set_row_data(i, r);
+            }
+        } else {
+            self.ui.set_playlist_songs(ModelRc::new(VecModel::from(rows)));
+        }
+        self.fetch_covers();
+    }
+
+    pub fn refresh_player(&mut self) {
+        let up: Vec<UiTrack> = self.queue.upcoming.iter().take(100).cloned().collect();
+        let m = self.songs(&up);
+        self.ui.set_up_next(m);
+        self.ui.set_up_next_note(if self.flow.active { "Flow keeps adding songs".into() } else { "".into() });
+        self.ui.set_shuffle(self.queue.shuffle);
+        self.ui.set_repeat(self.queue.repeat);
+        self.ui.set_current_id(self.queue.current.as_ref().map(|t| t.id.clone()).unwrap_or_default().into());
+        self.refresh_now();
+        self.refresh_flow_texts();
+        self.fetch_covers();
+    }
+
+    fn refresh_now(&mut self) {
+        let cur = self.queue.current.clone();
+        let liked = cur.as_ref().is_some_and(|t| self.liked.contains(&t.id));
+        let why = cur.as_ref().and_then(|t| self.why.get(&t.id).cloned()).unwrap_or_default();
+        let now = model::now_playing(cur.as_ref(), &mut self.covers, &self.queue.source, liked, &why, self.queue.playing, self.queue.position_ms);
+        self.ui.set_now(now);
+    }
+
+    /// Downloads covers that the screens asked for and don't have yet.
+    fn fetch_covers(&mut self) {
+        for url in self.covers.take_missing() {
+            let client = self.http.clone();
+            self.ctx.spawn(async move {
+                let res = covers::download(client, url.clone()).await;
+                later(move |app| match res {
+                    Ok(px) => {
+                        app.covers.insert(url, px);
+                        app.covers_dirty = true;
+                    }
+                    Err(_) => app.covers.failed(&url),
+                });
+            });
+        }
+    }
+
+    /// Used by the demo data.
+    pub fn set_demo(&mut self, home: (Vec<(String, Vec<UiTrack>)>, Vec<UiTrack>, Vec<UiTrack>), playlists: Vec<Playlist>, queue: Vec<UiTrack>) {
+        self.home = Home { mixes: home.0, on_repeat: home.1, recent: home.2 };
+        self.playlists = playlists;
+        self.queue.play_list(queue, 0, "Flow · your taste", 1);
+        self.queue.position_ms = 2000;
+        self.flow.active = true;
+        self.why.insert("demo-0".into(), "You liked The Paper Tides · Same style: indie pop".into());
+        for t in self.queue.upcoming.clone() {
+            self.why.insert(t.id.clone(), "You liked The Paper Tides".into());
+        }
+        self.refresh_all();
+    }
+}
+
+/// Starts a song on Kickgate's player through the Web API. Right after the
+/// player starts, Spotify may not know it yet ("404 device not found"): make it
+/// the active device first and retry a few times.
+async fn play_on_device(ctx: &Ctx, device: &str, uri: &str, position_ms: u32, mut transferred: bool) -> Result<(), String> {
+    let api = Api::new(ctx).await?;
+    for attempt in 0..6u64 {
+        let res = async {
+            if !transferred {
+                api.send(reqwest::Method::PUT, "/me/player", Some(json!({ "device_ids": [device], "play": false }))).await?;
+                transferred = true;
+            }
+            api.send(reqwest::Method::PUT, &format!("/me/player/play?device_id={}", urlencode(device)), Some(json!({ "uris": [uri], "position_ms": position_ms }))).await
+        }
+        .await;
+        match res {
+            Ok(_) => return Ok(()),
+            Err(e) if e.starts_with("404") && attempt < 5 => {
+                transferred = false;
+                tokio::time::sleep(Duration::from_millis(1000 * (attempt + 1))).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err("Spotify's player did not answer".into())
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn title_case(s: &str) -> String {
+    let mut out = String::new();
+    let mut up = true;
+    for c in s.chars() {
+        if up {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        up = c == ' ' || c == '-';
+    }
+    out.replace("R&b", "R&B").replace("K-Pop", "K-pop").replace("Lo-Fi", "Lo-fi")
+}
+
+/// Errors in words a person understands.
+fn friendly(e: &str) -> String {
+    if let Some(secs) = e.strip_prefix("LIMIT:") {
+        return format!("Spotify asked Kickgate to slow down. Try again in {secs} s.");
+    }
+    if e.starts_with("401") {
+        return "Spotify login expired. Log in again in the old window.".into();
+    }
+    if e.starts_with("403") {
+        return "Spotify refused this for personal apps like Kickgate.".into();
+    }
+    if e.starts_with("404") && e.contains("/me/player") {
+        return "Spotify's player isn't ready yet, try again in a moment.".into();
+    }
+    e.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn style_names_look_right() {
+        assert_eq!(title_case("drum and bass"), "Drum And Bass");
+        assert_eq!(title_case("r&b"), "R&B");
+        assert_eq!(title_case("lo-fi hip hop"), "Lo-fi Hip Hop");
+    }
+
+    #[test]
+    fn spotify_limit_reads_as_words() {
+        assert_eq!(friendly("LIMIT:12"), "Spotify asked Kickgate to slow down. Try again in 12 s.");
+        assert_eq!(urlencode("spotify:track:1"), "spotify%3Atrack%3A1");
+    }
+
+    #[test]
+    fn every_mood_is_known() {
+        for (id, _) in MOODS {
+            assert!(serde_json::from_value::<kickgate_core::flow::Mood>(json!(id)).is_ok(), "{id}");
+        }
+    }
+}

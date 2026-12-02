@@ -355,9 +355,9 @@ pub async fn set_volume(volume: f32, state: &PlayerState) -> Result<(), String> 
 /// many newer accounts, so this is the main way to hear music.
 #[derive(Serialize)]
 pub struct WebToken {
-    access_token: String,
-    expires_in_secs: u64,
-    source: &'static str,
+    pub access_token: String,
+    pub expires_in_secs: u64,
+    pub source: &'static str,
 }
 
 /// The browser-login token works with the web player (it has the "streaming" permission).

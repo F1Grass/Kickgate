@@ -1,0 +1,117 @@
+//! Turns Kickgate's data into what the Slint screens show.
+
+use kickgate_backend::spotify::UiTrack;
+use slint::{Color, Image, SharedString};
+
+use crate::covers::Covers;
+use crate::{NowPlaying, Song};
+
+/// Colours of the tiles shown until a cover loads: printed-paper tones that suit
+/// the warm dark background (same family as the design mock-ups).
+const PALETTE: &[(u8, u8, u8)] = &[
+    (0x1f, 0x3a, 0x5f), // navy
+    (0x2d, 0x5e, 0x4a), // green
+    (0xc9, 0xa2, 0x27), // mustard
+    (0x3b, 0x3a, 0x8f), // indigo
+    (0xc4, 0x55, 0x3a), // terracotta
+    (0x7a, 0x2e, 0x3a), // wine
+    (0xe8, 0xe0, 0xd0), // cream
+    (0x5a, 0x6b, 0x3a), // olive
+    (0xa8, 0xbc, 0xd4), // pale blue
+    (0x26, 0x22, 0x1d), // charcoal
+];
+
+/// A stable colour for an ID (same ID, same colour).
+pub fn tint(seed: &str) -> Color {
+    let mut h: u32 = 2166136261;
+    for b in seed.bytes() {
+        h = (h ^ b as u32).wrapping_mul(16777619);
+    }
+    let (r, g, b) = PALETTE[(h % PALETTE.len() as u32) as usize];
+    Color::from_rgb_u8(r, g, b)
+}
+
+pub fn initial(name: &str) -> SharedString {
+    name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default().into()
+}
+
+pub fn artists(t: &UiTrack) -> String {
+    t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+pub fn duration(ms: u32) -> SharedString {
+    let s = ms / 1000;
+    format!("{}:{:02}", s / 60, s % 60).into()
+}
+
+/// One cover for the screens: the real one when it is downloaded, else empty.
+pub fn cover(covers: &mut Covers, url: Option<&str>) -> (Image, bool) {
+    match url.and_then(|u| covers.get(u)) {
+        Some(img) => (img, true),
+        None => (Image::default(), false),
+    }
+}
+
+pub fn song(t: &UiTrack, covers: &mut Covers, liked: bool, why: &str) -> Song {
+    let (img, has) = cover(covers, t.cover_url.as_deref());
+    Song {
+        id: t.id.clone().into(),
+        title: t.name.clone().into(),
+        artists: artists(t).into(),
+        album: t.album.clone().into(),
+        duration: duration(t.duration_ms),
+        cover: img,
+        has_cover: has,
+        tint: tint(&t.album_or_id()),
+        initial: initial(&t.name),
+        liked,
+        why: why.into(),
+    }
+}
+
+pub fn now_playing(t: Option<&UiTrack>, covers: &mut Covers, source: &str, liked: bool, why: &str, playing: bool, position_ms: u32) -> NowPlaying {
+    let Some(t) = t else { return NowPlaying::default() };
+    let (img, has) = cover(covers, t.cover_url.as_deref());
+    NowPlaying {
+        has_song: true,
+        title: t.name.clone().into(),
+        artists: artists(t).into(),
+        album: t.album.clone().into(),
+        source: source.to_uppercase().into(),
+        cover: img,
+        has_cover: has,
+        tint: tint(&t.album_or_id()),
+        initial: initial(&t.name),
+        liked,
+        why: why.into(),
+        playing,
+        position_ms: position_ms as i32,
+        duration_ms: t.duration_ms as i32,
+    }
+}
+
+trait AlbumOrId {
+    fn album_or_id(&self) -> String;
+}
+impl AlbumOrId for UiTrack {
+    fn album_or_id(&self) -> String {
+        if self.album.is_empty() { self.id.clone() } else { self.album.clone() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_read_like_a_clock() {
+        assert_eq!(duration(61_000).as_str(), "1:01");
+        assert_eq!(duration(3_599_000).as_str(), "59:59");
+    }
+
+    #[test]
+    fn same_id_same_colour() {
+        assert_eq!(tint("abc"), tint("abc"));
+        assert_eq!(initial("  the band").as_str(), "T");
+    }
+}

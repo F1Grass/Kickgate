@@ -29,24 +29,24 @@ use crate::{listenbrainz, player};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlowRequest {
-    mood: Mood,
+    pub mood: Mood,
     /// a genre, or none to follow your taste
     #[serde(default)]
-    style: Option<String>,
+    pub style: Option<String>,
     /// let Kickgate choose a style that suits the mood
     #[serde(default)]
-    random: bool,
+    pub random: bool,
     /// styles Flow played lately (so "random" picks something new)
     #[serde(default)]
-    recent_styles: Vec<String>,
+    pub recent_styles: Vec<String>,
     #[serde(default)]
-    liked: Vec<UiTrack>,
+    pub liked: Vec<UiTrack>,
     #[serde(default)]
-    exclude: Vec<String>,
+    pub exclude: Vec<String>,
     #[serde(default)]
-    allowlist: Vec<String>,
+    pub allowlist: Vec<String>,
     #[serde(default = "default_limit")]
-    limit: usize,
+    pub limit: usize,
 }
 fn default_limit() -> usize {
     15
@@ -54,27 +54,27 @@ fn default_limit() -> usize {
 
 #[derive(Serialize)]
 pub struct FlowSong {
-    id: String,
-    uri: String,
-    name: String,
-    artists: Vec<Artist>,
-    album: String,
-    duration_ms: u32,
-    cover_url: Option<String>,
+    pub id: String,
+    pub uri: String,
+    pub name: String,
+    pub artists: Vec<Artist>,
+    pub album: String,
+    pub duration_ms: u32,
+    pub cover_url: Option<String>,
     /// "Why this?" in plain words
-    why: Vec<String>,
+    pub why: Vec<String>,
     /// the style this song was found for, if any
-    genre: Option<String>,
+    pub genre: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct FlowResult {
-    songs: Vec<FlowSong>,
+    pub songs: Vec<FlowSong>,
     /// the style Flow is playing (the one Kickgate chose, for "random")
-    style: Option<String>,
-    sources: Vec<&'static str>,
+    pub style: Option<String>,
+    pub sources: Vec<&'static str>,
     /// ListenBrainz needs the user's token
-    need_token: bool,
+    pub need_token: bool,
 }
 
 /// Your most played artists (ID, name), asked from Spotify at most once an hour.

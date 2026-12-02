@@ -1,0 +1,138 @@
+//! Your Spotify library from Rust: who you are, your playlists, Liked Songs and
+//! the songs in a playlist. (The web window still does this in JavaScript; the
+//! native window uses these.)
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::spotify::{best_image, Api, SpImage, SpTrack, UiTrack};
+use crate::Ctx;
+
+/// Most playlists / songs read, so a giant library can't stall the app.
+const MAX_PLAYLISTS: usize = 500;
+const MAX_SONGS: usize = 2000;
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Playlist {
+    /// Spotify's playlist ID, or "liked" for Liked Songs.
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+    pub total: u32,
+    pub cover_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Page<T> {
+    #[serde(default = "Vec::new")]
+    items: Vec<Option<T>>,
+    #[serde(default)]
+    next: Option<String>,
+    #[serde(default)]
+    total: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct SpPlaylist {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    owner: Option<Owner>,
+    #[serde(default)]
+    images: Option<Vec<SpImage>>,
+    // Spotify renamed `tracks` to `items` in 2026; accept both
+    #[serde(default)]
+    tracks: Option<Count>,
+    #[serde(default)]
+    items: Option<Count>,
+}
+#[derive(Deserialize)]
+struct Owner {
+    #[serde(default)]
+    display_name: Option<String>,
+}
+#[derive(Deserialize)]
+struct Count {
+    #[serde(default)]
+    total: u32,
+}
+
+/// Your name on Spotify ("" if Spotify doesn't say).
+pub async fn display_name(ctx: &Ctx) -> Result<String, String> {
+    let api = Api::new(ctx).await?;
+    let me: Value = api.get("/me").await?;
+    Ok(me.get("display_name").and_then(Value::as_str).unwrap_or_default().to_string())
+}
+
+/// Liked Songs first, then your playlists in Spotify's order.
+pub async fn playlists(ctx: &Ctx) -> Result<Vec<Playlist>, String> {
+    let api = Api::new(ctx).await?;
+    let liked: Page<Value> = api.get("/me/tracks?limit=1").await?;
+    let mut out = vec![Playlist {
+        id: "liked".into(),
+        name: "Liked Songs".into(),
+        owner: "You".into(),
+        total: liked.total.unwrap_or(0),
+        cover_url: None,
+    }];
+    let mut page: Page<SpPlaylist> = api.get("/me/playlists?limit=50").await?;
+    loop {
+        out.extend(page.items.into_iter().flatten().map(|p| Playlist {
+            cover_url: p.images.as_deref().and_then(best_image),
+            total: p.items.or(p.tracks).map(|c| c.total).unwrap_or(0),
+            owner: p.owner.and_then(|o| o.display_name).unwrap_or_default(),
+            name: p.name,
+            id: p.id,
+        }));
+        match page.next {
+            Some(next) if out.len() < MAX_PLAYLISTS => page = api.get_url(&next).await?,
+            _ => break,
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+struct Item {
+    #[serde(default)]
+    track: Option<Value>,
+    #[serde(default)]
+    item: Option<Value>,
+}
+
+fn songs_of(items: Vec<Option<Item>>) -> impl Iterator<Item = UiTrack> {
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|i| i.track.or(i.item))
+        .filter_map(|t| serde_json::from_value::<SpTrack>(t).ok())
+        .filter(|t| t.kind.as_deref().unwrap_or("track") == "track" && !t.is_local && !t.uri.is_empty())
+        .map(|t| t.ui())
+}
+
+/// The songs of a playlist ("liked" = Liked Songs). Spotify refuses (403) the
+/// songs of playlists made by others for personal developer apps; that error is
+/// returned as "LOCKED".
+pub async fn playlist_tracks(ctx: &Ctx, id: &str) -> Result<Vec<UiTrack>, String> {
+    let api = Api::new(ctx).await?;
+    let first = if id == "liked" {
+        api.get::<Page<Item>>("/me/tracks?limit=50").await
+    } else {
+        match api.get::<Page<Item>>(&format!("/playlists/{id}/items?limit=100")).await {
+            // older API name for the same list
+            Err(e) if e.starts_with("404") => api.get(&format!("/playlists/{id}/tracks?limit=100")).await,
+            other => other,
+        }
+    };
+    let mut page = first.map_err(|e| if e.starts_with("403") { "LOCKED".to_string() } else { e })?;
+    let mut out = Vec::new();
+    loop {
+        out.extend(songs_of(page.items));
+        match page.next {
+            Some(next) if out.len() < MAX_SONGS => page = api.get_url(&next).await?,
+            _ => break,
+        }
+    }
+    Ok(out)
+}

@@ -1,0 +1,194 @@
+// Kickgate's native window. The Rust side (src/main.rs) fills the properties
+// and answers the callbacks; nothing here talks to Spotify.
+
+import { Theme } from "theme.slint";
+import { Sidebar } from "sidebar.slint";
+import { PlayerBar, NowPanel } from "player.slint";
+import { HomePage, PlaylistPage, ComingPage } from "pages.slint";
+import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying } from "types.slint";
+
+export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying }
+
+export component AppWindow inherits Window {
+    title: "Kickgate";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 560px;
+    background: Theme.bg;
+    default-font-size: 14px;
+    default-font-family: "Segoe UI";
+
+    // navigation
+    in-out property <Page> page: Page.home;
+    in property <string> open-playlist;
+    in-out property <string> search-text;
+
+    // sidebar
+    in property <[PlaylistItem]> playlists;
+    in property <string> library-note;
+    in property <string> filter-note: "AI filter on";
+    in property <string> avatar;
+
+    // home
+    in property <string> date;
+    in property <string> greeting: "Good evening.";
+    in property <bool> flow-playing;
+    in property <[Choice]> moods;
+    in property <[Choice]> styles;
+    in property <string> mood: "any";
+    in property <string> mood-label: "Any mood";
+    in property <string> style: "taste";
+    in property <string> style-label: "My taste";
+    in property <string> flow-note;
+    in property <[MixCard]> mixes;
+    in property <[Song]> on-repeat;
+    in property <[Song]> recent;
+    in property <string> home-status;
+
+    // playlist
+    in property <string> playlist-title;
+    in property <string> playlist-subtitle;
+    in property <[Song]> playlist-songs;
+    in property <string> playlist-status;
+
+    // player
+    in property <NowPlaying> now;
+    in property <string> current-id;
+    in property <[Song]> up-next;
+    in property <string> up-next-note;
+    in property <bool> shuffle;
+    in property <bool> repeat;
+    in-out property <bool> panel-open: true;
+    in-out property <float> volume: 0.8;
+    in property <string> toast;
+
+    callback go(Page);
+    callback open(string);
+    callback search(string);
+    callback flow-toggle();
+    callback pick-mood(string);
+    callback pick-style(string);
+    callback play-mix(int);
+    callback play-on-repeat(int);
+    callback play-recent(int);
+    callback play-playlist(int);
+    callback like-playlist-song(int);
+    callback toggle();
+    callback next();
+    callback prev();
+    callback seek(int);
+    callback set-shuffle(bool);
+    callback set-repeat(bool);
+    callback like-current();
+    callback play-queued(int);
+    callback remove-queued(int);
+    callback clear-queue();
+    callback fullscreen();
+    callback volume-changed(float);
+
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " ") { root.toggle(); return accept; }
+            reject
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            vertical-stretch: 1;
+            Sidebar {
+                page: root.page;
+                open-playlist: root.open-playlist;
+                playlists: root.playlists;
+                library-note: root.library-note;
+                filter-note: root.filter-note;
+                avatar: root.avatar;
+                search-text <=> root.search-text;
+                go(p) => { root.go(p); }
+                open(id) => { root.open(id); }
+                search(q) => { root.search(q); }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                if page == Page.home: HomePage {
+                    date: root.date;
+                    greeting: root.greeting;
+                    flow-playing: root.flow-playing;
+                    moods: root.moods;
+                    styles: root.styles;
+                    mood: root.mood;
+                    mood-label: root.mood-label;
+                    style: root.style;
+                    style-label: root.style-label;
+                    flow-note: root.flow-note;
+                    mixes: root.mixes;
+                    on-repeat: root.on-repeat;
+                    recent: root.recent;
+                    status: root.home-status;
+                    current-id: root.current-id;
+                    flow-toggle => { root.flow-toggle(); }
+                    pick-mood(id) => { root.pick-mood(id); }
+                    pick-style(id) => { root.pick-style(id); }
+                    play-mix(i) => { root.play-mix(i); }
+                    play-on-repeat(i) => { root.play-on-repeat(i); }
+                    play-recent(i) => { root.play-recent(i); }
+                }
+                if page == Page.playlist: PlaylistPage {
+                    title: root.playlist-title;
+                    subtitle: root.playlist-subtitle;
+                    songs: root.playlist-songs;
+                    status: root.playlist-status;
+                    current-id: root.current-id;
+                    play(i) => { root.play-playlist(i); }
+                    like(i) => { root.like-playlist-song(i); }
+                }
+                if page == Page.flow: ComingPage { title: "Flow"; note: "The full Flow page moves here in the next step. Mood and style already work on Home."; }
+                if page == Page.search: ComingPage { title: "Search"; note: "Search moves here in the next step. Until then use the old window."; }
+                if page == Page.radio: ComingPage { title: "Radio"; note: "Radio and world radio move here in the next step."; }
+                if page == Page.stats: ComingPage { title: "Stats"; note: "Stats move here in a later step."; }
+                if page == Page.dj: ComingPage { title: "DJ Mix"; note: "Coming soon."; }
+                if page == Page.settings: ComingPage { title: "Settings"; note: "Settings and the AI filter move here in a later step. Until then use the old window."; }
+
+                if toast != "": Rectangle {
+                    y: parent.height - self.height - 16px;
+                    x: (parent.width - self.width) / 2;
+                    width: min(parent.width - 48px, toast-text.preferred-width + 32px);
+                    height: 38px;
+                    border-radius: Theme.radius-lg;
+                    background: Theme.surface-3;
+                    border-width: 1px;
+                    border-color: Theme.line-strong;
+                    toast-text := Text { text: root.toast; color: Theme.text; overflow: elide; width: parent.width - 32px; horizontal-alignment: center; }
+                }
+            }
+            if panel-open: NowPanel {
+                now: root.now;
+                up-next: root.up-next;
+                up-next-note: root.up-next-note;
+                like => { root.like-current(); }
+                play-queued(i) => { root.play-queued(i); }
+                remove-queued(i) => { root.remove-queued(i); }
+                clear-queue => { root.clear-queue(); }
+            }
+        }
+        PlayerBar {
+            now: root.now;
+            shuffle: root.shuffle;
+            repeat: root.repeat;
+            panel-open: root.panel-open;
+            volume <=> root.volume;
+            toggle => { root.toggle(); }
+            next => { root.next(); }
+            prev => { root.prev(); }
+            seek(ms) => { root.seek(ms); }
+            set-shuffle(on) => { root.set-shuffle(on); }
+            set-repeat(on) => { root.set-repeat(on); }
+            like => { root.like-current(); }
+            toggle-panel => { root.panel-open = !root.panel-open; }
+            fullscreen => { root.fullscreen(); }
+            volume-changed(v) => { root.volume-changed(v); }
+        }
+    }
+}

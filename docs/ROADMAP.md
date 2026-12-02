@@ -27,11 +27,11 @@ Plans change; this file is updated when they do.
 - Radio and mixes that stay in your style instead of jumping between genres.
 - More ways to start music without picking a song first.
 
-### Native Rust interface
-The interface is currently HTML/CSS inside a web view. The goal of the project is a Rust app, so the
-interface will be rewritten in Rust once the features settle. A hidden web view stays for one job:
-playing Spotify. The Web Playback SDK is the only route Spotify allows that works for every account,
-and it runs only in a browser engine.
+### Native Rust interface (in progress)
+The interface is being rewritten in Rust with [Slint](https://slint.dev), step by step, while the
+web window keeps working. A hidden web view stays for one job: playing Spotify. The Web Playback SDK
+is the only route Spotify allows that works for every account, and it runs only in a browser engine.
+Plan, steps and how to try it: [NATIVE-UI.md](NATIVE-UI.md).
 
 ## Postponed
 
