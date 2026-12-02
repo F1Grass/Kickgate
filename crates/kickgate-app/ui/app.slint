@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { Sidebar } from "sidebar.slint";
 import { PlayerBar, NowPanel } from "player.slint";
-import { HomePage, PlaylistPage, ComingPage } from "pages.slint";
+import { HomePage, PlaylistPage, SearchPage, ComingPage } from "pages.slint";
 import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying } from "types.slint";
 
 export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying }
@@ -52,6 +52,12 @@ export component AppWindow inherits Window {
     in property <[Song]> playlist-songs;
     in property <string> playlist-status;
 
+    // search
+    in property <string> search-query;
+    in property <[Song]> search-songs;
+    in property <[PlaylistItem]> search-playlists;
+    in property <string> search-status;
+
     // player
     in property <NowPlaying> now;
     in property <string> current-id;
@@ -75,6 +81,9 @@ export component AppWindow inherits Window {
     callback play-playlist(int);
     callback like-playlist-song(int);
     callback playlist-row-shown(int);
+    callback play-search(int);
+    callback like-search(int);
+    callback search-row-shown(int);
     callback toggle();
     callback next();
     callback prev();
@@ -147,7 +156,17 @@ export component AppWindow inherits Window {
                     row-shown(i) => { root.playlist-row-shown(i); }
                 }
                 if page == Page.flow: ComingPage { title: "Flow"; note: "The full Flow page moves here in the next step. Mood and style already work on Home."; }
-                if page == Page.search: ComingPage { title: "Search"; note: "Search moves here in the next step. Until then use the old window."; }
+                if page == Page.search: SearchPage {
+                    query: root.search-query;
+                    songs: root.search-songs;
+                    playlists: root.search-playlists;
+                    status: root.search-status;
+                    current-id: root.current-id;
+                    play(i) => { root.play-search(i); }
+                    like(i) => { root.like-search(i); }
+                    open(id) => { root.open(id); }
+                    row-shown(i) => { root.search-row-shown(i); }
+                }
                 if page == Page.radio: ComingPage { title: "Radio"; note: "Radio and world radio move here in the next step."; }
                 if page == Page.stats: ComingPage { title: "Stats"; note: "Stats move here in a later step."; }
                 if page == Page.dj: ComingPage { title: "DJ Mix"; note: "Coming soon."; }

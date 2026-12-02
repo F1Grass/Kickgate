@@ -98,6 +98,9 @@ pub struct App {
     home: Home,
     playlists: Vec<Playlist>,
     playlist_songs: Vec<UiTrack>,
+    search_query: String,
+    search_songs: Vec<UiTrack>,
+    search_playlists: Vec<Playlist>,
     /// songs of playlists opened before, so opening them again is instant
     playlist_cache: HashMap<String, Vec<UiTrack>>,
     /// the rows on screen, changed in place (new pages are appended)
@@ -130,6 +133,9 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         home: Home::default(),
         playlists: Vec::new(),
         playlist_songs: Vec::new(),
+        search_query: String::new(),
+        search_songs: Vec::new(),
+        search_playlists: Vec::new(),
         playlist_cache: HashMap::new(),
         playlist_model: Rc::new(VecModel::default()),
         new_covers: HashSet::new(),
@@ -157,7 +163,14 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
 fn wire(ui: &AppWindow) {
     ui.on_go(|p| with_app(move |app| app.go(p)));
     ui.on_open(|id| with_app(move |app| app.open_playlist(id.to_string())));
-    ui.on_search(|_q| with_app(move |app| app.toast("Search moves to the native window in the next step")));
+    ui.on_search(|q| with_app(move |app| app.search(q.to_string())));
+    ui.on_play_search(|i| with_app(move |app| { let list = app.search_songs.clone(); app.play_list(list, i as usize, "Search", false) }));
+    ui.on_like_search(|i| with_app(move |app| {
+        if let Some(t) = app.search_songs.get(i as usize).cloned() {
+            app.like(&t)
+        }
+    }));
+    ui.on_search_row_shown(|_i| with_app(move |app| app.fetch_covers()));
     ui.on_flow_toggle(|| with_app(move |app| app.flow_toggle()));
     ui.on_pick_mood(|id| with_app(move |app| app.pick_mood(id.to_string())));
     ui.on_pick_style(|id| with_app(move |app| app.pick_style(id.to_string())));
@@ -444,7 +457,7 @@ impl App {
     }
 
     fn open_playlist(&mut self, id: String) {
-        let Some(p) = self.playlists.iter().find(|p| p.id == id).cloned() else { return };
+        let Some(p) = self.playlists.iter().chain(self.search_playlists.iter()).find(|p| p.id == id).cloned() else { return };
         self.open_playlist = id.clone();
         self.ui.set_open_playlist(id.clone().into());
         self.ui.set_page(Page::Playlist);
@@ -510,6 +523,80 @@ impl App {
                 }
             });
         });
+    }
+
+    fn search(&mut self, q: String) {
+        let q = q.trim().to_string();
+        self.ui.set_page(Page::Search);
+        if q.is_empty() {
+            return;
+        }
+        self.search_query = q.clone();
+        self.ui.set_search_query(q.clone().into());
+        self.ui.set_search_status("Searching…".into());
+        if self.demo {
+            self.search_songs = crate::demo::songs(10);
+            self.search_playlists = self.playlists.iter().skip(1).take(5).cloned().collect();
+            self.ui.set_search_status("".into());
+            self.refresh_search();
+            return;
+        }
+        let ctx = self.ctx.clone();
+        self.ctx.spawn(async move {
+            let res = kickgate_backend::library::search(&ctx, &q).await;
+            later(move |app| {
+                if app.search_query != q {
+                    return; // a newer search started
+                }
+                match res {
+                    Ok(r) => {
+                        app.search_songs = r.tracks.into_iter().filter(|t| !app.hidden(t)).collect();
+                        app.search_playlists = r.playlists;
+                        let empty = app.search_songs.is_empty() && app.search_playlists.is_empty();
+                        app.ui.set_search_status(if empty { "Nothing found.".into() } else { "".into() });
+                    }
+                    Err(e) => {
+                        app.search_songs.clear();
+                        app.search_playlists.clear();
+                        // Spotify asked to slow down: search again by itself when allowed
+                        if let Some(secs) = e.strip_prefix("LIMIT:").and_then(|s| s.parse::<u64>().ok()) {
+                            let again = q.clone();
+                            slint::Timer::single_shot(Duration::from_millis(secs * 1000 + 300), move || {
+                                with_app(move |app| {
+                                    if app.search_query == again {
+                                        app.search(again.clone())
+                                    }
+                                })
+                            });
+                        }
+                        app.ui.set_search_status(friendly(&e).into());
+                    }
+                }
+                app.refresh_search();
+            });
+        });
+    }
+
+    fn refresh_search(&mut self) {
+        let list = self.search_songs.clone();
+        let m = self.songs(&list);
+        self.ui.set_search_songs(m);
+        let rows: Vec<PlaylistItem> = self.search_playlists.clone().iter().map(|p| self.playlist_item(p)).collect();
+        self.ui.set_search_playlists(ModelRc::new(VecModel::from(rows)));
+        self.fetch_covers();
+    }
+
+    fn playlist_item(&mut self, p: &Playlist) -> PlaylistItem {
+        let (cover, has) = model::cover(&mut self.covers, p.cover_url.as_deref());
+        PlaylistItem {
+            id: p.id.clone().into(),
+            name: p.name.clone().into(),
+            count: p.total as i32,
+            cover,
+            has_cover: has,
+            tint: model::tint(&p.id),
+            initial: model::initial(&p.name),
+        }
     }
 
     /// A page of songs arrived: add it below the ones shown (`replace` = first page).
@@ -791,8 +878,10 @@ impl App {
 
     pub fn refresh_all(&mut self) {
         self.refresh_home();
-        self.refresh_playlists();
         self.refresh_playlist_songs();
+        if self.ui.get_page() == Page::Search {
+            self.refresh_search();
+        }
         self.refresh_player();
     }
 
@@ -842,22 +931,19 @@ impl App {
         self.fetch_covers();
     }
 
+    /// The sidebar list (names and counts only: it shows no covers, so none are downloaded).
     pub fn refresh_playlists(&mut self) {
         let rows: Vec<PlaylistItem> = self
             .playlists
-            .clone()
             .iter()
-            .map(|p| {
-                let (cover, has) = model::cover(&mut self.covers, p.cover_url.as_deref());
-                PlaylistItem {
-                    id: p.id.clone().into(),
-                    name: p.name.clone().into(),
-                    count: p.total as i32,
-                    cover,
-                    has_cover: has,
-                    tint: model::tint(&p.id),
-                    initial: model::initial(&p.name),
-                }
+            .map(|p| PlaylistItem {
+                id: p.id.clone().into(),
+                name: p.name.clone().into(),
+                count: p.total as i32,
+                cover: Default::default(),
+                has_cover: false,
+                tint: model::tint(&p.id),
+                initial: model::initial(&p.name),
             })
             .collect();
         self.ui.set_playlists(ModelRc::new(VecModel::from(rows)));
@@ -964,6 +1050,7 @@ impl App {
         for t in self.queue.upcoming.clone() {
             self.why.insert(t.id.clone(), "You liked The Paper Tides".into());
         }
+        self.refresh_playlists();
         self.refresh_all();
     }
 }

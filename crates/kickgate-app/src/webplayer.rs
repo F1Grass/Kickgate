@@ -39,7 +39,7 @@ mod imp {
     const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IsolateOrigins,site-per-process \
         --autoplay-policy=no-user-gesture-required \
         --disable-gpu --disable-gpu-compositing \
-        --renderer-process-limit=1 --disable-extensions";
+        --disable-site-isolation-trials --renderer-process-limit=1 --disable-extensions";
 
     const PAGE: &str = include_str!("webplayer.html");
 
