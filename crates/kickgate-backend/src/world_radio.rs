@@ -114,21 +114,22 @@ struct RbStation {
 }
 
 /// A station as the page shows it.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct Station {
-    id: String,
-    name: String,
+    pub id: String,
+    pub name: String,
     /// the stream to play (always https: the app's page may not load plain http)
-    stream: String,
-    homepage: String,
-    favicon: Option<String>,
-    tags: Vec<String>,
-    country: String,
-    country_code: String,
-    language: String,
-    codec: String,
-    bitrate: u32,
-    clicks: u32,
+    pub stream: String,
+    pub homepage: String,
+    pub favicon: Option<String>,
+    pub tags: Vec<String>,
+    pub country: String,
+    pub country_code: String,
+    pub language: String,
+    pub codec: String,
+    pub bitrate: u32,
+    pub clicks: u32,
 }
 
 fn to_station(s: RbStation) -> Option<Station> {
@@ -159,15 +160,15 @@ fn to_station(s: RbStation) -> Option<Station> {
 pub struct StationQuery {
     /// part of the station's name
     #[serde(default)]
-    name: String,
+    pub name: String,
     /// two-letter country code, e.g. "BG"
     #[serde(default)]
-    country: String,
+    pub country: String,
     /// a style tag, e.g. "jazz"
     #[serde(default)]
-    tag: String,
+    pub tag: String,
     #[serde(default)]
-    offset: u32,
+    pub offset: u32,
 }
 
 /// Stations matching the search, most popular first.
@@ -199,9 +200,9 @@ pub async fn radio_stations(query: StationQuery) -> Result<Vec<Station>, String>
 
 #[derive(Serialize, Clone)]
 pub struct Country {
-    code: String,
-    name: String,
-    stations: u32,
+    pub code: String,
+    pub name: String,
+    pub stations: u32,
 }
 
 /// Countries that have stations, A to Z (asked once per run).

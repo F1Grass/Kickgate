@@ -1,5 +1,6 @@
 // Small building blocks used on every screen.
 
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Choice } from "types.slint";
 
@@ -34,6 +35,13 @@ export component Icon inherits Image {
         : name == "chart" ? @image-url("icons/chart.svg")
         : name == "disc" ? @image-url("icons/disc.svg")
         : name == "blend" ? @image-url("icons/blend.svg")
+        : name == "star" ? @image-url("icons/star.svg")
+        : name == "starFill" ? @image-url("icons/starFill.svg")
+        : name == "radio" ? @image-url("icons/radio.svg")
+        : name == "dice" ? @image-url("icons/dice.svg")
+        : name == "flag" ? @image-url("icons/flag.svg")
+        : name == "eyeOff" ? @image-url("icons/eyeOff.svg")
+        : name == "ban" ? @image-url("icons/ban.svg")
         : @image-url("icons/disc.svg");
 }
 
@@ -207,6 +215,7 @@ export component Dropdown inherits Rectangle {
         x: 0;
         y: root.height + 4px;
         width: max(root.width, 200px);
+        height: min(root.choices.length * 32px, 384px) + 8px;
         Rectangle {
             background: Theme.surface-2;
             border-radius: Theme.radius-lg;
@@ -214,8 +223,12 @@ export component Dropdown inherits Rectangle {
             border-color: Theme.line-strong;
             drop-shadow-blur: 18px;
             drop-shadow-color: #00000088;
-            VerticalLayout {
-                padding: 4px;
+            // long lists (countries) scroll; short ones are shown whole
+            ListView {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: min(root.choices.length * 32px, 384px);
                 for c in choices: Rectangle {
                     height: 32px;
                     border-radius: Theme.radius;
@@ -229,12 +242,13 @@ export component Dropdown inherits Rectangle {
                             color: c.id == root.current-id ? Theme.accent : Theme.text;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
+                            overflow: elide;
                         }
                         if c.id == root.current-id: Icon { y: (parent.height - self.height) / 2; name: "check"; width: 14px; height: 14px; colorize: Theme.accent; }
                     }
                     row := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.picked(c.id); }
+                        clicked => { root.picked(c.id); popup.close(); }
                     }
                 }
             }
@@ -246,4 +260,85 @@ export component Dropdown inherits Rectangle {
 export component Divider inherits Rectangle {
     height: 1px;
     background: Theme.line;
+}
+
+// A text box with a search icon (the sidebar search, station names, styles).
+export component SearchField inherits Rectangle {
+    in property <string> placeholder: "Search";
+    in-out property <string> text;
+    callback accepted(string);
+    callback edited(string);
+    height: 36px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: field.has-focus ? Theme.accent : Theme.line;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Icon { y: (parent.height - self.height) / 2; name: "search"; width: 15px; height: 15px; colorize: Theme.text-3; }
+        field := TextInput {
+            text <=> root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            accepted => { root.accepted(self.text); }
+            edited => { root.edited(self.text); }
+            Text {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                visible: parent.text == "";
+                text: root.placeholder;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// One choice of a row of choices (mood, style mode): the chosen one is filled.
+export component Segment inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> on;
+    callback clicked;
+    height: 34px;
+    min-width: label.preferred-width + 28px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: on ? Theme.accent : touch.has-hover ? Theme.line-strong : Theme.line;
+    background: on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : Theme.surface;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-description: tip;
+    accessible-checked: on;
+    label := Text { text: root.text; color: on ? Theme.text : Theme.text-2; font-weight: on ? 600 : 400; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A style name you can pick; a chosen one shows an x to remove it.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> removable;
+    callback clicked;
+    height: 30px;
+    border-radius: 15px;
+    border-width: 1px;
+    border-color: on ? Theme.accent : touch.has-hover ? Theme.line-strong : Theme.line;
+    background: on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : transparent;
+    accessible-role: button;
+    accessible-label: removable ? "Remove " + text : text;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: removable ? 6px : 12px;
+        spacing: 6px;
+        alignment: center;
+        Text { text: root.text; color: on ? Theme.text : Theme.text-2; vertical-alignment: center; overflow: elide; }
+        if removable: Icon { y: (parent.height - self.height) / 2; name: "x"; width: 14px; height: 14px; colorize: touch.has-hover ? Theme.text : Theme.text-2; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }

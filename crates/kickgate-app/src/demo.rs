@@ -44,3 +44,22 @@ pub fn fill(app: &mut App) {
     app.ui.set_greeting(format!("{greeting}, Alex.").into());
     app.set_demo((mixes, on_repeat, recent), playlists, queue);
 }
+
+/// Made-up radio stations (no stream: only for screenshots).
+pub fn stations() -> Vec<kickgate_backend::world_radio::Station> {
+    let names = ["Harbor FM", "Radio Lumen", "Night Owl Jazz", "Static Pop 24", "Coastal Classics", "Drift Lounge", "Northbound Rock", "Amber Talk", "Velvet Soul", "City Pulse", "Orchard Folk", "Neon Waves"];
+    let places = [("Bulgaria", "BG"), ("Portugal", "PT"), ("Canada", "CA"), ("Japan", "JP"), ("Germany", "DE"), ("Brazil", "BR")];
+    let tags = ["pop", "jazz", "rock", "lounge", "classical", "news", "soul", "electronic"];
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| kickgate_backend::world_radio::Station {
+            id: format!("demo-station-{i}"),
+            name: n.to_string(),
+            country: places[i % places.len()].0.into(),
+            country_code: places[i % places.len()].1.into(),
+            tags: vec![tags[i % tags.len()].into(), tags[(i + 3) % tags.len()].into()],
+            ..Default::default()
+        })
+        .collect()
+}

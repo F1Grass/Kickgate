@@ -23,6 +23,11 @@ use crate::model;
 use crate::webplayer::{Event, WebPlayer};
 use crate::{AppWindow, Choice, MixCard, Page, PlaylistItem, Song};
 
+mod flow_page;
+mod menu;
+mod song_radio;
+mod world;
+
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
@@ -68,9 +73,27 @@ struct Flow {
     active: bool,
     loading: bool,
     mood: String,
-    /// "taste", "random" or a genre
-    style: String,
+    /// "taste", "random" or "pick" (then `genre` is the style, if one is chosen)
+    mode: String,
+    genre: String,
     recent_styles: Vec<String>,
+    /// every genre for the style picker (asked once)
+    genres: Option<Vec<String>>,
+    genres_asked: bool,
+    query: String,
+    /// the choice changed: the next songs that arrive replace Up next
+    replace: bool,
+}
+
+impl Flow {
+    /// "taste", "random" or a genre: what Flow plays now
+    fn style(&self) -> String {
+        match self.mode.as_str() {
+            "random" => "random".into(),
+            "pick" if !self.genre.is_empty() => self.genre.clone(),
+            _ => "taste".into(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -109,6 +132,12 @@ pub struct App {
     new_covers: HashSet<String>,
     open_playlist: String,
     flow: Flow,
+    world: world::World,
+    song_radio: Option<song_radio::SongRadio>,
+    /// your most played artists on Spotify (asked once, for the radio)
+    top_artists: Option<Vec<String>>,
+    token_warned: bool,
+    menu_song: Option<UiTrack>,
     listen: Listen,
     toast_until: Option<std::time::Instant>,
     demo: bool,
@@ -140,7 +169,12 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         playlist_model: Rc::new(VecModel::default()),
         new_covers: HashSet::new(),
         open_playlist: String::new(),
-        flow: Flow { mood: "any".into(), style: "taste".into(), ..Default::default() },
+        flow: Flow { mood: "any".into(), mode: "taste".into(), ..Default::default() },
+        world: world::World::default(),
+        song_radio: None,
+        top_artists: None,
+        token_warned: false,
+        menu_song: None,
         listen: Listen::default(),
         toast_until: None,
         demo,
@@ -149,6 +183,8 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
     APP.with(|a| *a.borrow_mut() = Some(app));
     wire(&ui);
     with_app(move |app| {
+        app.load_flow_prefs();
+        app.world_load_favs();
         app.static_texts();
         app.start_timers();
         if demo {
@@ -164,7 +200,11 @@ fn wire(ui: &AppWindow) {
     ui.on_go(|p| with_app(move |app| app.go(p)));
     ui.on_open(|id| with_app(move |app| app.open_playlist(id.to_string())));
     ui.on_search(|q| with_app(move |app| app.search(q.to_string())));
-    ui.on_play_search(|i| with_app(move |app| { let list = app.search_songs.clone(); app.play_list(list, i as usize, "Search", false) }));
+    ui.on_play_search(|i| with_app(move |app| {
+        if let Some(t) = app.search_songs.get(i as usize).cloned() {
+            app.play_song_radio(t)
+        }
+    }));
     ui.on_like_search(|i| with_app(move |app| {
         if let Some(t) = app.search_songs.get(i as usize).cloned() {
             app.like(&t)
@@ -175,8 +215,19 @@ fn wire(ui: &AppWindow) {
     ui.on_pick_mood(|id| with_app(move |app| app.pick_mood(id.to_string())));
     ui.on_pick_style(|id| with_app(move |app| app.pick_style(id.to_string())));
     ui.on_play_mix(|i| with_app(move |app| app.play_mix(i as usize)));
-    ui.on_play_on_repeat(|i| with_app(move |app| { let list = app.home.on_repeat.clone(); app.play_list(list, i as usize, "On repeat", false) }));
-    ui.on_play_recent(|i| with_app(move |app| { let list = app.home.recent.clone(); app.play_list(list, i as usize, "Jump back in", false) }));
+    // a single song from Home or search plays with songs like it after it (like the web window)
+    ui.on_play_on_repeat(|i| with_app(move |app| {
+        let list: Vec<UiTrack> = app.home.on_repeat.iter().filter(|t| !app.hidden(t)).take(9).cloned().collect();
+        if let Some(t) = list.get(i as usize).cloned() {
+            app.play_song_radio(t)
+        }
+    }));
+    ui.on_play_recent(|i| with_app(move |app| {
+        let list: Vec<UiTrack> = app.home.recent.iter().filter(|t| !app.hidden(t)).take(9).cloned().collect();
+        if let Some(t) = list.get(i as usize).cloned() {
+            app.play_song_radio(t)
+        }
+    }));
     ui.on_play_playlist(|i| with_app(move |app| {
         let list = app.playlist_songs.clone();
         let name = app.ui.get_playlist_title().to_string();
@@ -188,13 +239,43 @@ fn wire(ui: &AppWindow) {
             app.like(&t)
         }
     }));
-    ui.on_toggle(|| with_app(move |app| { let a = app.queue.toggle(); app.act(a) }));
-    ui.on_next(|| with_app(move |app| { app.listen.ended = "next"; let a = app.queue.next(false); app.act(a) }));
-    ui.on_prev(|| with_app(move |app| { let a = app.queue.prev(); app.act(a) }));
+    // while a world radio station is on, the player buttons work on the station
+    ui.on_toggle(|| with_app(move |app| {
+        if app.world.station.is_some() {
+            return app.world_toggle();
+        }
+        let a = app.queue.toggle();
+        app.act(a)
+    }));
+    ui.on_next(|| with_app(move |app| {
+        if app.world.station.is_some() {
+            return app.world_step(1);
+        }
+        app.listen.ended = "next";
+        let a = app.queue.next(false);
+        app.act(a)
+    }));
+    ui.on_prev(|| with_app(move |app| {
+        if app.world.station.is_some() {
+            return app.world_step(-1);
+        }
+        let a = app.queue.prev();
+        app.act(a)
+    }));
     ui.on_seek(|ms| with_app(move |app| { let a = app.queue.seek(ms.max(0) as u32); app.act(a) }));
-    ui.on_set_shuffle(|on| with_app(move |app| { app.queue.set_shuffle(on, seed()); app.refresh_player() }));
+    ui.on_set_shuffle(|on| with_app(move |app| {
+        // the same button is "Stop the radio" while a station is on
+        if app.world.station.is_some() {
+            return app.world_stop();
+        }
+        app.queue.set_shuffle(on, seed());
+        app.refresh_player()
+    }));
     ui.on_set_repeat(|on| with_app(move |app| { app.queue.repeat = on; app.refresh_player() }));
     ui.on_like_current(|| with_app(move |app| {
+        if let Some(st) = app.world.station.clone() {
+            return app.world_fav(&st.id);
+        }
         if let Some(t) = app.queue.current.clone() {
             app.like(&t)
         }
@@ -207,6 +288,19 @@ fn wire(ui: &AppWindow) {
         w.set_fullscreen(!w.is_fullscreen());
     }));
     ui.on_volume_changed(|v| with_app(move |app| app.cmd(json!({ "type": "volume", "value": v }))));
+    ui.on_pick_mode(|id| with_app(move |app| app.pick_mode(id.to_string())));
+    ui.on_pick_genre(|id| with_app(move |app| app.pick_genre(id.to_string())));
+    ui.on_clear_genre(|| with_app(move |app| app.pick_mode("taste".into())));
+    ui.on_genre_search(|q| with_app(move |app| app.genre_search(q.to_string())));
+    ui.on_flow_reroll(|| with_app(move |app| app.flow_refill()));
+    ui.on_radio_search(|q| with_app(move |app| { app.world.name = q.trim().to_string(); app.world_search() }));
+    ui.on_radio_pick_country(|id| with_app(move |app| { app.world.country = id.to_string(); app.world_search() }));
+    ui.on_radio_pick_tag(|id| with_app(move |app| { app.world.tag = id.to_string(); app.world_search() }));
+    ui.on_radio_play(|id| with_app(move |app| app.world_play_id(&id)));
+    ui.on_radio_fav(|id| with_app(move |app| app.world_fav(id.trim_start_matches("fav:"))));
+    ui.on_song_menu(|list, i| with_app(move |app| app.open_song_menu(&list, i.max(0) as usize)));
+    ui.on_menu_pick(|id| with_app(move |app| app.menu_pick(&id)));
+    ui.on_menu_close(|| with_app(move |app| app.close_menu()));
 }
 
 impl App {
@@ -390,6 +484,7 @@ impl App {
                 }
             }
             Event::Log { level, message } => eprintln!("[player {level}] {message}"),
+            Event::Stream { status } => self.world_stream_status(&status),
         }
     }
 
@@ -397,9 +492,16 @@ impl App {
     fn act(&mut self, a: Action) {
         match a {
             Action::Nothing => {}
-            Action::Play { uri, position_ms } => self.play_uri(uri, position_ms),
+            Action::Play { uri, position_ms } => {
+                self.world_stop();
+                self.play_uri(uri, position_ms);
+                self.radio_top_up();
+            }
             Action::Pause => self.cmd(json!({ "type": "pause" })),
-            Action::Resume => self.cmd(json!({ "type": "resume" })),
+            Action::Resume => {
+                self.world_stop();
+                self.cmd(json!({ "type": "resume" }))
+            }
             Action::Seek(ms) => self.cmd(json!({ "type": "seek", "ms": ms })),
             Action::OutOfSongs => self.out_of_songs(),
         }
@@ -427,9 +529,13 @@ impl App {
         });
     }
 
+    /// The queue ran out: Flow fetches more of the same; anything else keeps
+    /// going with songs like the last one (like a radio).
     fn out_of_songs(&mut self) {
         if self.flow.active {
             self.flow_fetch(false);
+        } else {
+            self.radio_continue();
         }
     }
 
@@ -437,12 +543,18 @@ impl App {
 
     fn go(&mut self, p: Page) {
         self.ui.set_page(p);
+        match p {
+            Page::Radio => self.world_open(),
+            Page::Flow => self.flow_open(),
+            _ => {}
+        }
     }
 
     pub fn play_list(&mut self, list: Vec<UiTrack>, start: usize, source: &str, keep_flow: bool) {
         let list: Vec<UiTrack> = list.into_iter().filter(|t| !self.hidden(t)).collect();
         if !keep_flow {
             self.flow.active = false;
+            self.song_radio = None;
             self.refresh_flow_texts();
         }
         self.listen.ended = "other";
@@ -657,30 +769,37 @@ impl App {
     }
 
     fn pick_mood(&mut self, id: String) {
+        if self.flow.mood == id {
+            return;
+        }
         self.flow.mood = id;
+        self.save_flow_prefs();
         self.refresh_flow_texts();
         if self.flow.active {
             self.flow_refill();
         }
     }
 
+    /// The Style dropdown on Home: "taste", "random" or a genre.
     fn pick_style(&mut self, id: String) {
-        self.flow.style = id;
-        self.refresh_flow_texts();
-        if self.flow.active {
-            self.flow_refill();
+        match id.as_str() {
+            "taste" | "random" => self.set_flow_style(&id, ""),
+            g => self.set_flow_style("pick", g),
         }
     }
 
     /// Mood or style changed while Flow plays: what comes next follows the new choice.
+    /// (Up next is only replaced once the new songs are here, so a failed
+    /// fetch doesn't leave an empty queue.)
     fn flow_refill(&mut self) {
-        self.queue.clear_upcoming();
-        self.refresh_player();
+        self.flow.replace = true;
         self.flow_fetch(false);
+        self.refresh_flow_texts();
     }
 
     fn flow_fetch(&mut self, fresh: bool) {
         if !self.connected {
+            self.flow.replace = false;
             self.toast("Connect Spotify first");
             return;
         }
@@ -688,7 +807,7 @@ impl App {
             return; // the running fetch reads the newest mood/style when it is done (see below)
         }
         self.flow.loading = true;
-        let (mood, style) = (self.flow.mood.clone(), self.flow.style.clone());
+        let (mood, style) = (self.flow.mood.clone(), self.flow.style());
         let mut exclude: Vec<String> = self.queue.history.iter().chain(self.queue.current.iter()).chain(self.queue.upcoming.iter()).map(|t| t.id.clone()).collect();
         exclude.truncate(400);
         let liked: Vec<serde_json::Value> = Vec::new();
@@ -711,10 +830,11 @@ impl App {
             later(move |app| {
                 app.flow.loading = false;
                 // the choice changed while we were fetching: fetch again for the new one
-                if app.flow.mood != mood || app.flow.style != style {
+                if app.flow.mood != mood || app.flow.style() != style {
                     app.flow_fetch(fresh);
                     return;
                 }
+                app.refresh_flow_texts();
                 match res {
                     Ok(r) => {
                         if let Some(s) = &r.style {
@@ -733,12 +853,17 @@ impl App {
                             .collect::<Vec<_>>();
                         let songs: Vec<UiTrack> = songs.into_iter().filter(|t| !app.hidden(t)).collect();
                         if songs.is_empty() {
+                            app.flow.replace = false;
                             app.toast("Flow found no songs for this. Try another mood or style");
                             return;
                         }
                         let label = app.flow_label();
+                        if std::mem::take(&mut app.flow.replace) {
+                            app.queue.clear_upcoming();
+                        }
                         if fresh || app.queue.current.is_none() || !app.queue.playing && app.queue.upcoming.is_empty() && !app.flow.active {
                             app.flow.active = true;
+                            app.song_radio = None;
                             app.play_list(songs, 0, &label, true);
                         } else {
                             let ended = app.queue.upcoming.is_empty() && !app.queue.playing;
@@ -755,7 +880,10 @@ impl App {
                         app.refresh_flow_texts();
                         app.refresh_player();
                     }
-                    Err(e) => app.toast(&friendly(&e)),
+                    Err(e) => {
+                        app.flow.replace = false;
+                        app.toast(&friendly(&e))
+                    }
                 }
             });
         });
@@ -763,7 +891,7 @@ impl App {
 
     fn flow_label(&self) -> String {
         let mood = MOODS.iter().find(|m| m.0 == self.flow.mood).map(|m| m.1).unwrap_or("Any mood");
-        let style = match self.flow.style.as_str() {
+        let style = match self.flow.style().as_str() {
             "taste" => "your taste".to_string(),
             "random" => self.flow.recent_styles.first().cloned().unwrap_or_else(|| "surprise".into()),
             s => s.to_string(),
@@ -773,17 +901,18 @@ impl App {
 
     fn refresh_flow_texts(&mut self) {
         let mood_label = MOODS.iter().find(|m| m.0 == self.flow.mood).map(|m| m.1).unwrap_or("Any mood");
-        let style_label = match self.flow.style.as_str() {
+        let style_label = match self.flow.style().as_str() {
             "taste" => "My taste".to_string(),
             "random" => "Surprise me".to_string(),
             s => title_case(s),
         };
         self.ui.set_mood(self.flow.mood.clone().into());
         self.ui.set_mood_label(mood_label.into());
-        self.ui.set_style(self.flow.style.clone().into());
+        self.ui.set_style(self.flow.style().into());
         self.ui.set_style_label(style_label.into());
         self.ui.set_flow_playing(self.flow.active && self.queue.playing);
         self.ui.set_flow_note(if self.flow.loading { "Finding songs…".into() } else if self.flow.active { self.flow_label().into() } else { "".into() });
+        self.refresh_flow_page();
     }
 
     // ---------- every second ----------
@@ -877,6 +1006,9 @@ impl App {
     }
 
     pub fn refresh_all(&mut self) {
+        if self.ui.get_page() == Page::Radio {
+            self.refresh_world();
+        }
         self.refresh_home();
         self.refresh_playlist_songs();
         if self.ui.get_page() == Page::Search {
@@ -1004,7 +1136,15 @@ impl App {
         let up: Vec<UiTrack> = self.queue.upcoming.iter().take(100).cloned().collect();
         let m = self.songs(&up);
         self.ui.set_up_next(m);
-        self.ui.set_up_next_note(if self.flow.active { "Flow keeps adding songs".into() } else { "".into() });
+        self.ui.set_up_next_note(
+            if self.flow.active {
+                "Flow keeps adding songs".into()
+            } else if self.song_radio.is_some() {
+                "The radio keeps adding songs like these".into()
+            } else {
+                "".into()
+            },
+        );
         self.ui.set_shuffle(self.queue.shuffle);
         self.ui.set_repeat(self.queue.repeat);
         self.ui.set_current_id(self.queue.current.as_ref().map(|t| t.id.clone()).unwrap_or_default().into());
@@ -1014,6 +1154,11 @@ impl App {
     }
 
     fn refresh_now(&mut self) {
+        if let Some(st) = self.world.station.clone() {
+            let now = model::station_now(&st, &mut self.covers, self.world.playing, self.world.buffering, self.world.is_fav(&st.id));
+            self.ui.set_now(now);
+            return;
+        }
         let cur = self.queue.current.clone();
         let liked = cur.as_ref().is_some_and(|t| self.liked.contains(&t.id));
         let why = cur.as_ref().and_then(|t| self.why.get(&t.id).cloned()).unwrap_or_default();

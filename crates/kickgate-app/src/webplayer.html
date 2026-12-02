@@ -66,6 +66,13 @@
     if (!ok) send({ type: "error", kind: "connect", message: "Spotify's web player could not connect" });
   }
 
+  // world radio: a plain audio element (Radio Browser streams, no Spotify)
+  const radio = Object.assign(new Audio(), { preload: "none" });
+  const said = (status) => send({ type: "stream", status });
+  radio.addEventListener("playing", () => said("playing"));
+  radio.addEventListener("waiting", () => said("buffering"));
+  radio.addEventListener("error", () => { if (radio.getAttribute("src")) said("error"); });
+
   window.KG = {
     cmd(c) {
       switch (c.type) {
@@ -82,7 +89,15 @@
         case "pause": player && player.pause(); break;
         case "resume": player && player.resume(); break;
         case "seek": player && player.seek(c.ms); break;
-        case "volume": player && player.setVolume(c.value); break;
+        case "volume": player && player.setVolume(c.value); radio.volume = Math.min(1, Math.max(0, c.value)); break;
+        case "stream":
+          radio.src = c.url;
+          radio.volume = Math.min(1, Math.max(0, c.volume));
+          radio.play().catch((e) => { log("warn", "stream:", e); said("error"); });
+          break;
+        case "stream-pause": radio.pause(); break;
+        case "stream-resume": radio.play().catch(() => said("error")); break;
+        case "stream-stop": radio.pause(); radio.removeAttribute("src"); radio.load(); break;
         case "activate": player && player.activateElement && player.activateElement(); break;
       }
     },

@@ -1,0 +1,125 @@
+// World radio: free live stations from every country (Radio Browser).
+// The Rust side searches; the hidden player page plays the stream.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { IconButton, Cover, SectionHead, Dropdown, SearchField } from "widgets.slint";
+import { StationItem, Choice } from "types.slint";
+
+component StationCard inherits Rectangle {
+    in property <StationItem> st;
+    callback play();
+    callback fav();
+    height: 60px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: st.on ? Theme.accent : Theme.line;
+    background: st.on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : Theme.surface;
+    accessible-role: button;
+    accessible-label: st.name;
+    touch := TouchArea { mouse-cursor: pointer; clicked => { play(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 12px;
+        Cover { y: (parent.height - self.height) / 2; width: 40px; height: 40px; source: st.logo; has-source: st.has-logo; tint: st.tint; initial: st.initial; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: st.name; color: st.on ? Theme.accent : Theme.text; font-weight: 600; overflow: elide; }
+            Text { text: st.sub; color: Theme.text-2; font-size: 12px; overflow: elide; }
+        }
+        if st.on: Text { text: st.playing ? "LIVE" : "PAUSED"; color: st.playing ? Theme.accent : Theme.text-3; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; vertical-alignment: center; }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: st.fav ? "starFill" : "star";
+            active: st.fav;
+            label: st.fav ? "Remove from your stations" : "Save to your stations";
+            size: 30px;
+            icon-size: 16px;
+            clicked => { fav(); }
+        }
+    }
+}
+
+// Stations three in a row.
+component StationGrid inherits VerticalLayout {
+    in property <[StationItem]> list;
+    in property <length> w;
+    callback play(string);
+    callback fav(string);
+    spacing: 10px;
+    for row in Math.ceil(list.length / 3): HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        for col in 3: Rectangle {
+            width: (root.w - 24px) / 3;
+            height: 60px;
+            if row * 3 + col < list.length: StationCard {
+                width: parent.width;
+                height: parent.height;
+                st: list[row * 3 + col];
+                play => { root.play(self.st.id); }
+                fav => { root.fav(self.st.id); }
+            }
+        }
+    }
+}
+
+export component RadioPage inherits Rectangle {
+    in-out property <string> name;
+    in property <[Choice]> countries;
+    in property <string> country;
+    in property <string> country-label;
+    in property <[Choice]> tags;
+    in property <string> tag;
+    in property <string> tag-label;
+    in property <[StationItem]> favs;
+    in property <[StationItem]> stations;
+    in property <string> list-title;
+    in property <string> status;
+    callback search(string);
+    callback pick-country(string);
+    callback pick-tag(string);
+    callback play(string);
+    callback fav(string);
+    property <length> inner-w: max(600px, root.width - 72px - 14px);
+
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-left: 36px;
+            padding-right: 36px;
+            padding-top: 28px;
+            padding-bottom: 36px;
+            spacing: 0px;
+            Text { text: "WORLDWIDE RADIO"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+            Rectangle { height: 4px; }
+            Text { text: "Radio from everywhere"; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; }
+            Rectangle { height: 4px; }
+            Text { text: "Free live stations from every country, listed by the community at radio-browser.info."; color: Theme.text-2; wrap: word-wrap; }
+            Rectangle { height: 16px; }
+            HorizontalLayout {
+                spacing: 12px;
+                SearchField {
+                    horizontal-stretch: 1;
+                    placeholder: "Station name, then Enter";
+                    text <=> root.name;
+                    accepted(q) => { root.search(q); }
+                }
+                Dropdown { width: 230px; label: "Country"; choices: countries; current-id: country; current-label: country-label; picked(id) => { pick-country(id); } }
+                Dropdown { width: 180px; label: "Style"; choices: tags; current-id: tag; current-label: tag-label; picked(id) => { pick-tag(id); } }
+            }
+            if favs.length > 0: Rectangle { height: 28px; }
+            if favs.length > 0: SectionHead { title: "Your stations"; note: favs.length + " saved"; }
+            if favs.length > 0: Rectangle { height: 10px; }
+            if favs.length > 0: StationGrid { list: favs; w: root.inner-w; play(id) => { root.play("fav:" + id); } fav(id) => { root.fav(id); } }
+            Rectangle { height: 28px; }
+            SectionHead { title: list-title; note: ""; }
+            Rectangle { height: 10px; }
+            if status != "": Text { text: status; color: Theme.text-2; wrap: word-wrap; }
+            StationGrid { list: stations; w: root.inner-w; play(id) => { root.play(id); } fav(id) => { root.fav(id); } }
+        }
+    }
+}

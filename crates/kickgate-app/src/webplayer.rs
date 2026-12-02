@@ -20,6 +20,8 @@ pub enum Event {
     State { uri: String, paused: bool, position: u32 },
     Error { kind: String, message: String },
     Log { level: String, message: String },
+    /// world radio: "playing", "buffering" or "error"
+    Stream { status: String },
 }
 
 #[cfg(windows)]

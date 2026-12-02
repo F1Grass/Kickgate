@@ -1,0 +1,62 @@
+// The song menu: start a radio, hide a song or an artist forever, report AI.
+// The Rust side decides which lines it shows.
+
+import { Theme } from "theme.slint";
+import { Icon, GhostButton } from "widgets.slint";
+import { MenuItem } from "types.slint";
+
+export component SongMenu inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <[MenuItem]> items;
+    callback pick(string);
+    callback close();
+    background: #000000a0;
+    // a click next to the box closes it
+    TouchArea { clicked => { close(); } }
+    box := Rectangle {
+        width: min(480px, root.width - 48px);
+        height: inner.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.line-strong;
+        background: Theme.surface-2;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        inner := VerticalLayout {
+            padding: 20px;
+            spacing: 2px;
+            Text { text: title; font-family: Theme.serif; font-weight: 700; font-size: 22px; color: Theme.text; overflow: elide; }
+            Text { text: sub; color: Theme.text-2; font-size: 13px; overflow: elide; }
+            Rectangle { height: 12px; }
+            for it in items: Rectangle {
+                height: 56px;
+                border-radius: Theme.radius;
+                background: row.has-hover ? Theme.surface-3 : transparent;
+                accessible-role: button;
+                accessible-label: it.title;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 12px;
+                    Icon { y: (parent.height - self.height) / 2; name: it.icon; width: 18px; height: 18px; colorize: row.has-hover ? Theme.accent : Theme.text-2; }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text { text: it.title; color: Theme.text; font-weight: 600; overflow: elide; }
+                        Text { text: it.note; color: Theme.text-2; font-size: 12px; overflow: elide; }
+                    }
+                }
+                row := TouchArea { mouse-cursor: pointer; clicked => { pick(it.id); } }
+            }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                alignment: end;
+                GhostButton { text: "Close"; clicked => { close(); } }
+            }
+        }
+    }
+}

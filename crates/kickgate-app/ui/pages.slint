@@ -105,6 +105,7 @@ export component HomePage inherits Rectangle {
 
     ScrollView {
         VerticalLayout {
+            alignment: start;
             padding-left: 36px;
             padding-right: 36px;
             padding-top: 28px;
@@ -209,6 +210,7 @@ component TrackRow inherits Rectangle {
     in property <bool> current;
     callback play();
     callback like();
+    callback menu();
     callback shown();
     // the list only creates rows that are on screen: ask for this row's cover now
     init => { if (!song.has-cover) { root.shown(); } }
@@ -230,12 +232,16 @@ component TrackRow inherits Rectangle {
             alignment: center;
             spacing: 1px;
             horizontal-stretch: 3;
+            // columns share the space only by their stretch, not by how long the text is
+            preferred-width: 0px;
+            min-width: 0px;
             Text { text: song.title; color: current ? Theme.accent : Theme.text; overflow: elide; }
             Text { text: song.artists; color: Theme.text-2; font-size: 12px; overflow: elide; }
         }
         Rectangle {
             horizontal-stretch: 2;
             min-width: 0;
+            preferred-width: 0px;
             Text { x: 0; width: parent.width; text: song.album; color: Theme.text-2; font-size: 13px; vertical-alignment: center; overflow: elide; }
         }
         IconButton {
@@ -247,6 +253,15 @@ component TrackRow inherits Rectangle {
             icon-size: 16px;
             opacity: song.liked || touch.has-hover ? 1 : 0;
             clicked => { like(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "more";
+            label: "Start radio, hide or report as AI";
+            size: 28px;
+            icon-size: 16px;
+            opacity: touch.has-hover ? 1 : 0;
+            clicked => { menu(); }
         }
         Text { text: song.duration; color: Theme.text-3; font-size: 13px; vertical-alignment: center; width: 44px; horizontal-alignment: right; }
     }
@@ -260,6 +275,7 @@ export component PlaylistPage inherits Rectangle {
     in property <string> current-id;
     callback play(int);
     callback like(int);
+    callback menu(int);
     callback row-shown(int);
 
     VerticalLayout {
@@ -286,8 +302,9 @@ export component PlaylistPage inherits Rectangle {
             spacing: 14px;
             Text { text: "#"; width: 28px; color: Theme.text-3; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
             Rectangle { width: 38px; }
-            Text { text: "Title"; color: Theme.text-3; font-size: 12px; horizontal-stretch: 3; vertical-alignment: center; }
-            Rectangle { horizontal-stretch: 2; min-width: 0; Text { x: 0; text: "Album"; color: Theme.text-3; font-size: 12px; } }
+            Text { text: "Title"; color: Theme.text-3; font-size: 12px; horizontal-stretch: 3; preferred-width: 0px; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 2; min-width: 0; preferred-width: 0px; Text { x: 0; text: "Album"; color: Theme.text-3; font-size: 12px; } }
+            Rectangle { width: 28px; }
             Rectangle { width: 28px; }
             Text { text: "Time"; width: 44px; color: Theme.text-3; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
         }
@@ -300,6 +317,7 @@ export component PlaylistPage inherits Rectangle {
                 current: s.id == current-id;
                 play => { play(i); }
                 like => { like(i); }
+                menu => { menu(i); }
                 shown => { row-shown(i); }
             }
         }
@@ -332,11 +350,13 @@ export component SearchPage inherits Rectangle {
     callback play(int);
     callback like(int);
     callback open(string);
+    callback menu(int);
     callback row-shown(int);
     property <length> inner-w: max(600px, root.width - 72px - 14px);
 
     ScrollView {
         VerticalLayout {
+            alignment: start;
             padding-left: 36px;
             padding-right: 36px;
             padding-top: 28px;
@@ -356,6 +376,7 @@ export component SearchPage inherits Rectangle {
                 current: s.id == current-id;
                 play => { play(i); }
                 like => { like(i); }
+                menu => { menu(i); }
                 shown => { row-shown(i); }
             }
             if playlists.length > 0: Rectangle { height: 28px; }

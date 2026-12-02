@@ -5,9 +5,12 @@ import { Theme } from "theme.slint";
 import { Sidebar } from "sidebar.slint";
 import { PlayerBar, NowPanel } from "player.slint";
 import { HomePage, PlaylistPage, SearchPage, ComingPage } from "pages.slint";
-import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying } from "types.slint";
+import { FlowPage } from "flow.slint";
+import { RadioPage } from "radio.slint";
+import { SongMenu } from "menu.slint";
+import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem } from "types.slint";
 
-export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying }
+export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem }
 
 export component AppWindow inherits Window {
     title: "Kickgate";
@@ -45,6 +48,38 @@ export component AppWindow inherits Window {
     in property <[Song]> on-repeat;
     in property <[Song]> recent;
     in property <string> home-status;
+
+    // Flow page
+    in property <bool> flow-active;
+    in property <bool> flow-loading;
+    in property <string> flow-page-note;
+    in property <bool> flow-can-reroll;
+    in property <string> flow-mode: "taste";
+    in property <string> flow-genre;
+    in-out property <string> genre-query;
+    in property <[Choice]> genres-popular;
+    in property <[Choice]> genres-niche;
+    in property <[Choice]> genres-found;
+    in property <string> genres-note;
+
+    // world radio
+    in-out property <string> radio-name;
+    in property <[Choice]> radio-countries;
+    in property <string> radio-country;
+    in property <string> radio-country-label: "All";
+    in property <[Choice]> radio-tags;
+    in property <string> radio-tag;
+    in property <string> radio-tag-label: "Any";
+    in property <[StationItem]> radio-favs;
+    in property <[StationItem]> radio-stations;
+    in property <string> radio-list-title: "Most listened";
+    in property <string> radio-status;
+
+    // song menu
+    in property <bool> menu-open;
+    in property <string> menu-title;
+    in property <string> menu-sub;
+    in property <[MenuItem]> menu-items;
 
     // playlist
     in property <string> playlist-title;
@@ -96,10 +131,25 @@ export component AppWindow inherits Window {
     callback clear-queue();
     callback fullscreen();
     callback volume-changed(float);
+    callback pick-mode(string);
+    callback pick-genre(string);
+    callback clear-genre();
+    callback genre-search(string);
+    callback flow-reroll();
+    callback radio-search(string);
+    callback radio-pick-country(string);
+    callback radio-pick-tag(string);
+    callback radio-play(string);
+    callback radio-fav(string);
+    // which list ("playlist", "search", "now") and which row
+    callback song-menu(string, int);
+    callback menu-pick(string);
+    callback menu-close();
 
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(e) => {
+            if (e.text == Key.Escape && root.menu-open) { root.menu-close(); return accept; }
             if (e.text == " ") { root.toggle(); return accept; }
             reject
         }
@@ -153,9 +203,32 @@ export component AppWindow inherits Window {
                     current-id: root.current-id;
                     play(i) => { root.play-playlist(i); }
                     like(i) => { root.like-playlist-song(i); }
+                    menu(i) => { root.song-menu("playlist", i); }
                     row-shown(i) => { root.playlist-row-shown(i); }
                 }
-                if page == Page.flow: ComingPage { title: "Flow"; note: "The full Flow page moves here in the next step. Mood and style already work on Home."; }
+                if page == Page.flow: FlowPage {
+                    playing: root.flow-playing;
+                    active: root.flow-active;
+                    loading: root.flow-loading;
+                    note: root.flow-page-note;
+                    can-reroll: root.flow-can-reroll;
+                    moods: root.moods;
+                    mood: root.mood;
+                    mode: root.flow-mode;
+                    genre: root.flow-genre;
+                    query <=> root.genre-query;
+                    popular: root.genres-popular;
+                    niche: root.genres-niche;
+                    found: root.genres-found;
+                    genres-note: root.genres-note;
+                    toggle => { root.flow-toggle(); }
+                    pick-mood(id) => { root.pick-mood(id); }
+                    pick-mode(id) => { root.pick-mode(id); }
+                    pick-genre(id) => { root.pick-genre(id); }
+                    clear-genre => { root.clear-genre(); }
+                    search(q) => { root.genre-search(q); }
+                    reroll => { root.flow-reroll(); }
+                }
                 if page == Page.search: SearchPage {
                     query: root.search-query;
                     songs: root.search-songs;
@@ -164,10 +237,28 @@ export component AppWindow inherits Window {
                     current-id: root.current-id;
                     play(i) => { root.play-search(i); }
                     like(i) => { root.like-search(i); }
+                    menu(i) => { root.song-menu("search", i); }
                     open(id) => { root.open(id); }
                     row-shown(i) => { root.search-row-shown(i); }
                 }
-                if page == Page.radio: ComingPage { title: "Radio"; note: "Radio and world radio move here in the next step."; }
+                if page == Page.radio: RadioPage {
+                    name <=> root.radio-name;
+                    countries: root.radio-countries;
+                    country: root.radio-country;
+                    country-label: root.radio-country-label;
+                    tags: root.radio-tags;
+                    tag: root.radio-tag;
+                    tag-label: root.radio-tag-label;
+                    favs: root.radio-favs;
+                    stations: root.radio-stations;
+                    list-title: root.radio-list-title;
+                    status: root.radio-status;
+                    search(q) => { root.radio-search(q); }
+                    pick-country(id) => { root.radio-pick-country(id); }
+                    pick-tag(id) => { root.radio-pick-tag(id); }
+                    play(id) => { root.radio-play(id); }
+                    fav(id) => { root.radio-fav(id); }
+                }
                 if page == Page.stats: ComingPage { title: "Stats"; note: "Stats move here in a later step."; }
                 if page == Page.dj: ComingPage { title: "DJ Mix"; note: "Coming soon."; }
                 if page == Page.settings: ComingPage { title: "Settings"; note: "Settings and the AI filter move here in a later step. Until then use the old window."; }
@@ -189,6 +280,7 @@ export component AppWindow inherits Window {
                 up-next: root.up-next;
                 up-next-note: root.up-next-note;
                 like => { root.like-current(); }
+                menu => { root.song-menu("now", 0); }
                 play-queued(i) => { root.play-queued(i); }
                 remove-queued(i) => { root.remove-queued(i); }
                 clear-queue => { root.clear-queue(); }
@@ -211,5 +303,14 @@ export component AppWindow inherits Window {
             fullscreen => { root.fullscreen(); }
             volume-changed(v) => { root.volume-changed(v); }
         }
+    }
+    if menu-open: SongMenu {
+        width: root.width;
+        height: root.height;
+        title: root.menu-title;
+        sub: root.menu-sub;
+        items: root.menu-items;
+        pick(id) => { root.menu-pick(id); }
+        close => { root.menu-close(); }
     }
 }

@@ -1,0 +1,145 @@
+// Flow: endless music for a mood and a style. The Rust side picks the songs
+// (kickgate-backend flow_build); this page only shows the choices.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, PrimaryButton, SectionHead, SearchField, Segment, Chip } from "widgets.slint";
+import { Choice } from "types.slint";
+
+// Style names five in a row; the chosen one is filled (click it again to remove it).
+component ChipGrid inherits VerticalLayout {
+    in property <[Choice]> list;
+    in property <string> chosen;
+    in property <length> w;
+    callback picked(string);
+    spacing: 8px;
+    for row in Math.ceil(list.length / 5): HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        for col in 5: Rectangle {
+            width: (root.w - 32px) / 5;
+            height: 30px;
+            if row * 5 + col < list.length: Chip {
+                width: parent.width;
+                text: list[row * 5 + col].label;
+                on: list[row * 5 + col].id == root.chosen;
+                clicked => { root.picked(list[row * 5 + col].id); }
+            }
+        }
+    }
+}
+
+export component FlowPage inherits Rectangle {
+    in property <bool> playing;
+    in property <bool> active;
+    in property <bool> loading;
+    // "Will play: ..." / "Playing: ..."
+    in property <string> note;
+    in property <bool> can-reroll;
+    in property <[Choice]> moods;
+    in property <string> mood;
+    in property <string> mode;
+    in property <string> genre;
+    in-out property <string> query;
+    in property <[Choice]> popular;
+    in property <[Choice]> niche;
+    in property <[Choice]> found;
+    in property <string> genres-note;
+    callback toggle();
+    callback pick-mood(string);
+    callback pick-mode(string);
+    callback pick-genre(string);
+    callback clear-genre();
+    callback search(string);
+    callback reroll();
+    property <length> inner-w: max(600px, root.width - 72px - 14px);
+
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-left: 36px;
+            padding-right: 36px;
+            padding-top: 28px;
+            padding-bottom: 36px;
+            spacing: 0px;
+            Text { text: "Flow"; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; }
+            Rectangle { height: 4px; }
+            Text { text: "Music that keeps going. It follows your mood and style and learns from what you skip and like."; color: Theme.text-2; wrap: word-wrap; }
+            Rectangle { height: 18px; }
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                PrimaryButton {
+                    text: loading ? "Finding songs…" : playing ? "Pause" : active ? "Resume" : "Play Flow";
+                    icon: loading ? "" : playing ? "pause" : "play";
+                    clicked => { if (!loading) { toggle(); } }
+                }
+                Text { text: note; color: Theme.text-2; vertical-alignment: center; overflow: elide; }
+                if can-reroll: Rectangle {
+                    width: reroll-row.preferred-width + 16px;
+                    border-radius: Theme.radius;
+                    background: reroll-touch.has-hover ? Theme.surface-2 : transparent;
+                    reroll-row := HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        Icon { y: (parent.height - self.height) / 2; name: "dice"; width: 15px; height: 15px; colorize: Theme.text-2; }
+                        Text { text: "Another style"; color: Theme.text-2; vertical-alignment: center; }
+                    }
+                    reroll-touch := TouchArea { mouse-cursor: pointer; clicked => { reroll(); } }
+                }
+            }
+
+            Rectangle { height: 30px; }
+            SectionHead { title: "Mood"; note: "Changes what comes next right away"; }
+            Rectangle { height: 10px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for m in moods: Segment { text: m.label; on: m.id == root.mood; clicked => { pick-mood(m.id); } }
+            }
+
+            Rectangle { height: 30px; }
+            SectionHead { title: "Style"; note: ""; }
+            Rectangle { height: 10px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Segment { text: "My taste"; tip: "Songs like the ones you love"; on: mode == "taste"; clicked => { pick-mode("taste"); } }
+                Segment { text: "Random style"; tip: "Kickgate picks a style that suits the mood"; on: mode == "random"; clicked => { pick-mode("random"); } }
+                Segment { text: "Pick a style"; tip: "Any genre, even the niche ones"; on: mode == "pick"; clicked => { pick-mode("pick"); } }
+            }
+            if mode == "pick": VerticalLayout {
+                padding-top: 16px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    height: 30px;
+                    if genre != "": Text { text: "Chosen:"; color: Theme.text-2; vertical-alignment: center; }
+                    if genre != "": Chip { text: genre; on: true; removable: true; clicked => { clear-genre(); } }
+                    if genre != "": Text { text: "Click it to go back to your taste."; color: Theme.text-3; font-size: 12px; vertical-alignment: center; }
+                    if genre == "": Text { text: "Choose a style below. Click it again to remove it."; color: Theme.text-3; vertical-alignment: center; }
+                }
+                SearchField {
+                    placeholder: "Search every style: shoegaze, chalga, liquid funk…";
+                    text <=> root.query;
+                    edited(q) => { root.search(q); }
+                    accepted(q) => { root.search(q); }
+                }
+                if query == "": Text { text: "POPULAR"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+                if query == "": ChipGrid { list: popular; chosen: genre; w: root.inner-w; picked(id) => { pick-genre(id); } }
+                if query == "": Text { text: "NICHE AND DEEP CUTS"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+                if query == "": ChipGrid { list: niche; chosen: genre; w: root.inner-w; picked(id) => { pick-genre(id); } }
+                if query != "" && found.length > 0: ChipGrid { list: found; chosen: genre; w: root.inner-w; picked(id) => { pick-genre(id); } }
+                if query != "" && found.length == 0: HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Text { text: "No style called “" + query + "”."; color: Theme.text-2; vertical-alignment: center; }
+                    Chip { text: "Try it anyway"; clicked => { pick-genre(query); } }
+                }
+                Text { text: genres-note; color: Theme.text-3; font-size: 12px; }
+            }
+        }
+    }
+}

@@ -40,57 +40,57 @@ use crate::{listenbrainz, style_lookup};
 #[derive(Deserialize)]
 pub struct UiPlaylist {
     #[serde(default)]
-    tracks: Vec<UiTrack>,
+    pub tracks: Vec<UiTrack>,
 }
 
 /// A song the radio picked, ready for the page.
 #[derive(Serialize, Clone)]
 pub struct Pick {
-    id: String,
-    uri: String,
-    name: String,
-    artists: Vec<Artist>,
-    album: String,
-    duration_ms: u32,
-    cover_url: Option<String>,
+    pub id: String,
+    pub uri: String,
+    pub name: String,
+    pub artists: Vec<Artist>,
+    pub album: String,
+    pub duration_ms: u32,
+    pub cover_url: Option<String>,
     /// why it was picked (Kickgate learns which reasons work for you)
-    signals: Signals,
+    pub signals: Signals,
     /// "Why this?" in plain words (kickgate-core/src/why.rs)
-    why: Vec<String>,
+    pub why: Vec<String>,
 }
 
 #[derive(Serialize)]
 pub struct RadioResult {
-    songs: Vec<Pick>,
+    pub songs: Vec<Pick>,
     /// where the songs came from, for the "Picked by Kickgate from ..." line
-    sources: Vec<&'static str>,
+    pub sources: Vec<&'static str>,
     /// ListenBrainz needs the user's token
-    need_token: bool,
+    pub need_token: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RadioRequest {
-    seed: UiTrack,
+    pub seed: UiTrack,
     /// the song the radio first started from; top-ups keep its style so the
     /// radio doesn't drift one step at a time
     #[serde(default)]
-    anchor: Option<UiTrack>,
+    pub anchor: Option<UiTrack>,
     #[serde(default)]
-    playlists: Vec<UiPlaylist>,
+    pub playlists: Vec<UiPlaylist>,
     #[serde(default)]
-    liked: Vec<UiTrack>,
+    pub liked: Vec<UiTrack>,
     #[serde(default)]
-    top_artists: Vec<String>,
+    pub top_artists: Vec<String>,
     #[serde(default)]
-    exclude: Vec<String>,
+    pub exclude: Vec<String>,
     #[serde(default)]
-    allowlist: Vec<String>,
+    pub allowlist: Vec<String>,
     /// the artist the radio/mix is built around (for "Not for this mix")
     #[serde(default)]
-    seed_artist: Option<String>,
+    pub seed_artist: Option<String>,
     #[serde(default = "default_limit")]
-    limit: usize,
+    pub limit: usize,
 }
 fn default_limit() -> usize {
     20

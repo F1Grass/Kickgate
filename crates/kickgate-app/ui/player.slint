@@ -124,9 +124,10 @@ export component PlayerBar inherits Rectangle {
             }
             if now.has-song: IconButton {
                 y: (parent.height - self.height) / 2;
-                icon: now.liked ? "heartFill" : "heart";
+                icon: now.live ? (now.liked ? "starFill" : "star") : now.liked ? "heartFill" : "heart";
                 active: now.liked;
-                label: now.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+                label: now.live ? (now.liked ? "Remove from your stations" : "Save to your stations")
+                    : now.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
                 clicked => { like(); }
             }
             if !now.has-song: Text { text: "Nothing playing"; color: Theme.text-3; vertical-alignment: center; }
@@ -140,8 +141,8 @@ export component PlayerBar inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 14px;
-                IconButton { y: (parent.height - self.height) / 2; icon: "shuffle"; label: "Shuffle"; active: shuffle; clicked => { set-shuffle(!shuffle); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: "prev"; label: "Previous"; enabled: now.has-song; clicked => { prev(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: now.live ? "x" : "shuffle"; label: now.live ? "Stop the radio" : "Shuffle"; active: shuffle && !now.live; clicked => { set-shuffle(!shuffle); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: "prev"; label: now.live ? "Previous station" : "Previous"; enabled: now.has-song; clicked => { prev(); } }
                 Rectangle {
                     width: 38px;
                     height: 38px;
@@ -152,10 +153,20 @@ export component PlayerBar inherits Rectangle {
                     Icon { name: now.playing ? "pause" : "play"; width: 16px; height: 16px; colorize: Theme.bg; }
                     playtouch := TouchArea { mouse-cursor: pointer; clicked => { toggle(); } }
                 }
-                IconButton { y: (parent.height - self.height) / 2; icon: "next"; label: "Next"; enabled: now.has-song; clicked => { next(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: "repeat"; label: "Repeat"; active: repeat; clicked => { set-repeat(!repeat); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: "next"; label: now.live ? "Next station" : "Next"; enabled: now.has-song; clicked => { next(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: "repeat"; label: "Repeat"; active: repeat && !now.live; enabled: !now.live; clicked => { set-repeat(!repeat); } }
             }
-            HorizontalLayout {
+            if now.live: HorizontalLayout {
+                spacing: 12px;
+                Text { text: "LIVE"; color: now.playing ? Theme.accent : Theme.text-3; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; vertical-alignment: center; width: 40px; horizontal-alignment: right; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 16px;
+                    Rectangle { y: (parent.height - self.height) / 2; height: 3px; border-radius: 2px; background: now.playing ? Theme.accent : Theme.surface-3; }
+                }
+                Rectangle { width: 40px; }
+            }
+            if !now.live: HorizontalLayout {
                 spacing: 12px;
                 Text { text: Fmt.time(now.position-ms); color: Theme.text-3; font-size: 11px; vertical-alignment: center; width: 40px; horizontal-alignment: right; }
                 SeekBar {
@@ -221,6 +232,7 @@ export component NowPanel inherits Rectangle {
     in property <[Song]> up-next;
     in property <string> up-next-note;
     callback like();
+    callback menu();
     callback play-queued(int);
     callback remove-queued(int);
     callback clear-queue();
@@ -250,7 +262,15 @@ export component NowPanel inherits Rectangle {
             HorizontalLayout {
                 spacing: 4px;
                 alignment: start;
-                IconButton { icon: now.liked ? "heartFill" : "heart"; active: now.liked; label: "Like"; size: 30px; icon-size: 16px; clicked => { like(); } }
+                IconButton {
+                    icon: now.live ? (now.liked ? "starFill" : "star") : now.liked ? "heartFill" : "heart";
+                    active: now.liked;
+                    label: now.live ? "Save to your stations" : "Like";
+                    size: 30px;
+                    icon-size: 16px;
+                    clicked => { like(); }
+                }
+                if !now.live: IconButton { icon: "more"; label: "Start radio, hide or report as AI"; size: 30px; icon-size: 16px; clicked => { menu(); } }
             }
             if now.why != "": HorizontalLayout {
                 spacing: 10px;

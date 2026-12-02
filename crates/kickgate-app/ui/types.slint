@@ -57,4 +57,31 @@ export struct NowPlaying {
     playing: bool,
     position-ms: int,
     duration-ms: int,
+    // a world radio station instead of a song (no seek bar, a star instead of the heart)
+    live: bool,
 }
+
+// A world radio station.
+export struct StationItem {
+    id: string,
+    name: string,
+    // country and styles
+    sub: string,
+    logo: image,
+    has-logo: bool,
+    tint: color,
+    initial: string,
+    fav: bool,
+    // this one is on (playing or paused)
+    on: bool,
+    playing: bool,
+}
+
+// One line of the song menu.
+export struct MenuItem {
+    id: string,
+    icon: string,
+    title: string,
+    note: string,
+}
+
