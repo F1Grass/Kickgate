@@ -30,11 +30,15 @@ mod imp {
     use wry::{http, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
     /// Browser switches for the hidden player. The first two are wry's own defaults
-    /// (they must be repeated when adding more); the rest keep it small: one page
-    /// process, no extensions. (Component updates must stay on: Widevine arrives
-    /// that way.)
-    const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    /// (they must be repeated when adding more); the rest keep it small:
+    /// - no GPU process (it only plays sound, nothing to draw; ~80 MB)
+    /// - Spotify's player iframe shares the page's process instead of a second one
+    /// - one page process, no extensions
+    /// Component updates must stay on: Widevine arrives that way.
+    /// KICKGATE_PLAYER_ARGS replaces them all (for testing).
+    const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IsolateOrigins,site-per-process \
         --autoplay-policy=no-user-gesture-required \
+        --disable-gpu --disable-gpu-compositing \
         --renderer-process-limit=1 --disable-extensions";
 
     const PAGE: &str = include_str!("webplayer.html");
@@ -75,7 +79,7 @@ mod imp {
             let view = WebViewBuilder::new_with_web_context(&mut context)
                 .with_https_scheme(true)
                 .with_autoplay(true)
-                .with_additional_browser_args(ARGS)
+                .with_additional_browser_args(std::env::var("KICKGATE_PLAYER_ARGS").unwrap_or_else(|_| ARGS.to_string()))
                 .with_browser_accelerator_keys(false)
                 .with_default_context_menus(false)
                 .with_custom_protocol("kickgate".into(), |_id, _req| {
