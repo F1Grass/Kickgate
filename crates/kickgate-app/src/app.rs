@@ -169,6 +169,7 @@ fn wire(ui: &AppWindow) {
         let name = app.ui.get_playlist_title().to_string();
         app.play_list(list, i as usize, &name, false)
     }));
+    ui.on_playlist_row_shown(|i| with_app(move |app| app.playlist_row_shown(i.max(0) as usize)));
     ui.on_like_playlist_song(|i| with_app(move |app| {
         if let Some(t) = app.playlist_songs.get(i as usize).cloned() {
             app.like(&t)
@@ -862,16 +863,31 @@ impl App {
         self.ui.set_playlists(ModelRc::new(VecModel::from(rows)));
     }
 
-    /// One row of the playlist table. Covers only for the first 200 songs (a
-    /// 2000-song playlist would download 2000 pictures).
+    /// One row of the playlist table. The first rows ask for their covers right
+    /// away; the others only when they scroll into view (see `playlist_row_shown`),
+    /// so a 2000-song playlist doesn't download 2000 pictures.
     fn playlist_row(&mut self, i: usize, t: &UiTrack) -> Song {
         let liked = self.liked.contains(&t.id);
-        if i < 200 {
+        if i < 40 {
             model::song(t, &mut self.covers, liked, "")
         } else {
-            let mut no_cover = t.clone();
-            no_cover.cover_url = None;
-            model::song(&no_cover, &mut self.covers, liked, "")
+            model::song_peek(t, &self.covers, liked)
+        }
+    }
+
+    /// A row became visible: fetch its cover if it has none yet.
+    fn playlist_row_shown(&mut self, i: usize) {
+        let Some(url) = self.playlist_songs.get(i).and_then(|t| t.cover_url.clone()) else { return };
+        if self.playlist_model.row_data(i).is_some_and(|r| !r.has_cover) {
+            if let Some(img) = self.covers.get(&url) {
+                if let Some(mut row) = self.playlist_model.row_data(i) {
+                    row.cover = img;
+                    row.has_cover = true;
+                    self.playlist_model.set_row_data(i, row);
+                }
+            } else {
+                self.fetch_covers();
+            }
         }
     }
 
@@ -889,9 +905,9 @@ impl App {
         let new_covers = self.new_covers.clone();
         for (i, t) in list.iter().enumerate().take(self.playlist_model.row_count()) {
             let Some(old) = self.playlist_model.row_data(i) else { continue };
-            let cover_came = i < 200 && t.cover_url.as_ref().is_some_and(|u| new_covers.contains(u));
+            let cover_came = !old.has_cover && t.cover_url.as_ref().is_some_and(|u| new_covers.contains(u));
             if cover_came || old.liked != self.liked.contains(&t.id) {
-                let row = self.playlist_row(i, t);
+                let row = model::song_peek(t, &self.covers, self.liked.contains(&t.id));
                 self.playlist_model.set_row_data(i, row);
             }
         }

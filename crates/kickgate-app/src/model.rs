@@ -54,6 +54,18 @@ pub fn cover(covers: &mut Covers, url: Option<&str>) -> (Image, bool) {
 
 pub fn song(t: &UiTrack, covers: &mut Covers, liked: bool, why: &str) -> Song {
     let (img, has) = cover(covers, t.cover_url.as_deref());
+    song_with(t, img, has, liked, why)
+}
+
+/// Same, but only uses a cover that is already downloaded (asks for nothing).
+pub fn song_peek(t: &UiTrack, covers: &Covers, liked: bool) -> Song {
+    match t.cover_url.as_deref().and_then(|u| covers.peek(u)) {
+        Some(img) => song_with(t, img, true, liked, ""),
+        None => song_with(t, Image::default(), false, liked, ""),
+    }
+}
+
+fn song_with(t: &UiTrack, img: Image, has: bool, liked: bool, why: &str) -> Song {
     Song {
         id: t.id.clone().into(),
         title: t.name.clone().into(),

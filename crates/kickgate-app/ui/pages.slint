@@ -209,6 +209,9 @@ component TrackRow inherits Rectangle {
     in property <bool> current;
     callback play();
     callback like();
+    callback shown();
+    // the list only creates rows that are on screen: ask for this row's cover now
+    init => { if (!song.has-cover) { root.shown(); } }
     height: 52px;
     border-radius: Theme.radius;
     background: touch.has-hover ? Theme.surface-2 : transparent;
@@ -253,6 +256,7 @@ export component PlaylistPage inherits Rectangle {
     in property <string> current-id;
     callback play(int);
     callback like(int);
+    callback row-shown(int);
 
     VerticalLayout {
         padding-left: 36px;
@@ -292,6 +296,7 @@ export component PlaylistPage inherits Rectangle {
                 current: s.id == current-id;
                 play => { play(i); }
                 like => { like(i); }
+                shown => { row-shown(i); }
             }
         }
     }

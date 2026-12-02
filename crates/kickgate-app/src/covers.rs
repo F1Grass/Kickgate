@@ -31,6 +31,11 @@ impl Covers {
         self.get_sized(url, SMALL)
     }
 
+    /// The small cover if it is here, without asking for it.
+    pub fn peek(&self, url: &str) -> Option<Image> {
+        self.images.get(&key(url, SMALL)).cloned()
+    }
+
     /// The big version (only for the song that plays). Shows the small one meanwhile.
     pub fn get_big(&mut self, url: &str) -> Option<Image> {
         self.get_sized(url, BIG).or_else(|| self.images.get(&key(url, SMALL)).cloned())

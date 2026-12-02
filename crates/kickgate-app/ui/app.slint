@@ -74,6 +74,7 @@ export component AppWindow inherits Window {
     callback play-recent(int);
     callback play-playlist(int);
     callback like-playlist-song(int);
+    callback playlist-row-shown(int);
     callback toggle();
     callback next();
     callback prev();
@@ -143,6 +144,7 @@ export component AppWindow inherits Window {
                     current-id: root.current-id;
                     play(i) => { root.play-playlist(i); }
                     like(i) => { root.like-playlist-song(i); }
+                    row-shown(i) => { root.playlist-row-shown(i); }
                 }
                 if page == Page.flow: ComingPage { title: "Flow"; note: "The full Flow page moves here in the next step. Mood and style already work on Home."; }
                 if page == Page.search: ComingPage { title: "Search"; note: "Search moves here in the next step. Until then use the old window."; }
