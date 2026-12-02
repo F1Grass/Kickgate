@@ -62,5 +62,6 @@ without Spotify. The window is drawn by the CPU by default (less memory);
 | | RAM |
 |---|---|
 | Old web window, 0.2 dev build (Windows Task Manager, 10 processes) | 253.6 MB |
-| Native window alone (release build, Linux, demo songs) | ~33 MB |
-| Native window + hidden player on Windows | to be measured |
+| Native window + hidden player, Windows Task Manager, playing, 704-song playlist open | **184.7 MB** |
+| of which the native window itself | 43 MB |
+| of which Widevine (Spotify's protection, can't be removed) | 62 MB |
