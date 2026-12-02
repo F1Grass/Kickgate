@@ -295,11 +295,27 @@ impl App {
 
     // ---------- the hidden Spotify player ----------
 
+    /// Creates the hidden player. Right after start the window may not have a
+    /// Windows handle yet, so it tries again every half second for 15 seconds.
     fn start_player(&mut self) {
+        self.try_start_player(0);
+    }
+
+    fn try_start_player(&mut self, attempt: u32) {
         let window = self.ui.window();
         match WebPlayer::new(window, self.ctx.data_dir(), |ev| later(move |app| app.on_player_event(ev))) {
-            Ok(p) => self.player = Some(p),
-            Err(e) => self.toast(&format!("Spotify's player could not start: {e}")),
+            Ok(p) => {
+                eprintln!("[player] page created (attempt {})", attempt + 1);
+                self.player = Some(p);
+            }
+            Err(e) if attempt < 30 => {
+                eprintln!("[player] not created yet: {e}");
+                slint::Timer::single_shot(Duration::from_millis(500), move || with_app(move |app| app.try_start_player(attempt + 1)));
+            }
+            Err(e) => {
+                eprintln!("[player] could not start: {e}");
+                self.toast(&format!("Spotify's player could not start: {e}"));
+            }
         }
     }
 
@@ -690,6 +706,7 @@ impl App {
     // ---------- drawing ----------
 
     pub fn toast(&mut self, text: &str) {
+        eprintln!("[toast] {text}");
         self.ui.set_toast(text.into());
         self.toast_until = Some(std::time::Instant::now() + Duration::from_secs(4));
     }

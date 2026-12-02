@@ -63,9 +63,15 @@ mod imp {
     impl WebPlayer {
         /// Creates the player page inside `window`. `on_event` runs on the UI thread.
         pub fn new(window: &slint::Window, data_dir: std::path::PathBuf, on_event: impl Fn(Event) + 'static) -> Result<WebPlayer, String> {
-            // its own WebView2 profile, so the old web window can run at the same time
-            let mut context = WebContext::new(Some(data_dir.join("native-player")));
+            // its own WebView2 profile, so the old web window can run at the same time;
+            // in Local (not Roaming) AppData, like the old window's EBWebView folder
+            let profile = dirs::data_local_dir().map(|d| d.join("app.kickgate.desktop")).unwrap_or(data_dir).join("native-player");
             let handle = window.window_handle();
+            {
+                use wry::raw_window_handle::HasWindowHandle;
+                handle.window_handle().map_err(|e| format!("window not ready: {e}"))?;
+            }
+            let mut context = WebContext::new(Some(profile));
             let view = WebViewBuilder::new_with_web_context(&mut context)
                 .with_https_scheme(true)
                 .with_autoplay(true)
