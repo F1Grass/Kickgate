@@ -24,7 +24,7 @@ const Why = {
   // under the song that is playing: every reason
   now(t) {
     const w = t && this.map.get(t.id);
-    return w ? `<div class="why-now"><b>Why this?</b> ${esc(w.join(" · "))}</div>` : "";
+    return w ? `<div class="why-now" title="Why Kickgate picked this song">${esc(w.join(" · "))}</div>` : "";
   },
 };
 
@@ -124,7 +124,9 @@ const Flow = {
     if (res.need_token && !this.warned) { this.warned = true; toast("For Flow in any style, add your free ListenBrainz token in Settings → Playback"); }
     if (res.style && !this.recentStyles.includes(res.style)) this.recentStyles = [res.style, ...this.recentStyles].slice(0, 8);
     res.songs.forEach((r) => { Why.set(r.id, r.why); if (r.genre) Genre.byTrack.set(r.id, [r.genre]); });
-    const songs = res.songs.map((r) => ({
+    // never queue a song that is playing or already waiting
+    const have = new Set([state.current, ...state.queue].filter(Boolean).map((t) => t.id));
+    const songs = res.songs.filter((r) => !have.has(r.id)).map((r) => ({
       id: r.id, uri: r.uri, name: r.name, artists: r.artists, album: r.album, duration_ms: r.duration_ms, coverUrl: r.cover_url,
       features: featureMap.get(r.id) || null, ai: r.artists.some((a) => real.blocked.has(a.id)) ? "blocked" : null,
     }));
@@ -166,12 +168,16 @@ const Flow = {
     } catch (e) { console.warn("[Kickgate] flow top-up:", e); }
     r.loading = false;
     renderStage();
+    if (this.pendingRefill) this.refill();
   },
 
   // while Flow plays, a new mood or style changes what comes next (the song playing now finishes)
   async refill() {
     const r = state.radio;
-    if (!this.active() || r.loading) return;
+    if (!this.active()) return;
+    // songs are being fetched right now: change course as soon as they arrive
+    if (r.loading) { this.pendingRefill = true; return; }
+    this.pendingRefill = false;
     r.loading = true;
     state.queue = [];
     renderStage();
@@ -187,6 +193,7 @@ const Flow = {
     r.loading = false;
     renderStage();
     render();
+    if (this.pendingRefill) this.refill();
   },
 
   setMood(m) {
@@ -194,17 +201,27 @@ const Flow = {
     this.save();
     if (this.active()) this.refill(); else render();
   },
+  // "My taste", "Random style" or "Pick a style". While Flow plays, what comes
+  // next changes right away (for "Pick a style" once a style is chosen).
   setMode(mode) {
     this.prefs.mode = mode;
     this.save();
     if (mode === "pick") this.loadGenres();
-    render();
+    if (this.active() && (mode !== "pick" || this.prefs.style)) this.refill(); else render();
   },
+  // click a style to choose it, click it again (or its ×) to go back to your taste
   setStyle(g) {
+    if (this.prefs.mode === "pick" && this.prefs.style === g) return this.clearStyle();
     this.prefs.mode = "pick";
     this.prefs.style = g;
     this.save();
-    if (this.active()) this.refill(); else this.play();
+    if (this.active()) this.refill(); else render();
+  },
+  clearStyle() {
+    this.prefs.style = "";
+    this.prefs.mode = "taste";
+    this.save();
+    if (this.active()) this.refill(); else render();
   },
 
   // the genre list under the search box (drawn alone, so typing keeps focus)
@@ -234,39 +251,36 @@ const Flow = {
     const p = this.prefs;
     const on = this.active();
     const playing = on && state.playing;
-    const now = on ? state.radio.label : "";
-    const modes = [["taste", "My taste", "Songs like the ones you love"], ["random", "Random style", "Kickgate picks a style for the mood"], ["pick", "Pick a style", "Any genre, even the niche ones"]];
+    const modes = [["taste", "My taste", "Songs like the ones you love"], ["random", "Random style", "Kickgate picks a style that suits the mood"], ["pick", "Pick a style", "Any genre, even the niche ones"]];
     if (p.mode === "pick") this.loadGenres();
     return `
-      <div class="flow-hero ${on ? "on" : ""} ${playing ? "playing" : ""}">
-        <div class="flow-copy">
-          <div class="eyebrow">Flow</div>
-          <h1>Music that never stops</h1>
-          <p class="lede">Press play. Kickgate keeps choosing songs for your mood and style, learns from every skip and like, and tells you why it picked each one.</p>
-          ${on ? `<p class="flow-now">${icon("flow")}<span>${esc(now)}</span></p>` : ""}
-        </div>
-        <button class="flow-play" data-action="flow-play" aria-label="${playing ? "Pause Flow" : "Play Flow"}" ${this.loading ? "disabled" : ""}>
-          <span class="ring r1"></span><span class="ring r2"></span><span class="ring r3"></span>
-          <span class="core">${this.loading ? `<span class="spinner"></span>` : icon(playing ? "pause" : "play")}</span>
-        </button>
+      <div class="page-head flow-head">
+        <div><h1>Flow</h1><p class="lede">Music that keeps going. It follows your mood and style and learns from what you skip and like.</p></div>
+      </div>
+      <div class="flow-go">
+        <button class="btn primary big" data-action="flow-play" ${this.loading ? "disabled" : ""}>${this.loading ? `<span class="spinner"></span>Finding songs…` : `${icon(playing ? "pause" : "play")}${playing ? "Pause" : on ? "Resume" : "Play Flow"}`}</button>
+        <span class="flow-now">${on ? `Playing: <b>${esc(state.radio.label)}</b>` : `Will play: <b>${esc(this.label(p.mode === "pick" ? p.style : ""))}</b>`}</span>
+        ${on && state.radio.style && p.mode === "random" ? `<button class="text-btn" data-action="flow-new-style">${icon("dice")} Another style</button>` : ""}
       </div>
 
       <div class="section">
         ${sectionHead("Mood")}
-        <div class="mood-chips" role="radiogroup" aria-label="Mood">
-          ${MOODS.map(([id, label, sub]) => `<button class="mood-chip mood-${id} ${p.mood === id ? "on" : ""}" role="radio" aria-checked="${p.mood === id}" data-action="flow-mood" data-id="${id}"><b>${label}</b><small>${sub}</small></button>`).join("")}
+        <div class="seg-row" role="radiogroup" aria-label="Mood">
+          ${MOODS.map(([id, label, sub]) => `<button class="${p.mood === id ? "on" : ""}" role="radio" aria-checked="${p.mood === id}" title="${esc(sub)}" data-action="flow-mood" data-id="${id}">${label}</button>`).join("")}
         </div>
       </div>
 
       <div class="section">
-        ${sectionHead("Style", on && state.radio.style && p.mode === "random" ? `<button class="text-btn" data-action="flow-new-style">${icon("dice")} Another style</button>` : "")}
-        <div class="flow-seg" role="radiogroup" aria-label="Style">
-          ${modes.map(([id, label, sub]) => `<button class="${p.mode === id ? "on" : ""}" role="radio" aria-checked="${p.mode === id}" data-action="flow-mode" data-id="${id}"><b>${id === "random" ? icon("dice") : ""}${label}</b><small>${sub}</small></button>`).join("")}
+        ${sectionHead("Style")}
+        <div class="seg-row" role="radiogroup" aria-label="Style">
+          ${modes.map(([id, label, sub]) => `<button class="${p.mode === id ? "on" : ""}" role="radio" aria-checked="${p.mode === id}" title="${esc(sub)}" data-action="flow-mode" data-id="${id}">${label}</button>`).join("")}
         </div>
         ${p.mode === "pick" ? `
           <div class="style-picker">
+            <div class="style-chosen">${p.style
+              ? `Chosen: <span class="style-chip on">${esc(p.style)}<button class="chip-x" data-action="flow-style-clear" title="Remove this style (back to your taste)" aria-label="Remove ${esc(p.style)}">${icon("x")}</button></span>`
+              : `<span class="faint">Choose a style below. Click it again to remove it.</span>`}</div>
             <label class="search-field style-search">${icon("search")}<input id="flow-genre-q" type="search" placeholder="Search every style: shoegaze, chalga, liquid funk…" value="${esc(this.query)}" autocomplete="off"></label>
-            ${p.style ? `<p class="faint" style="font-size:12px;margin:10px 0 0">Chosen: <span class="chip accent">${esc(p.style)}</span></p>` : ""}
             <div id="flow-genres">${this.genreButtons()}</div>
           </div>` : ""}
       </div>`;
@@ -275,16 +289,33 @@ const Flow = {
 
 views.flow = () => Flow.view();
 
-// a big Flow button at the top of Home
+// Flow at the top of Home: play, and change mood and style right there
 Flow.homeCard = () => {
   if (!realSearch()) return "";
   const on = Flow.active();
-  return `<div class="flow-strip ${on && state.playing ? "playing" : ""}">
-    <button class="flow-play small" data-action="flow-play" aria-label="${on && state.playing ? "Pause Flow" : "Play Flow"}"><span class="ring r1"></span><span class="core">${icon(on && state.playing ? "pause" : "play")}</span></button>
-    <div class="t"><b>Flow</b><span class="faint">${on ? esc(state.radio.label) : "Endless music for your mood. " + esc(Flow.label(Flow.prefs.mode === "pick" ? Flow.prefs.style : ""))}</span></div>
-    <a class="btn" href="#/flow">Mood and style</a>
+  const p = Flow.prefs;
+  const playing = on && state.playing;
+  const styleVal = p.mode === "pick" && p.style ? "pick" : p.mode === "pick" ? "taste" : p.mode;
+  return `<div class="flow-strip">
+    <button class="btn primary" data-action="flow-play">${icon(playing ? "pause" : "play")}${playing ? "Pause Flow" : on ? "Resume Flow" : "Play Flow"}</button>
+    <label class="sel">Mood <select data-flow="mood">${MOODS.map(([id, label]) => `<option value="${id}" ${p.mood === id ? "selected" : ""}>${label}</option>`).join("")}</select></label>
+    <label class="sel">Style <select data-flow="mode">
+      <option value="taste" ${styleVal === "taste" ? "selected" : ""}>My taste</option>
+      <option value="random" ${styleVal === "random" ? "selected" : ""}>Random</option>
+      ${p.style ? `<option value="pick" ${styleVal === "pick" ? "selected" : ""}>${esc(p.style)}</option>` : ""}
+      <option value="more">Pick a style…</option></select></label>
+    <span class="hint">${on ? esc(state.radio.label) : "Never ends. Learns from your skips."}</span>
   </div>`;
 };
+
+document.addEventListener("change", (e) => {
+  const k = e.target.dataset && e.target.dataset.flow;
+  if (!k) return;
+  const v = e.target.value;
+  if (k === "mood") Flow.setMood(v);
+  else if (v === "more") { Flow.setMode("pick"); location.hash = "#/flow"; }
+  else Flow.setMode(v);
+});
 
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
@@ -293,8 +324,9 @@ document.addEventListener("click", (e) => {
   switch (action) {
     case "flow-play": e.stopPropagation(); Flow.play(); break;
     case "flow-mood": Flow.setMood(id); break;
-    case "flow-mode": Flow.setMode(id); if (id !== "pick" && Flow.active()) Flow.refill(); break;
+    case "flow-mode": Flow.setMode(id); break;
     case "flow-style": Flow.setStyle(id); break;
+    case "flow-style-clear": e.stopPropagation(); Flow.clearStyle(); break;
     case "flow-new-style": Flow.refill(); break;
   }
 });
