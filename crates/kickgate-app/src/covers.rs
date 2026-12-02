@@ -6,10 +6,14 @@ use std::sync::Arc;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 /// Size kept for list rows and tiles (they are drawn at 32-48 px, this leaves
-/// room for screen scaling). A 320 px cover takes 400 KB in memory, this one 25 KB.
-pub const SMALL: u32 = 80;
-/// Size kept for the big cover of the song that plays (side panel).
-pub const BIG: u32 = 320;
+/// room for screen scaling up to 200%). A 640 px cover takes 1.6 MB in memory, this one 36 KB.
+pub const SMALL: u32 = 96;
+/// Size kept for tiles drawn at 120-180 px (Made for you, playlists found by search).
+pub const MEDIUM: u32 = 240;
+/// Size kept for the big cover of the song that plays (side panel, full screen).
+/// Only the newest few are kept: one is 1.6 MB in memory.
+pub const BIG: u32 = 640;
+const BIG_KEPT: usize = 2;
 /// Most covers kept in memory (the oldest are dropped first).
 const MAX_KEPT: usize = 600;
 
@@ -38,9 +42,16 @@ impl Covers {
         self.images.get(&key(url, SMALL)).cloned()
     }
 
-    /// The big version (only for the song that plays). Shows the small one meanwhile.
+    /// The tile version (Made for you, playlists). Shows the small one meanwhile.
+    pub fn get_medium(&mut self, url: &str) -> Option<Image> {
+        self.get_sized(url, MEDIUM).or_else(|| self.images.get(&key(url, SMALL)).cloned())
+    }
+
+    /// The big version (only for the song that plays). Shows a smaller one meanwhile.
     pub fn get_big(&mut self, url: &str) -> Option<Image> {
-        self.get_sized(url, BIG).or_else(|| self.images.get(&key(url, SMALL)).cloned())
+        self.get_sized(url, BIG)
+            .or_else(|| self.images.get(&key(url, MEDIUM)).cloned())
+            .or_else(|| self.images.get(&key(url, SMALL)).cloned())
     }
 
     fn get_sized(&mut self, url: &str, size: u32) -> Option<Image> {
@@ -52,6 +63,11 @@ impl Covers {
             self.missing.push((url.to_string(), size));
         }
         None
+    }
+
+    #[cfg(test)]
+    fn peek_sized(&self, url: &str, size: u32) -> bool {
+        self.images.contains_key(&key(url, size))
     }
 
     pub fn take_missing(&mut self) -> Vec<(String, u32)> {
@@ -69,6 +85,15 @@ impl Covers {
         }
         self.colors.entry(url.to_string()).or_insert_with(|| main_color(&pixels));
         let k = key(url, size);
+        if size == BIG {
+            // keep only the newest big covers
+            let bigs: Vec<String> = self.order.iter().filter(|o| o.starts_with(&format!("{BIG}|"))).cloned().collect();
+            for old in bigs.iter().take(bigs.len().saturating_sub(BIG_KEPT - 1)) {
+                self.order.retain(|o| o != old);
+                self.images.remove(old);
+                self.asked.remove(old);
+            }
+        }
         if self.order.len() >= MAX_KEPT {
             let old = self.order.remove(0);
             self.images.remove(&old);
@@ -81,6 +106,16 @@ impl Covers {
     /// A download failed: allow asking again later.
     pub fn failed(&mut self, url: &str, size: u32) {
         self.asked.remove(&key(url, size));
+    }
+}
+
+/// Spotify's album covers come in 64, 300 and 640 px under the same name with a
+/// different prefix: the big cover asks for the 640 px one. Other pictures stay as they are.
+pub fn source_for(url: &str, size: u32) -> String {
+    if size == BIG {
+        url.replacen("ab67616d00001e02", "ab67616d0000b273", 1)
+    } else {
+        url.to_string()
     }
 }
 
@@ -127,6 +162,23 @@ pub async fn download(client: Arc<reqwest::Client>, url: String, side: u32) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn big_covers_use_the_640_px_picture() {
+        let u = "https://i.scdn.co/image/ab67616d00001e02abc";
+        assert_eq!(source_for(u, BIG), "https://i.scdn.co/image/ab67616d0000b273abc");
+        assert_eq!(source_for(u, SMALL), u);
+    }
+
+    #[test]
+    fn only_two_big_covers_are_kept() {
+        let mut c = Covers::default();
+        for i in 0..4 {
+            c.insert(&format!("u{i}"), BIG, SharedPixelBuffer::new(1, 1));
+        }
+        assert_eq!(c.images.len(), 2);
+        assert!(c.peek_sized("u3", BIG) && c.peek_sized("u2", BIG));
+    }
 
     #[test]
     fn a_red_cover_is_red() {

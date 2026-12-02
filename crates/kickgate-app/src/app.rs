@@ -735,7 +735,11 @@ impl App {
     }
 
     fn playlist_item(&mut self, p: &Playlist) -> PlaylistItem {
-        let (cover, has) = model::cover(&mut self.covers, p.cover_url.as_deref());
+        // drawn as a big tile: the sharper picture
+        let (cover, has) = match p.cover_url.as_deref().and_then(|u| self.covers.get_medium(u)) {
+            Some(img) => (img, true),
+            None => (slint::Image::default(), false),
+        };
         PlaylistItem {
             id: p.id.clone().into(),
             name: p.name.clone().into(),
@@ -1075,7 +1079,7 @@ impl App {
                 let four: Vec<&UiTrack> = songs.iter().take(4).collect();
                 let mut covers = Vec::new();
                 for t in &four {
-                    if let Some(img) = t.cover_url.as_deref().and_then(|u| self.covers.get(u)) {
+                    if let Some(img) = t.cover_url.as_deref().and_then(|u| self.covers.get_medium(u)) {
                         covers.push(img);
                     }
                 }
@@ -1212,7 +1216,7 @@ impl App {
         for (url, size) in self.covers.take_missing() {
             let client = self.http.clone();
             self.ctx.spawn(async move {
-                let res = covers::download(client, url.clone(), size).await;
+                let res = covers::download(client, covers::source_for(&url, size), size).await;
                 later(move |app| match res {
                     Ok(px) => {
                         app.covers.insert(&url, size, px);
