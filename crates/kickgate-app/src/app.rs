@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -97,6 +98,12 @@ pub struct App {
     home: Home,
     playlists: Vec<Playlist>,
     playlist_songs: Vec<UiTrack>,
+    /// songs of playlists opened before, so opening them again is instant
+    playlist_cache: HashMap<String, Vec<UiTrack>>,
+    /// the rows on screen, changed in place (new pages are appended)
+    playlist_model: Rc<VecModel<Song>>,
+    /// covers that arrived since the screens were last updated
+    new_covers: HashSet<String>,
     open_playlist: String,
     flow: Flow,
     listen: Listen,
@@ -123,6 +130,9 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         home: Home::default(),
         playlists: Vec::new(),
         playlist_songs: Vec::new(),
+        playlist_cache: HashMap::new(),
+        playlist_model: Rc::new(VecModel::default()),
+        new_covers: HashSet::new(),
         open_playlist: String::new(),
         flow: Flow { mood: "any".into(), style: "taste".into(), ..Default::default() },
         listen: Listen::default(),
@@ -212,6 +222,7 @@ impl App {
             if app.covers_dirty {
                 app.covers_dirty = false;
                 app.refresh_all();
+                app.new_covers.clear();
             }
         }));
         self._timers = vec![t, c];
@@ -438,28 +449,57 @@ impl App {
         self.ui.set_page(Page::Playlist);
         self.ui.set_playlist_title(p.name.clone().into());
         self.ui.set_playlist_subtitle(format!("{} · {} songs", p.owner, p.total).into());
-        self.ui.set_playlist_status("Loading…".into());
-        self.playlist_songs.clear();
-        self.refresh_playlist_songs();
         if self.demo {
             self.playlist_songs = crate::demo::songs(p.total as usize);
             self.ui.set_playlist_status("".into());
-            self.refresh_playlist_songs();
+            self.rebuild_playlist_rows();
             return;
         }
+        // opened before: show it right away, then refresh it quietly
+        let cached = self.playlist_cache.get(&id).cloned();
+        let had_cache = cached.is_some();
+        self.playlist_songs = cached.unwrap_or_default();
+        self.ui.set_playlist_status(if had_cache { "".into() } else { "Loading…".into() });
+        self.rebuild_playlist_rows();
         let ctx = self.ctx.clone();
         self.ctx.spawn(async move {
-            let res = kickgate_backend::library::playlist_tracks(&ctx, &id).await;
+            let mut fresh: Vec<UiTrack> = Vec::new();
+            let mut first = true;
+            let res = kickgate_backend::library::playlist_tracks_paged(&ctx, &id, |page| {
+                fresh.extend(page.iter().cloned());
+                if had_cache {
+                    return; // swap in the whole list at the end instead of flickering
+                }
+                let (id, replace) = (id.clone(), first);
+                first = false;
+                later(move |app| {
+                    if app.open_playlist == id {
+                        app.append_playlist_rows(page, replace);
+                    }
+                });
+            })
+            .await;
             later(move |app| {
+                match &res {
+                    Ok(()) => {
+                        if id == "liked" {
+                            app.liked.extend(fresh.iter().map(|t| t.id.clone()));
+                        }
+                        app.playlist_cache.insert(id.clone(), fresh.clone());
+                    }
+                    Err(_) => {}
+                }
                 if app.open_playlist != id {
                     return;
                 }
                 match res {
-                    Ok(songs) => {
-                        if id == "liked" {
-                            app.liked.extend(songs.iter().map(|t| t.id.clone()));
+                    Ok(()) => {
+                        let ids: Vec<&String> = app.playlist_songs.iter().map(|t| &t.id).collect();
+                        let fresh_vis: Vec<UiTrack> = fresh.into_iter().filter(|t| !app.hidden(t)).collect();
+                        if ids != fresh_vis.iter().map(|t| &t.id).collect::<Vec<_>>() {
+                            app.playlist_songs = fresh_vis;
+                            app.rebuild_playlist_rows();
                         }
-                        app.playlist_songs = songs.into_iter().filter(|t| !app.hidden(t)).collect();
                         app.ui.set_playlist_status(if app.playlist_songs.is_empty() { "No songs here.".into() } else { "".into() });
                     }
                     Err(e) if e == "LOCKED" => app.ui.set_playlist_status(
@@ -467,9 +507,24 @@ impl App {
                     ),
                     Err(e) => app.ui.set_playlist_status(friendly(&e).into()),
                 }
-                app.refresh_playlist_songs();
             });
         });
+    }
+
+    /// A page of songs arrived: add it below the ones shown (`replace` = first page).
+    fn append_playlist_rows(&mut self, page: Vec<UiTrack>, replace: bool) {
+        if replace {
+            self.playlist_songs.clear();
+            self.playlist_model.clear();
+        }
+        let page: Vec<UiTrack> = page.into_iter().filter(|t| !self.hidden(t)).collect();
+        for t in page {
+            let row = self.playlist_row(self.playlist_songs.len(), &t);
+            self.playlist_model.push(row);
+            self.playlist_songs.push(t);
+        }
+        self.ui.set_playlist_status("".into());
+        self.fetch_covers();
     }
 
     fn like(&mut self, t: &UiTrack) {
@@ -807,31 +862,38 @@ impl App {
         self.ui.set_playlists(ModelRc::new(VecModel::from(rows)));
     }
 
-    fn refresh_playlist_songs(&mut self) {
-        // covers for the first 200 songs (a 2000-song playlist would download 2000 pictures)
-        let list = self.playlist_songs.clone();
-        let rows: Vec<Song> = list
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let liked = self.liked.contains(&t.id);
-                if i < 200 {
-                    model::song(t, &mut self.covers, liked, "")
-                } else {
-                    let mut no_cover = t.clone();
-                    no_cover.cover_url = None;
-                    model::song(&no_cover, &mut self.covers, liked, "")
-                }
-            })
-            .collect();
-        let current = self.ui.get_playlist_songs();
-        if current.row_count() == rows.len() {
-            // same list: update in place so the scroll position stays
-            for (i, r) in rows.into_iter().enumerate() {
-                current.set_row_data(i, r);
-            }
+    /// One row of the playlist table. Covers only for the first 200 songs (a
+    /// 2000-song playlist would download 2000 pictures).
+    fn playlist_row(&mut self, i: usize, t: &UiTrack) -> Song {
+        let liked = self.liked.contains(&t.id);
+        if i < 200 {
+            model::song(t, &mut self.covers, liked, "")
         } else {
-            self.ui.set_playlist_songs(ModelRc::new(VecModel::from(rows)));
+            let mut no_cover = t.clone();
+            no_cover.cover_url = None;
+            model::song(&no_cover, &mut self.covers, liked, "")
+        }
+    }
+
+    fn rebuild_playlist_rows(&mut self) {
+        let list = self.playlist_songs.clone();
+        let rows: Vec<Song> = list.iter().enumerate().map(|(i, t)| self.playlist_row(i, t)).collect();
+        self.playlist_model = Rc::new(VecModel::from(rows));
+        self.ui.set_playlist_songs(ModelRc::from(self.playlist_model.clone()));
+        self.fetch_covers();
+    }
+
+    /// Updates only the rows that changed (new cover, heart), so scrolling stays smooth.
+    fn refresh_playlist_songs(&mut self) {
+        let list = self.playlist_songs.clone();
+        let new_covers = self.new_covers.clone();
+        for (i, t) in list.iter().enumerate().take(self.playlist_model.row_count()) {
+            let Some(old) = self.playlist_model.row_data(i) else { continue };
+            let cover_came = i < 200 && t.cover_url.as_ref().is_some_and(|u| new_covers.contains(u));
+            if cover_came || old.liked != self.liked.contains(&t.id) {
+                let row = self.playlist_row(i, t);
+                self.playlist_model.set_row_data(i, row);
+            }
         }
         self.fetch_covers();
     }
@@ -866,6 +928,7 @@ impl App {
                 later(move |app| match res {
                     Ok(px) => {
                         app.covers.insert(&url, size, px);
+                        app.new_covers.insert(url);
                         app.covers_dirty = true;
                     }
                     Err(_) => app.covers.failed(&url, size),

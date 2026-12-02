@@ -115,6 +115,14 @@ fn songs_of(items: Vec<Option<Item>>) -> impl Iterator<Item = UiTrack> {
 /// songs of playlists made by others for personal developer apps; that error is
 /// returned as "LOCKED".
 pub async fn playlist_tracks(ctx: &Ctx, id: &str) -> Result<Vec<UiTrack>, String> {
+    let mut out = Vec::new();
+    playlist_tracks_paged(ctx, id, |page| out.extend(page)).await?;
+    Ok(out)
+}
+
+/// Same, but hands over each page (50-100 songs) as soon as Spotify sends it,
+/// so the first songs can be shown while the rest still loads.
+pub async fn playlist_tracks_paged(ctx: &Ctx, id: &str, mut on_page: impl FnMut(Vec<UiTrack>)) -> Result<(), String> {
     let api = Api::new(ctx).await?;
     let first = if id == "liked" {
         api.get::<Page<Item>>("/me/tracks?limit=50").await
@@ -126,13 +134,15 @@ pub async fn playlist_tracks(ctx: &Ctx, id: &str) -> Result<Vec<UiTrack>, String
         }
     };
     let mut page = first.map_err(|e| if e.starts_with("403") { "LOCKED".to_string() } else { e })?;
-    let mut out = Vec::new();
+    let mut count = 0;
     loop {
-        out.extend(songs_of(page.items));
+        let songs: Vec<UiTrack> = songs_of(page.items).collect();
+        count += songs.len();
+        on_page(songs);
         match page.next {
-            Some(next) if out.len() < MAX_SONGS => page = api.get_url(&next).await?,
+            Some(next) if count < MAX_SONGS => page = api.get_url(&next).await?,
             _ => break,
         }
     }
-    Ok(out)
+    Ok(())
 }
