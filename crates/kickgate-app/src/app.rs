@@ -628,8 +628,9 @@ impl App {
         let Some(card) = self.home.cards.get(i).cloned() else { return };
         if card.discover {
             // Discover = Flow in the Discover mood: new artists close to what you like
-            self.flow.mood = "discover".into();
+            // only for this play: your saved mood stays (so a style picked later isn't stuck on Discover)
             self.set_flow_style("taste", "");
+            self.flow.mood = "discover".into();
             if self.flow.active {
                 self.flow_refill();
             } else {

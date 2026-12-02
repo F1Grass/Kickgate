@@ -19,7 +19,8 @@ impl App {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
         let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
         let mood = text("mood");
-        if MOODS.iter().any(|m| m.0 == mood) {
+        // Discover is for one play (the Home tile); an older version saved it by mistake
+        if MOODS.iter().any(|m| m.0 == mood) && mood != "discover" {
             self.flow.mood = mood;
         }
         let mode = text("mode");

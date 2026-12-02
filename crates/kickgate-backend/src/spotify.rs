@@ -151,6 +151,11 @@ impl Api {
                 sp_limit::hit(sp_limit::retry_after(r.headers()));
                 continue;
             }
+            // 502/503: Spotify is briefly overloaded; one more try after a short pause
+            if matches!(r.status().as_u16(), 502 | 503) && attempt == 0 {
+                tokio::time::sleep(Duration::from_millis(900)).await;
+                continue;
+            }
             if !r.status().is_success() {
                 return Err(format!("{} {}", r.status().as_u16(), path.split('?').next().unwrap_or(path)));
             }

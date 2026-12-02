@@ -137,8 +137,8 @@ impl Searcher {
         let client = CLIENT
             .get_or_init(|| {
                 reqwest::Client::builder()
-                    .connect_timeout(Duration::from_secs(5))
-                    .timeout(Duration::from_secs(8))
+                    .connect_timeout(Duration::from_secs(4))
+                    .timeout(Duration::from_secs(5))
                     .pool_idle_timeout(Duration::from_secs(20))
                     .build()
                     .unwrap_or_default()
