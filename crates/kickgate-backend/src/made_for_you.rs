@@ -93,8 +93,31 @@ pub async fn new_releases(app: &Ctx) -> Option<ExtraMix> {
             return mix.clone();
         }
     }
+    // also remembered on disk, so starting Kickgate again doesn't ask Spotify again
+    let file = app.path().app_data_dir().ok().map(|d| d.join("new-for-you.json"));
+    #[derive(serde::Serialize, Deserialize)]
+    struct Saved {
+        at: u64,
+        subtitle: String,
+        tracks: Vec<UiTrack>,
+    }
+    if let Some(f) = &file {
+        if let Some(d) = std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Saved>(&t).ok()) {
+            if storage::now().saturating_sub(d.at) < 6 * 3600 {
+                let mix = (!d.tracks.is_empty()).then(|| ExtraMix { title: "New for you".into(), subtitle: d.subtitle, tracks: d.tracks });
+                *saved = Some((Instant::now(), mix.clone()));
+                return mix;
+            }
+        }
+    }
     let mix = fetch_new_releases(app).await;
     *saved = Some((Instant::now(), mix.clone()));
+    if let Some(f) = &file {
+        let d = Saved { at: storage::now(), subtitle: mix.as_ref().map(|m| m.subtitle.clone()).unwrap_or_default(), tracks: mix.as_ref().map(|m| m.tracks.clone()).unwrap_or_default() };
+        if let Ok(t) = serde_json::to_string(&d) {
+            let _ = std::fs::write(f, t);
+        }
+    }
     mix
 }
 

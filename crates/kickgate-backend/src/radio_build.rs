@@ -119,12 +119,31 @@ pub(crate) struct Searcher {
     /// searches that never got an answer; after two we stop trying for this build,
     /// so a bad connection costs seconds instead of minutes
     pub(crate) failed: usize,
+    /// asked for by a click (Flow, a radio you start): only Spotify's own "slow down"
+    /// stops it, not Kickgate's budget for background requests
+    pub(crate) foreground: bool,
+}
+
+/// Says once every 30 s why searches are being skipped (they used to stop silently).
+fn note_skip(why: &str) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.map_or(true, |t| t.elapsed() > Duration::from_secs(30)) {
+        *last = Some(std::time::Instant::now());
+        eprintln!("[radio] Spotify searches skipped for now: {why}");
+    }
 }
 
 impl Searcher {
+    /// The same searcher for something the person clicked (see `foreground`).
+    pub(crate) fn clicked(mut self) -> Self {
+        self.foreground = true;
+        self
+    }
+
     /// Another searcher on the same connection, with its own counters.
     pub(crate) fn clone_fresh(&self) -> Searcher {
-        Searcher { client: self.client.clone(), token: self.token.clone(), used: 0, failed: 0 }
+        Searcher { client: self.client.clone(), token: self.token.clone(), used: 0, failed: 0, foreground: self.foreground }
     }
 
     /// `search` that owns its searcher, so two can run at the same time.
@@ -144,7 +163,7 @@ impl Searcher {
                     .unwrap_or_default()
             })
             .clone();
-        Searcher { client, token, used: 0, failed: 0 }
+        Searcher { client, token, used: 0, failed: 0, foreground: false }
     }
 
     pub(crate) async fn search(&mut self, q: &str) -> Vec<SpTrack> {
@@ -155,7 +174,9 @@ impl Searcher {
                 return hit.clone();
             }
         }
-        if !sp_limit::background_ok() {
+        let allowed = if self.foreground { sp_limit::wait_left().is_none() } else { sp_limit::background_ok() };
+        if !allowed {
+            note_skip(if self.foreground { "Spotify asked to slow down" } else { "background budget used up" });
             return vec![];
         }
         let Some(token) = self.token.as_deref() else { return vec![] };

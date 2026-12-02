@@ -649,12 +649,22 @@ impl App {
         let pool = self.home.pool.clone();
         self.ctx.spawn(async move {
             use kickgate_backend::made_for_you::{new_releases, style_mixes};
-            let (fresh, styles) = futures_util::future::join(new_releases(&ctx), style_mixes(&ctx, &pool)).await;
-            let extra: Vec<_> = fresh.into_iter().chain(styles).collect();
+            // style mixes need no Spotify calls: right away
+            let styles = style_mixes(&ctx, &pool).await;
             later(move |app| {
-                app.home.extra = extra;
+                app.home.extra.retain(|m| m.title == "New for you");
+                app.home.extra.extend(styles);
                 app.refresh_home();
             });
+            // new songs wait a little, so Home and a first Flow get Spotify's attention first
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            if let Some(fresh) = new_releases(&ctx).await {
+                later(move |app| {
+                    app.home.extra.retain(|m| m.title != "New for you");
+                    app.home.extra.insert(0, fresh);
+                    app.refresh_home();
+                });
+            }
         });
     }
 
