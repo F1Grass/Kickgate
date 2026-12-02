@@ -289,6 +289,110 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         dropped = before - cands.len();
     }
 
+    // 2b. a style: start from artists YOU listen to who are known to play it, add the
+    // artists Deezer calls similar to them, and take what each of them is known for.
+    // (Like Spotify's "artists like this", from open data; works even when ListenBrainz is down.)
+    let mut from_artists = 0;
+    if let Some(st) = &style {
+        let mut seeds: Vec<String> = Vec::new();
+        for t in req.liked.iter() {
+            if fits_style(t) == Some(true) {
+                if let Some(a) = t.artists.first() {
+                    if !seeds.contains(&a.name) {
+                        seeds.push(a.name.clone());
+                    }
+                }
+            }
+            if seeds.len() >= 4 {
+                break;
+            }
+        }
+        // nobody you know plays it: start from the artists ListenBrainz/Spotify brought up
+        if seeds.is_empty() {
+            for (t, _) in cands.values() {
+                if let Some(a) = t.artists.first() {
+                    if !seeds.contains(&a.name) {
+                        seeds.push(a.name.clone());
+                    }
+                }
+                if seeds.len() >= 3 {
+                    break;
+                }
+            }
+        }
+        if !seeds.is_empty() {
+            let work = async {
+                let related = futures_util::future::join_all(seeds.iter().map(|n| crate::style_lookup::seed_style(&app, n))).await;
+                let mut artists: Vec<String> = seeds.clone();
+                let mut more: Vec<String> = related.into_iter().flat_map(|r| r.related.into_iter().take(5)).collect();
+                more.sort_by_key(|n| hash(n) ^ salt);
+                for n in more {
+                    if !artists.iter().any(|a| crate::radio_build::norm(a) == crate::radio_build::norm(&n)) {
+                        artists.push(n);
+                    }
+                    if artists.len() >= 12 {
+                        break;
+                    }
+                }
+                let tops = futures_util::future::join_all(artists.iter().map(|n| crate::style_lookup::artist_top_songs(n, 4))).await;
+                // two songs per artist first, so one artist doesn't take over
+                let mut songs: Vec<listenbrainz::LbSong> = Vec::new();
+                for round in 0..2 {
+                    for t in &tops {
+                        if let Some(x) = t.get(round) {
+                            songs.push(x.clone());
+                        }
+                    }
+                }
+                songs.truncate(24);
+                songs
+            };
+            let songs = tokio::time::timeout(Duration::from_secs(6), work).await.unwrap_or_default();
+            let mut todo: Vec<(String, listenbrainz::LbSong)> = Vec::new();
+            for song in songs {
+                let key = crate::radio_build::match_key(&song);
+                match matches.get(&key) {
+                    Some(Some(t)) => {
+                        let t = t.clone();
+                        let ui = UiTrack { id: format!("sp-{}", t.id), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
+                        if fits_style(&ui) != Some(false) {
+                            from_artists += 1;
+                            add(&mut cands, ui, |s| s.in_style = true);
+                        }
+                    }
+                    Some(None) => {}
+                    None => todo.push((key, song)),
+                }
+            }
+            for chunk in todo.chunks(6) {
+                let jobs = chunk.iter().cloned().map(|(key, song)| {
+                    let tok = token.clone();
+                    async move {
+                        let mut s = Searcher::new(tok);
+                        let mut m: crate::radio_build::Matches = HashMap::new();
+                        let hit = find_on_spotify(&mut s, &mut m, &song).await;
+                        let searched = m.contains_key(&key);
+                        (key, hit, searched)
+                    }
+                });
+                for (key, hit, searched) in futures_util::future::join_all(jobs).await {
+                    if searched {
+                        matches.insert(key, hit.clone());
+                    }
+                    if let Some(t) = hit {
+                        let ui = UiTrack { id: format!("sp-{}", t.id), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
+                        if fits_style(&ui) != Some(false) {
+                            from_artists += 1;
+                            add(&mut cands, ui, |s| s.in_style = true);
+                        }
+                    }
+                }
+            }
+            save_matches(&app, &mut matches);
+        }
+        eprintln!("[flow] {st}: {} of your artists play it, {from_artists} songs from them and similar artists", seeds.len());
+    }
+
     // 3. your Liked Songs: all of them for "my taste"; for a style, the ones whose artist is
     // known to play it (or that ListenBrainz/Spotify also brought up)
     let style_artists: HashSet<String> = cands.values().flat_map(|(t, _)| t.artists.iter().map(|a| a.id.clone())).collect();

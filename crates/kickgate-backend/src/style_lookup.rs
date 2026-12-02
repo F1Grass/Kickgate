@@ -290,3 +290,36 @@ pub async fn genres_for(app: &Ctx, names: Vec<String>, max_lookups: usize, budge
     }
     out
 }
+
+/// Deezer's most played songs of an artist (found by name): what the artist is
+/// known for. Used by Flow to fill a style from artists who really play it.
+pub async fn artist_top_songs(name: &str, n: usize) -> Vec<crate::listenbrainz::LbSong> {
+    #[derive(Deserialize)]
+    struct List<T> {
+        #[serde(default = "Vec::new")]
+        data: Vec<T>,
+    }
+    #[derive(Deserialize)]
+    struct DzArtist {
+        id: u64,
+        #[serde(default)]
+        name: String,
+    }
+    #[derive(Deserialize)]
+    struct DzTrack {
+        #[serde(default)]
+        title: String,
+        artist: Option<DzArtist>,
+    }
+    let c = client();
+    let Ok(r) = c.get("https://api.deezer.com/search/artist").query(&[("q", name), ("limit", "1")]).send().await else { return vec![] };
+    let Ok(found) = r.json::<List<DzArtist>>().await else { return vec![] };
+    let Some(artist) = found.data.into_iter().next() else { return vec![] };
+    let Ok(r) = c.get(format!("https://api.deezer.com/artist/{}/top", artist.id)).query(&[("limit", n.to_string())]).send().await else { return vec![] };
+    let Ok(top) = r.json::<List<DzTrack>>().await else { return vec![] };
+    top.data
+        .into_iter()
+        .filter(|t| !t.title.is_empty())
+        .map(|t| crate::listenbrainz::LbSong { title: t.title, artist: t.artist.map(|a| a.name).filter(|n| !n.is_empty()).unwrap_or_else(|| artist.name.clone()) })
+        .collect()
+}
