@@ -8,9 +8,11 @@ import { HomePage, PlaylistPage, SearchPage, ComingPage } from "pages.slint";
 import { FlowPage } from "flow.slint";
 import { RadioPage } from "radio.slint";
 import { SongMenu } from "menu.slint";
-import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem } from "types.slint";
+import { StatsPage } from "stats.slint";
+import { SettingsPage } from "settings.slint";
+import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup } from "types.slint";
 
-export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem }
+export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup }
 
 export component AppWindow inherits Window {
     title: "Kickgate";
@@ -74,6 +76,36 @@ export component AppWindow inherits Window {
     in property <[StationItem]> radio-stations;
     in property <string> radio-list-title: "Most listened";
     in property <string> radio-status;
+
+    // stats
+    in property <string> stats-range: "28";
+    in property <[StatTile]> stats-tiles;
+    in property <[TopItem]> stats-songs;
+    in property <[TopItem]> stats-artists;
+    in property <[float]> stats-hours;
+    in property <[float]> stats-days;
+    in property <[TopItem]> stats-sp-songs;
+    in property <[TopItem]> stats-sp-artists;
+    in property <string> stats-status;
+
+    // settings
+    in-out property <string> settings-tab: "account";
+    in property <string> account-title;
+    in property <string> account-desc;
+    in-out property <string> client-id;
+    in property <string> version;
+    in property <string> learned;
+    in property <bool> forget-armed;
+    in property <bool> lb-saved;
+    in-out property <string> lb-token;
+    in property <bool> normalize;
+    in property <[StatTile]> ai-tiles;
+    in property <bool> hide-ai: true;
+    in property <bool> strict;
+    in property <string> ai-note;
+    in property <[SettingGroup]> ai-groups;
+    in property <bool> cover-tint;
+    in property <bool> viz;
 
     // song menu
     in property <bool> menu-open;
@@ -145,6 +177,13 @@ export component AppWindow inherits Window {
     callback song-menu(string, int);
     callback menu-pick(string);
     callback menu-close();
+    callback stats-pick-range(string);
+    callback settings-pick-tab(string);
+    callback settings-action(string);
+    callback set-setting(string, bool);
+    callback connect-spotify(string);
+    callback save-lb(string);
+    callback open-filter();
 
     forward-focus: keys;
     keys := FocusScope {
@@ -169,6 +208,7 @@ export component AppWindow inherits Window {
                 go(p) => { root.go(p); }
                 open(id) => { root.open(id); }
                 search(q) => { root.search(q); }
+                open-filter => { root.open-filter(); }
             }
             Rectangle {
                 horizontal-stretch: 1;
@@ -259,9 +299,44 @@ export component AppWindow inherits Window {
                     play(id) => { root.radio-play(id); }
                     fav(id) => { root.radio-fav(id); }
                 }
-                if page == Page.stats: ComingPage { title: "Stats"; note: "Stats move here in a later step."; }
+                if page == Page.stats: StatsPage {
+                    range: root.stats-range;
+                    tiles: root.stats-tiles;
+                    top-songs: root.stats-songs;
+                    top-artists: root.stats-artists;
+                    by-hour: root.stats-hours;
+                    by-day: root.stats-days;
+                    spotify-songs: root.stats-sp-songs;
+                    spotify-artists: root.stats-sp-artists;
+                    status: root.stats-status;
+                    pick-range(r) => { root.stats-pick-range(r); }
+                }
                 if page == Page.dj: ComingPage { title: "DJ Mix"; note: "Coming soon."; }
-                if page == Page.settings: ComingPage { title: "Settings"; note: "Settings and the AI filter move here in a later step. Until then use the old window."; }
+                if page == Page.settings: SettingsPage {
+                    tab: root.settings-tab;
+                    account-title: root.account-title;
+                    account-desc: root.account-desc;
+                    client-id <=> root.client-id;
+                    version: root.version;
+                    learned: root.learned;
+                    forget-armed: root.forget-armed;
+                    lb-saved: root.lb-saved;
+                    lb-token <=> root.lb-token;
+                    normalize: root.normalize;
+                    ai-tiles: root.ai-tiles;
+                    hide-ai: root.hide-ai;
+                    strict: root.strict;
+                    ai-note: root.ai-note;
+                    ai-groups: root.ai-groups;
+                    panel-open: root.panel-open;
+                    cover-tint: root.cover-tint;
+                    viz: root.viz;
+                    pick-tab(t) => { root.settings-pick-tab(t); }
+                    action(a) => { root.settings-action(a); }
+                    set-setting(k, v) => { root.set-setting(k, v); }
+                    connect(id) => { root.connect-spotify(id); }
+                    save-lb(t) => { root.save-lb(t); }
+                }
 
                 if toast != "": Rectangle {
                     y: parent.height - self.height - 16px;
@@ -299,7 +374,7 @@ export component AppWindow inherits Window {
             set-shuffle(on) => { root.set-shuffle(on); }
             set-repeat(on) => { root.set-repeat(on); }
             like => { root.like-current(); }
-            toggle-panel => { root.panel-open = !root.panel-open; }
+            toggle-panel => { root.set-setting("panel", !root.panel-open); }
             fullscreen => { root.fullscreen(); }
             volume-changed(v) => { root.volume-changed(v); }
         }

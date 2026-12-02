@@ -25,7 +25,9 @@ use crate::{AppWindow, Choice, MixCard, Page, PlaylistItem, Song};
 
 mod flow_page;
 mod menu;
+mod settings;
 mod song_radio;
+mod stats;
 mod world;
 
 thread_local! {
@@ -138,6 +140,9 @@ pub struct App {
     top_artists: Option<Vec<String>>,
     token_warned: bool,
     menu_song: Option<UiTrack>,
+    stats_view: Option<kickgate_backend::filters::StatsView>,
+    stats_sp: Option<serde_json::Value>,
+    volume_dirty: bool,
     listen: Listen,
     toast_until: Option<std::time::Instant>,
     demo: bool,
@@ -175,6 +180,9 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         top_artists: None,
         token_warned: false,
         menu_song: None,
+        stats_view: None,
+        stats_sp: None,
+        volume_dirty: false,
         listen: Listen::default(),
         toast_until: None,
         demo,
@@ -183,6 +191,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
     APP.with(|a| *a.borrow_mut() = Some(app));
     wire(&ui);
     with_app(move |app| {
+        app.load_settings();
         app.load_flow_prefs();
         app.world_load_favs();
         app.static_texts();
@@ -287,7 +296,10 @@ fn wire(ui: &AppWindow) {
         let w = app.ui.window();
         w.set_fullscreen(!w.is_fullscreen());
     }));
-    ui.on_volume_changed(|v| with_app(move |app| app.cmd(json!({ "type": "volume", "value": v }))));
+    ui.on_volume_changed(|v| with_app(move |app| {
+        app.cmd(json!({ "type": "volume", "value": v }));
+        app.volume_dirty = true; // saved by the next tick, not on every pixel of a drag
+    }));
     ui.on_pick_mode(|id| with_app(move |app| app.pick_mode(id.to_string())));
     ui.on_pick_genre(|id| with_app(move |app| app.pick_genre(id.to_string())));
     ui.on_clear_genre(|| with_app(move |app| app.pick_mode("taste".into())));
@@ -301,6 +313,13 @@ fn wire(ui: &AppWindow) {
     ui.on_song_menu(|list, i| with_app(move |app| app.open_song_menu(&list, i.max(0) as usize)));
     ui.on_menu_pick(|id| with_app(move |app| app.menu_pick(&id)));
     ui.on_menu_close(|| with_app(move |app| app.close_menu()));
+    ui.on_stats_pick_range(|r| with_app(move |app| app.stats_pick_range(r.to_string())));
+    ui.on_settings_pick_tab(|t| with_app(move |app| app.settings_open(&t)));
+    ui.on_settings_action(|a| with_app(move |app| app.settings_action(&a)));
+    ui.on_set_setting(|k, v| with_app(move |app| app.set_setting(&k, v)));
+    ui.on_connect_spotify(|id| with_app(move |app| app.connect_spotify(id.to_string())));
+    ui.on_save_lb(|t| with_app(move |app| app.save_lb(t.to_string())));
+    ui.on_open_filter(|| with_app(move |app| app.settings_open("ai")));
 }
 
 impl App {
@@ -546,6 +565,8 @@ impl App {
         match p {
             Page::Radio => self.world_open(),
             Page::Flow => self.flow_open(),
+            Page::Stats => self.stats_open(),
+            Page::Settings => self.settings_open("account"),
             _ => {}
         }
     }
@@ -918,6 +939,9 @@ impl App {
     // ---------- every second ----------
 
     fn tick(&mut self) {
+        if std::mem::take(&mut self.volume_dirty) {
+            self.save_volume();
+        }
         let a = self.queue.tick(1000);
         if a != Action::Nothing {
             self.listen.ended = "end";
@@ -988,7 +1012,7 @@ impl App {
         self.filter.hides(&t.id, &ids)
     }
 
-    fn refresh_filter_note(&mut self) {
+    pub(super) fn refresh_filter_note(&mut self) {
         let n = self.filter.confirmed.len();
         self.ui.set_filter_note(if self.filter.enabled { format!("AI filter on · {n}") } else { "AI filter off".into() }.into());
     }
@@ -1006,8 +1030,10 @@ impl App {
     }
 
     pub fn refresh_all(&mut self) {
-        if self.ui.get_page() == Page::Radio {
-            self.refresh_world();
+        match self.ui.get_page() {
+            Page::Radio => self.refresh_world(),
+            Page::Stats => self.refresh_stats(),
+            _ => {}
         }
         self.refresh_home();
         self.refresh_playlist_songs();

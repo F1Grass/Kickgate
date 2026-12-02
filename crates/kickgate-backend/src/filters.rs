@@ -779,20 +779,20 @@ pub fn stats_note(song: NoteSong) -> Result<(), String> {
 
 #[derive(Serialize)]
 pub struct TopRow {
-    id: String,
-    name: String,
-    artist: String,
-    cover: Option<String>,
-    plays: u32,
-    minutes: u32,
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub cover: Option<String>,
+    pub plays: u32,
+    pub minutes: u32,
 }
 
 #[derive(Serialize)]
 pub struct StatsView {
     #[serde(flatten)]
-    stats: kickgate_core::stats::Stats,
-    tracks: Vec<TopRow>,
-    artist_rows: Vec<TopRow>,
+    pub stats: kickgate_core::stats::Stats,
+    pub tracks: Vec<TopRow>,
+    pub artist_rows: Vec<TopRow>,
 }
 
 /// Your listening stats: `days` back (None = all time), in your time zone.

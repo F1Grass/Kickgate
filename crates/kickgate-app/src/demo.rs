@@ -63,3 +63,31 @@ pub fn stations() -> Vec<kickgate_backend::world_radio::Station> {
         })
         .collect()
 }
+
+/// Made-up listening stats for screenshots.
+pub fn stats() -> kickgate_backend::filters::StatsView {
+    use kickgate_backend::filters::{StatsView, TopRow};
+    let stats = kickgate_core::stats::Stats {
+        minutes: 1834,
+        plays: 612,
+        skips: 87,
+        finished: 431,
+        songs: 288,
+        artists: 97,
+        by_hour: vec![4, 1, 0, 0, 0, 0, 2, 18, 41, 36, 22, 25, 30, 28, 33, 40, 52, 61, 74, 88, 95, 70, 38, 12],
+        by_weekday: vec![210, 245, 190, 260, 310, 380, 239],
+        streak_days: 9,
+        best_streak_days: 23,
+        ..Default::default()
+    };
+    let tracks = (0..10)
+        .map(|i| {
+            let t = song(i * 3 + 1);
+            TopRow { id: t.id, name: t.name, artist: t.artists[0].name.clone(), cover: None, plays: 40 - i as u32 * 3, minutes: 130 - i as u32 * 9 }
+        })
+        .collect();
+    let artist_rows = (0..10)
+        .map(|i| TopRow { id: format!("a{i}"), name: ARTISTS[i % ARTISTS.len()].into(), artist: String::new(), cover: None, plays: 90 - i as u32 * 7, minutes: 300 - i as u32 * 22 })
+        .collect();
+    StatsView { stats, tracks, artist_rows }
+}

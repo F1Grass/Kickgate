@@ -85,3 +85,41 @@ export struct MenuItem {
     note: string,
 }
 
+
+// One number on the Stats page.
+export struct StatTile {
+    label: string,
+    value: string,
+    unit: string,
+}
+
+// A row of a top list (Stats).
+export struct TopItem {
+    name: string,
+    sub: string,
+    cover: image,
+    has-cover: bool,
+    tint: color,
+    initial: string,
+}
+
+// One line of a Settings list (AI filter lists): a name, a note, a button.
+export struct SettingRow {
+    title: string,
+    desc: string,
+    // "AI" or "Maybe AI" (empty = none)
+    tag: string,
+    button: string,
+    // what the button does, e.g. "unhide-artist:<id>"
+    action: string,
+    // a second, quieter link ("evidence")
+    link: string,
+    link-action: string,
+}
+
+// A list of rows with a heading (Settings).
+export struct SettingGroup {
+    title: string,
+    empty: string,
+    rows: [SettingRow],
+}

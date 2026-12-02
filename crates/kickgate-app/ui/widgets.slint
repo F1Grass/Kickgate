@@ -342,3 +342,28 @@ export component Chip inherits Rectangle {
     }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
+
+// On/off switch.
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: on ? Theme.accent : Theme.surface-3;
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checked: on;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: on ? Theme.accent-ink : Theme.text-2;
+        animate x { duration: Theme.quick; easing: Theme.ease; }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!on); } }
+}

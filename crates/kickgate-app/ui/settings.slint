@@ -1,0 +1,305 @@
+// Settings: account, playback, the AI filter and appearance. The Rust side
+// fills the texts and lists and does what the buttons say.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { GhostButton, PrimaryButton, Segment, Switch } from "widgets.slint";
+import { SettingRow, SettingGroup, StatTile } from "types.slint";
+
+component GroupTitle inherits Text {
+    color: Theme.text-2;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.8px;
+    height: 36px;
+    vertical-alignment: bottom;
+}
+
+// A box of settings lines.
+component Group inherits Rectangle {
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.surface;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        @children
+    }
+}
+
+// A line with a title, a description and something on the right.
+component Line inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> desc;
+    in property <string> tag;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 3px;
+        if title != "": HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text { text: title; color: Theme.text; font-weight: 600; overflow: elide; vertical-alignment: center; }
+            if tag != "": Rectangle {
+                width: tag-text.preferred-width + 12px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                background: tag == "AI" ? #d8574a33 : #c9a22733;
+                tag-text := Text { text: tag; font-size: 10px; font-weight: 700; color: tag == "AI" ? Theme.coral : #e0c060; }
+            }
+        }
+        if desc != "": Text { text: desc; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
+    }
+    @children
+}
+
+component ToggleLine inherits Line {
+    in property <bool> on;
+    callback toggled(bool);
+    Switch { y: (parent.height - self.height) / 2; on: root.on; label: root.title; toggled(v) => { root.toggled(v); } }
+}
+
+component Field inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> secret;
+    in-out property <string> text;
+    callback accepted(string);
+    height: 36px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.line;
+    background: Theme.bg;
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        text <=> root.text;
+        color: Theme.text;
+        vertical-alignment: center;
+        single-line: true;
+        input-type: secret ? InputType.password : InputType.text;
+        accepted => { root.accepted(self.text); }
+        Text { x: 0; width: parent.width; height: parent.height; visible: parent.text == ""; text: root.placeholder; color: Theme.text-3; vertical-alignment: center; overflow: elide; }
+    }
+}
+
+// A link-looking text button.
+component LinkButton inherits Text {
+    callback clicked;
+    color: touch.has-hover ? Theme.text : Theme.text-2;
+    font-size: 12px;
+    vertical-alignment: center;
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component GroupList inherits VerticalLayout {
+    in property <SettingGroup> group;
+    callback action(string);
+    GroupTitle { text: group.title.to-uppercase(); }
+    Rectangle { height: 8px; }
+    Group {
+        if group.rows.length == 0: Line { desc: group.empty; }
+        for r[i] in group.rows: VerticalLayout {
+            if i > 0: Rectangle { height: 1px; background: Theme.line; }
+            Line {
+                title: r.title;
+                desc: r.desc;
+                tag: r.tag;
+                if r.link != "": LinkButton { text: r.link; clicked => { root.action(r.link-action); } }
+                if r.button != "": GhostButton { y: (parent.height - self.height) / 2; text: r.button; clicked => { root.action(r.action); } }
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <string> tab: "account";
+    // account
+    in property <string> account-title;
+    in property <string> account-desc;
+    in-out property <string> client-id;
+    in property <string> version;
+    // playback
+    in property <string> learned;
+    in property <bool> forget-armed;
+    in property <bool> lb-saved;
+    in-out property <string> lb-token;
+    in property <bool> normalize;
+    // AI filter
+    in property <[StatTile]> ai-tiles;
+    in property <bool> hide-ai;
+    in property <bool> strict;
+    in property <string> ai-note;
+    in property <[SettingGroup]> ai-groups;
+    // appearance
+    in property <bool> panel-open;
+    in property <bool> cover-tint;
+    in property <bool> viz;
+
+    callback pick-tab(string);
+    callback action(string);
+    callback set-setting(string, bool);
+    callback connect(string);
+    callback save-lb(string);
+
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-left: 36px;
+            padding-right: 36px;
+            padding-top: 28px;
+            padding-bottom: 36px;
+            spacing: 0px;
+            Text { text: "Settings"; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; }
+            Rectangle { height: 16px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Segment { text: "Account"; on: tab == "account"; clicked => { pick-tab("account"); } }
+                Segment { text: "Playback"; on: tab == "playback"; clicked => { pick-tab("playback"); } }
+                Segment { text: "AI filter"; on: tab == "ai"; clicked => { pick-tab("ai"); } }
+                Segment { text: "Appearance"; on: tab == "appearance"; clicked => { pick-tab("appearance"); } }
+            }
+            Rectangle { height: 8px; }
+
+            if tab == "account": VerticalLayout {
+                GroupTitle { text: "SPOTIFY ACCOUNT"; }
+                Rectangle { height: 8px; }
+                Group {
+                    Line { title: account-title; desc: account-desc; }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+                        Text { text: "Your Spotify app Client ID"; color: Theme.text; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Field { horizontal-stretch: 1; placeholder: "Paste it here"; text <=> root.client-id; }
+                            PrimaryButton { text: "Connect web player"; clicked => { connect(root.client-id); } }
+                            GhostButton { y: (parent.height - self.height) / 2; text: "Setup guide"; clicked => { action("setup-guide"); } }
+                        }
+                        Text { text: "Each user needs their own free Spotify developer app (redirect URI http://127.0.0.1:8898/login, Web Playback SDK ticked). The setup guide shows every click."; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+                GroupTitle { text: "ABOUT"; }
+                Rectangle { height: 8px; }
+                Group { Line { title: "Kickgate " + version; desc: "Open source under GPL-3.0. Streaming only, songs are never saved to disk."; } }
+            }
+
+            if tab == "playback": VerticalLayout {
+                GroupTitle { text: "YOUR TASTE"; }
+                Rectangle { height: 8px; }
+                Group {
+                    Line {
+                        title: "What Kickgate learned from you";
+                        desc: learned;
+                        GhostButton { y: (parent.height - self.height) / 2; text: forget-armed ? "Click again to forget" : "Start over"; clicked => { action("forget"); } }
+                    }
+                }
+                GroupTitle { text: "RADIO"; }
+                Rectangle { height: 8px; }
+                Group {
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+                        Text { text: lb-saved ? "ListenBrainz token · saved" : "ListenBrainz token"; color: Theme.text; font-weight: 600; }
+                        Text { text: "Kickgate's radio picks similar songs from ListenBrainz, an open, non-commercial music database, so Spotify does not decide what plays next. Make a free account at listenbrainz.org, open Settings there and copy your User token."; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Field { horizontal-stretch: 1; secret: true; placeholder: lb-saved ? "Saved. Paste a new one to replace it" : "Paste your ListenBrainz token"; text <=> root.lb-token; accepted(t) => { save-lb(t); } }
+                            PrimaryButton { text: "Save"; clicked => { save-lb(root.lb-token); } }
+                        }
+                    }
+                }
+                GroupTitle { text: "SOUND"; }
+                Rectangle { height: 8px; }
+                Group {
+                    ToggleLine {
+                        title: "Normalize volume";
+                        desc: "Quiet and loud songs play at a similar volume. Only Kickgate's built-in player can do this; Spotify's web player, which most accounts use, does not allow it.";
+                        on: normalize;
+                        toggled(v) => { set-setting("normalize", v); }
+                    }
+                }
+            }
+
+            if tab == "ai": VerticalLayout {
+                Rectangle { height: 12px; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    for t in ai-tiles: Rectangle {
+                        horizontal-stretch: 1;
+                        height: 76px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        background: Theme.surface;
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 2px;
+                            alignment: center;
+                            Text { text: t.label; color: Theme.text-2; font-size: 12px; overflow: elide; }
+                            Text { text: t.value; font-family: Theme.serif; font-weight: 700; font-size: 26px; color: Theme.text; }
+                        }
+                    }
+                }
+                GroupTitle { text: "FILTER"; }
+                Rectangle { height: 8px; }
+                Group {
+                    ToggleLine {
+                        title: "Hide AI songs";
+                        desc: "Remove songs by confirmed AI artists everywhere: search, playlists, radio and mixes.";
+                        on: hide-ai;
+                        toggled(v) => { set-setting("hideAi", v); }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    ToggleLine {
+                        title: "Strict mode";
+                        desc: "Also hide artists that look AI-made but are not confirmed: the community's \"likely AI\" list and artists the automatic check finds suspicious.";
+                        on: strict;
+                        toggled(v) => { set-setting("strict", v); }
+                    }
+                }
+                Rectangle { height: 8px; }
+                Text { text: ai-note; color: Theme.text-3; font-size: 12px; wrap: word-wrap; }
+                for g in ai-groups: GroupList { group: g; action(a) => { root.action(a); } }
+            }
+
+            if tab == "appearance": VerticalLayout {
+                GroupTitle { text: "LAYOUT"; }
+                Rectangle { height: 8px; }
+                Group {
+                    ToggleLine {
+                        title: "Panel on the right";
+                        desc: "The big cover and what plays next. The bar at the bottom is always there.";
+                        on: panel-open;
+                        toggled(v) => { set-setting("panel", v); }
+                    }
+                }
+                GroupTitle { text: "EFFECTS"; }
+                Rectangle { height: 8px; }
+                Group {
+                    ToggleLine {
+                        title: "Light tint from the cover";
+                        desc: "A faint wash of the album cover's colours behind the side panel. Off by default.";
+                        on: cover-tint;
+                        toggled(v) => { set-setting("coverTint", v); }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    ToggleLine {
+                        title: "Visualizer";
+                        desc: "Moving bars in the player while music plays.";
+                        on: viz;
+                        toggled(v) => { set-setting("viz", v); }
+                    }
+                }
+            }
+        }
+    }
+}
