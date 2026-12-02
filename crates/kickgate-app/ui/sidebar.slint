@@ -30,6 +30,7 @@ component NavItem inherits Rectangle {
         Text {
             text: root.text;
             color: active || touch.has-hover ? Theme.text : Theme.nav-text;
+            animate color { duration: Theme.quick; }
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
@@ -172,6 +173,7 @@ export component Sidebar inherits Rectangle {
             Text {
                 text: filter-note;
                 color: filter-touch.has-hover ? Theme.text : Theme.text-2;
+                animate color { duration: Theme.quick; }
                 font-size: 12px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;

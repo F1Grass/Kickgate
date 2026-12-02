@@ -91,3 +91,12 @@ pub fn stats() -> kickgate_backend::filters::StatsView {
         .collect();
     StatsView { stats, tracks, artist_rows }
 }
+
+/// Made-up "your styles" for the demo window.
+pub fn my_styles() -> kickgate_backend::genres::MyStyles {
+    let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+    kickgate_backend::genres::MyStyles {
+        mine: v(&["electro house", "eurodance", "house", "edm", "dancehall", "trance", "deep house"]),
+        close: v(&["bass house", "slap house", "big room house", "tech house", "progressive house"]),
+    }
+}

@@ -15,6 +15,7 @@ component StationCard inherits Rectangle {
     border-width: 1px;
     border-color: st.on ? Theme.accent : Theme.line;
     background: st.on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : Theme.surface;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: st.name;
     touch := TouchArea { mouse-cursor: pointer; clicked => { play(); } }

@@ -53,9 +53,23 @@ impl Viz {
                 ((body * (0.5 + self.noise[i] * 0.7) + low + high) * 0.75).min(1.0)
             };
             let cur = self.levels[i];
-            let speed = if target > cur { 0.6 } else { 0.2 };
+            // quick to rise, slow to fall: the bars breathe instead of flicker
+            let speed = if target > cur { 0.5 } else { 0.14 };
             self.levels[i] = cur + (target - cur) * speed;
         }
+    }
+
+    /// What the bars show: neighbours blended (smoother shape), halved to 24 bands and
+    /// mirrored, so the bass sits in the middle and the highs fade out to both sides.
+    fn shown(&self) -> Vec<f32> {
+        let n = self.levels.len();
+        if n == 0 {
+            return vec![];
+        }
+        let at = |i: isize| self.levels[i.clamp(0, n as isize - 1) as usize];
+        let smooth: Vec<f32> = (0..n as isize).map(|i| at(i - 1) * 0.25 + at(i) * 0.5 + at(i + 1) * 0.25).collect();
+        let half: Vec<f32> = smooth.chunks(2).map(|c| c.iter().copied().fold(0.0, f32::max)).collect();
+        half.iter().rev().chain(half.iter()).copied().collect()
     }
 }
 
@@ -109,6 +123,6 @@ impl App {
             return; // nothing moves: don't redraw
         }
         self.viz.quiet = quiet;
-        self.ui.set_viz_levels(ModelRc::new(VecModel::from(self.viz.levels.clone())));
+        self.ui.set_viz_levels(ModelRc::new(VecModel::from(self.viz.shown())));
     }
 }

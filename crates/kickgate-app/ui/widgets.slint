@@ -58,6 +58,7 @@ export component IconButton inherits Rectangle {
     height: size;
     border-radius: Theme.radius;
     background: touch.has-hover && enabled ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: label;
     Icon {
@@ -80,6 +81,7 @@ export component PrimaryButton inherits Rectangle {
     height: 36px;
     border-radius: Theme.radius;
     background: touch.pressed ? Theme.accent.darker(0.15) : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: text;
     HorizontalLayout {
@@ -115,7 +117,9 @@ export component GhostButton inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
     background: touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -189,6 +193,7 @@ export component Dropdown inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
     background: Theme.surface;
     accessible-role: combobox;
     accessible-label: label;
@@ -233,6 +238,7 @@ export component Dropdown inherits Rectangle {
                     height: 32px;
                     border-radius: Theme.radius;
                     background: row.has-hover ? Theme.surface-3 : transparent;
+                    animate background { duration: Theme.quick; }
                     HorizontalLayout {
                         padding-left: 10px;
                         padding-right: 10px;
@@ -310,7 +316,9 @@ export component Segment inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: on ? Theme.accent : touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
     background: on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : Theme.surface;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: text;
     accessible-description: tip;
@@ -329,7 +337,9 @@ export component Chip inherits Rectangle {
     border-radius: 15px;
     border-width: 1px;
     border-color: on ? Theme.accent : touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
     background: on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: removable ? "Remove " + text : text;
     HorizontalLayout {
@@ -370,6 +380,7 @@ export component Switch inherits Rectangle {
 
 // Visualizer: thin bars (levels 0..1), low notes on the left.
 export component VizBars inherits Rectangle {
+    // levels arrive already mirrored: bass in the middle, highs at both ends
     in property <[float]> levels;
     in property <color> low: Theme.viz-1;
     in property <color> high: Theme.viz-2;
@@ -378,12 +389,24 @@ export component VizBars inherits Rectangle {
     HorizontalLayout {
         spacing: root.gap;
         for v[i] in levels: Rectangle {
+            // 0 in the middle, 1 at the ends
+            property <float> edge: abs(i - (levels.length - 1) / 2) / max(1, (levels.length - 1) / 2);
+            property <color> tone: root.low.mix(root.high, 1 - edge);
+            // soft glow behind the bar
             Rectangle {
-                y: parent.height - self.height;
-                height: max(2px, parent.height * v);
-                border-radius: 1px;
-                background: @linear-gradient(0deg, (i < levels.length / 2 ? root.low : root.high) 0%, root.top.with-alpha(0.9) 100%);
-                opacity: 0.55 + v * 0.45;
+                width: parent.width + 2px;
+                height: max(3px, parent.height * (0.06 + v * 0.94)) + 4px;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.width / 2;
+                background: tone.with-alpha(0.10 + v * 0.18);
+            }
+            // the bar grows up and down from the centre line, rounded at both ends
+            Rectangle {
+                height: max(3px, parent.height * (0.06 + v * 0.94));
+                y: (parent.height - self.height) / 2;
+                border-radius: min(self.width / 2, 3px);
+                background: @linear-gradient(180deg, root.top.with-alpha(0.95) 0%, tone 30%, tone 70%, root.top.with-alpha(0.95) 100%);
+                opacity: (0.45 + v * 0.55) * (1 - edge * 0.3);
             }
         }
     }

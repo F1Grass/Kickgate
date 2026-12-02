@@ -91,6 +91,7 @@ component Field inherits Rectangle {
 component LinkButton inherits Text {
     callback clicked;
     color: touch.has-hover ? Theme.text : Theme.text-2;
+    animate color { duration: Theme.quick; }
     font-size: 12px;
     vertical-alignment: center;
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }

@@ -10,6 +10,7 @@ name = "kickgate-native"
 path = "src/main.rs"
 
 [dependencies]
+futures-util = "0.3"
 kickgate-core = { path = "../kickgate-core" }
 kickgate-backend = { path = "../kickgate-backend" }
 slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility", "compat-1-2", "raw-window-handle-06"] }

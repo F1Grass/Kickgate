@@ -26,10 +26,16 @@ export struct PlaylistItem {
     initial: string,
 }
 
+// one row of playlist tiles (rows come ready-made, so hidden tiles never take up space)
+export struct PlaylistRow {
+    items: [PlaylistItem],
+}
+
 export struct MixCard {
     id: string,
     title: string,
     subtitle: string,
+    label: string,
     covers: [image],
     tints: [color],
     initials: [string],
@@ -124,4 +130,9 @@ export struct SettingGroup {
     title: string,
     empty: string,
     rows: [SettingRow],
+}
+
+// one row of "Made for you" tiles
+export struct MixRow {
+    items: [MixCard],
 }

@@ -40,6 +40,7 @@ impl App {
         if self.flow.mode == "pick" {
             self.load_genres();
         }
+        self.load_my_styles();
         self.refresh_flow_page();
     }
 
@@ -84,6 +85,38 @@ impl App {
         self.refresh_genre_results();
     }
 
+    /// Your own styles, from your top artists and Liked Songs: first at once from what this
+    /// computer remembers, then again after asking about artists Kickgate doesn't know yet.
+    fn load_my_styles(&mut self) {
+        if self.flow.mine_asked {
+            return;
+        }
+        if self.demo {
+            self.flow.mine = crate::demo::my_styles();
+            self.flow.mine_asked = true;
+            return;
+        }
+        if !self.connected {
+            return;
+        }
+        self.flow.mine_asked = true;
+        let ctx = self.ctx.clone();
+        let liked = self.home.liked.clone();
+        self.ctx.spawn(async move {
+            use kickgate_backend::genres::my_styles;
+            let quick = my_styles(ctx.clone(), liked.clone(), 0).await;
+            later(move |app| {
+                app.flow.mine = quick;
+                app.refresh_flow_page();
+            });
+            let full = my_styles(ctx, liked, 12).await;
+            later(move |app| {
+                app.flow.mine = full;
+                app.refresh_flow_page();
+            });
+        });
+    }
+
     fn load_genres(&mut self) {
         if self.flow.genres.is_some() || self.flow.genres_asked || self.demo {
             return;
@@ -123,6 +156,10 @@ impl App {
         self.ui.set_flow_can_reroll(self.flow.active && self.flow.mode == "random" && !self.flow.recent_styles.is_empty());
         self.ui.set_flow_mode(self.flow.mode.clone().into());
         self.ui.set_flow_genre(if self.flow.mode == "pick" { self.flow.genre.clone() } else { String::new() }.into());
+        let mine: Vec<&str> = self.flow.mine.mine.iter().map(String::as_str).collect();
+        let close: Vec<&str> = self.flow.mine.close.iter().map(String::as_str).collect();
+        self.ui.set_genres_mine(choices(&mine));
+        self.ui.set_genres_close(choices(&close));
         if self.ui.get_genres_popular().row_count() == 0 {
             self.ui.set_genres_popular(choices(STYLES));
             self.ui.set_genres_niche(choices(NICHE));

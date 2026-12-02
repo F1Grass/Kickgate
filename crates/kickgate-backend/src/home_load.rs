@@ -38,6 +38,12 @@ pub struct HomeData {
     /// your Liked Songs among these (for the heart buttons)
     pub liked_ids: Vec<String>,
     pub mixes: Vec<HomeMix>,
+    /// the newest Liked Songs themselves (the native window gives them to Flow)
+    #[serde(skip)]
+    pub liked: Vec<UiTrack>,
+    /// most played + Liked Songs together (for the style mixes)
+    #[serde(skip)]
+    pub pool: Vec<UiTrack>,
 }
 
 /// Songs out of a Spotify list answer (top tracks, recently played, liked songs).
@@ -90,6 +96,7 @@ pub async fn home_load(app: Ctx, storage: &Storage, allowlist: Vec<String>) -> R
     h.recent = uniq(songs(&answers[3]));
     let liked: Vec<UiTrack> = uniq(answers[4..].iter().flat_map(songs).collect());
     h.liked_ids = liked.iter().map(|t| t.id.clone()).collect();
+    h.liked = liked.clone();
     if let Some(items) = answers[2].as_ref().and_then(|v| v.get("items")).and_then(Value::as_array) {
         for a in items {
             let (Some(id), Some(name)) = (a.get("id").and_then(Value::as_str), a.get("name").and_then(Value::as_str)) else { continue };
@@ -105,6 +112,7 @@ pub async fn home_load(app: Ctx, storage: &Storage, allowlist: Vec<String>) -> R
 
     // Made for you
     let pool: Vec<UiTrack> = uniq(h.on_repeat.iter().chain(&medium).chain(&liked).cloned().collect());
+    h.pool = pool.clone();
     let by_id: HashMap<&str, &UiTrack> = pool.iter().map(|t| (t.id.as_str(), t)).collect();
     let mut top: Vec<String> = h.artists.iter().map(|a| a.id.clone()).collect();
     if top.is_empty() {

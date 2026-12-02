@@ -78,7 +78,7 @@ pub struct FlowResult {
 }
 
 /// Your most played artists (ID, name), asked from Spotify at most once an hour.
-async fn top_artists(app: &Ctx) -> Vec<(String, String)> {
+pub(crate) async fn top_artists(app: &Ctx) -> Vec<(String, String)> {
     type Saved = Option<(Instant, Vec<(String, String)>)>;
     static CACHE: OnceLock<Mutex<Saved>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(None));
@@ -125,6 +125,7 @@ fn add(cands: &mut Cands, t: UiTrack, f: impl FnOnce(&mut FlowSignals)) {
 }
 
 pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureState, req: FlowRequest) -> Result<FlowResult, String> {
+    let started = Instant::now();
     let salt = storage::now() ^ 0x0005_DEEC_E66D;
     let mood = req.mood;
     let style = if req.random {
@@ -133,7 +134,15 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         req.style.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_lowercase())
     };
 
-    let top = top_artists(&app).await;
+    // a chosen style doesn't need your top artists to ask ListenBrainz: do both at once
+    let lb_mode = mood.lb_mode().to_string();
+    let (top, style_lb) = match &style {
+        Some(st) => {
+            let (top, lb) = futures_util::future::join(top_artists(&app), listenbrainz::lb_radio(app.clone(), st.clone(), Some(lb_mode.clone()), Some("tag".into()))).await;
+            (top, Some(lb))
+        }
+        None => (top_artists(&app).await, None),
+    };
     let top_ids: HashSet<&str> = top.iter().map(|(id, _)| id.as_str()).collect();
     let liked_ids: HashSet<&str> = req.liked.iter().map(|t| t.id.as_str()).collect();
     let mut known: HashSet<String> = req.liked.iter().flat_map(|t| t.artists.iter().map(|a| a.id.clone())).collect();
@@ -153,8 +162,13 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         }
     };
     let mut lb_songs = Vec::new();
-    if let Some(p) = &prompt {
-        match listenbrainz::lb_radio(app.clone(), p.clone(), Some(mood.lb_mode().into()), Some(kind.into())).await {
+    let lb_answer = match (style_lb, &prompt) {
+        (Some(done), _) => Some(done),
+        (None, Some(p)) => Some(listenbrainz::lb_radio(app.clone(), p.clone(), Some(lb_mode), Some(kind.into())).await),
+        (None, None) => None,
+    };
+    if let Some(answer) = lb_answer {
+        match answer {
             Ok(s) => lb_songs = s,
             Err(e) if e.starts_with("NO_TOKEN") => need_token = true,
             Err(e) => eprintln!("[flow] ListenBrainz: {e}"),
@@ -167,9 +181,8 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
     }
 
     let mut cands: Cands = HashMap::new();
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
     let token = player::web_access_token(&app).await.ok();
-    let mut searcher = Searcher { client, token, used: 0 };
+    let mut searcher = Searcher::new(token);
     let mut matches = load_matches(&app);
     let mut lb_found = 0;
     for (rank, song) in lb_songs.iter().take(20).enumerate() {
@@ -229,7 +242,7 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
     let feats = features::lookup(&app, &features_state, refs, 0).await.unwrap_or_default();
 
     eprintln!(
-        "[flow] {} / {}: ListenBrainz {} songs ({} on Spotify), search {}, {} searches, {} candidates, {} with energy",
+        "[flow] {} / {}: ListenBrainz {} songs ({} on Spotify), search {}, {} searches, {} candidates, {} with energy, {:.1} s",
         mood.label(),
         style.as_deref().unwrap_or("my taste"),
         lb_songs.len(),
@@ -237,7 +250,8 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         from_search,
         searcher.used,
         cands.len(),
-        feats.len()
+        feats.len(),
+        started.elapsed().as_secs_f32()
     );
 
     // 5. Kickgate decides (kickgate-core/src/flow.rs)

@@ -32,8 +32,11 @@ component SeekBar inherits Rectangle {
         Rectangle {
             x: 0;
             width: parent.width * root.shown;
+            // glide between the position updates (4 a second) instead of stepping
+            animate width { duration: drag.pressed ? 0ms : 250ms; easing: linear; }
             border-radius: 2px;
             background: drag.has-hover || drag.pressed ? Theme.accent : Theme.text;
+            animate background { duration: Theme.quick; }
         }
     }
     if drag.has-hover || drag.pressed: Rectangle {
@@ -148,6 +151,7 @@ export component PlayerBar inherits Rectangle {
                     height: 38px;
                     border-radius: 19px;
                     background: playtouch.has-hover ? #ffffff : Theme.text;
+                    animate background { duration: Theme.quick; }
                     accessible-role: button;
                     accessible-label: now.playing ? "Pause" : "Play";
                     Icon { name: now.playing ? "pause" : "play"; width: 16px; height: 16px; colorize: Theme.bg; }
@@ -204,6 +208,7 @@ component QueueRow inherits Rectangle {
     height: 64px;
     border-radius: Theme.radius;
     background: touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -278,7 +283,7 @@ export component NowPanel inherits Rectangle {
         }
         // visualizer in its own strip under the cover (on top of a light cover the bars were hard to see)
         if viz-on && now.has-song: VizBars {
-            height: 34px;
+            height: 40px;
             levels: root.levels;
             low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
             high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
@@ -321,6 +326,7 @@ export component NowPanel inherits Rectangle {
                 width: clear-text.preferred-width + 12px;
                 border-radius: Theme.radius;
                 background: clear-touch.has-hover ? Theme.surface-2 : transparent;
+                animate background { duration: Theme.quick; }
                 clear-text := Text { text: "Clear"; color: Theme.text-2; font-size: 12px; }
                 clear-touch := TouchArea { mouse-cursor: pointer; clicked => { clear-queue(); } }
             }

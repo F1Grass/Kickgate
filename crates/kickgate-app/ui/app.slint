@@ -12,9 +12,9 @@ import { StatsPage } from "stats.slint";
 import { SettingsPage } from "settings.slint";
 import { FullView } from "full.slint";
 import { SetupPage } from "setup.slint";
-import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup } from "types.slint";
+import { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup } from "types.slint";
 
-export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup }
+export { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup }
 
 export component AppWindow inherits Window {
     title: "Kickgate";
@@ -48,7 +48,7 @@ export component AppWindow inherits Window {
     in property <string> style: "taste";
     in property <string> style-label: "My taste";
     in property <string> flow-note;
-    in property <[MixCard]> mixes;
+    in property <[MixRow]> mixes;
     in property <[Song]> on-repeat;
     in property <[Song]> recent;
     in property <string> home-status;
@@ -63,6 +63,8 @@ export component AppWindow inherits Window {
     in-out property <string> genre-query;
     in property <[Choice]> genres-popular;
     in property <[Choice]> genres-niche;
+    in property <[Choice]> genres-mine;
+    in property <[Choice]> genres-close;
     in property <[Choice]> genres-found;
     in property <string> genres-note;
 
@@ -130,7 +132,8 @@ export component AppWindow inherits Window {
     // search
     in property <string> search-query;
     in property <[Song]> search-songs;
-    in property <[PlaylistItem]> search-playlists;
+    in property <[PlaylistRow]> search-playlists;
+    in property <[PlaylistRow]> home-playlists;
     in property <string> search-status;
 
     // player
@@ -207,6 +210,25 @@ export component AppWindow inherits Window {
         }
     }
 
+    property <float> page-fade: 1;
+    property <bool> page-fading;
+    changed page => { root.start-fade(); }
+    changed open-playlist => { root.start-fade(); }
+    function start-fade() {
+        root.page-fading = false;
+        root.page-fade = 0.25;
+        fade-timer.running = true;
+    }
+    fade-timer := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.page-fading = true;
+            root.page-fade = 1;
+        }
+    }
+
     VerticalLayout {
         HorizontalLayout {
             vertical-stretch: 1;
@@ -225,6 +247,9 @@ export component AppWindow inherits Window {
             }
             Rectangle {
                 horizontal-stretch: 1;
+                // a new page fades in instead of popping
+                opacity: root.page-fade;
+                animate opacity { duration: root.page-fading ? 200ms : 0ms; easing: ease-out; }
                 if page == Page.home && setup-needed: SetupPage {
                     client-id <=> root.setup-client-id;
                     status: root.setup-status;
@@ -244,6 +269,8 @@ export component AppWindow inherits Window {
                     style-label: root.style-label;
                     flow-note: root.flow-note;
                     mixes: root.mixes;
+                    playlists: root.home-playlists;
+                    open-playlist(id) => { root.open(id); }
                     on-repeat: root.on-repeat;
                     recent: root.recent;
                     status: root.home-status;
@@ -279,6 +306,8 @@ export component AppWindow inherits Window {
                     query <=> root.genre-query;
                     popular: root.genres-popular;
                     niche: root.genres-niche;
+                    mine: root.genres-mine;
+                    close: root.genres-close;
                     found: root.genres-found;
                     genres-note: root.genres-note;
                     toggle => { root.flow-toggle(); }

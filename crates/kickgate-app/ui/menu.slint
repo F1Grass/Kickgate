@@ -36,6 +36,7 @@ export component SongMenu inherits Rectangle {
                 height: 56px;
                 border-radius: Theme.radius;
                 background: row.has-hover ? Theme.surface-3 : transparent;
+                animate background { duration: Theme.quick; }
                 accessible-role: button;
                 accessible-label: it.title;
                 HorizontalLayout {

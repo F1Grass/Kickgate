@@ -21,7 +21,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::covers::{self, Covers};
 use crate::model;
 use crate::webplayer::{Event, WebPlayer};
-use crate::{AppWindow, Choice, MixCard, Page, PlaylistItem, Song};
+use crate::{AppWindow, Choice, MixCard, MixRow, Page, PlaylistItem, PlaylistRow, Song};
 
 mod flow_page;
 mod menu;
@@ -60,6 +60,17 @@ const STYLES: &[&str] = &[
     "reggaeton", "afrobeats", "classical", "ambient", "punk rock", "trap", "synthwave", "soul", "funk", "country", "folk",
 ];
 
+/// One "Made for you" tile.
+#[derive(Clone)]
+struct Card {
+    title: String,
+    subtitle: String,
+    label: &'static str,
+    tracks: Vec<UiTrack>,
+    /// starts Flow in the Discover mood instead of playing `tracks`
+    discover: bool,
+}
+
 fn seed() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
 }
@@ -67,8 +78,16 @@ fn seed() -> u64 {
 #[derive(Default)]
 struct Home {
     mixes: Vec<(String, Vec<UiTrack>)>,
+    /// Kickgate's other mixes: one per style you listen to, and new songs from your artists
+    extra: Vec<kickgate_backend::made_for_you::ExtraMix>,
+    /// most played + Liked Songs (style mixes and the Discover tile are made from it)
+    pool: Vec<UiTrack>,
+    /// the "Made for you" tiles as shown, in order (what a click plays)
+    cards: Vec<Card>,
     on_repeat: Vec<UiTrack>,
     recent: Vec<UiTrack>,
+    /// the newest Liked Songs (for Flow's "my taste" and your own styles)
+    liked: Vec<UiTrack>,
 }
 
 #[derive(Default)]
@@ -83,6 +102,9 @@ struct Flow {
     /// every genre for the style picker (asked once)
     genres: Option<Vec<String>>,
     genres_asked: bool,
+    /// styles worked out from what you listen to (asked when Flow opens)
+    mine: kickgate_backend::genres::MyStyles,
+    mine_asked: bool,
     query: String,
     /// the choice changed: the next songs that arrive replace Up next
     replace: bool,
@@ -420,6 +442,9 @@ impl App {
             later(move |app| match res {
                 Ok(d) => {
                     app.liked.extend(d.liked_ids.iter().cloned());
+                    app.home.liked = d.liked;
+                    app.home.pool = d.pool;
+                    app.load_extra_mixes();
                     app.home.on_repeat = d.on_repeat;
                     app.home.recent = d.recent;
                     app.home.mixes = d.mixes.into_iter().map(|m| (m.artist_name, m.tracks)).collect();
@@ -440,6 +465,7 @@ impl App {
                     app.playlists = list;
                     app.ui.set_library_note("".into());
                     app.refresh_playlists();
+                    app.refresh_home();
                 }
                 Err(e) => app.ui.set_library_note(friendly(&e).into()),
             });
@@ -599,9 +625,66 @@ impl App {
     }
 
     fn play_mix(&mut self, i: usize) {
-        if let Some((name, songs)) = self.home.mixes.get(i).cloned() {
-            self.play_list(songs, 0, &format!("{name} Mix"), false);
+        let Some(card) = self.home.cards.get(i).cloned() else { return };
+        if card.discover {
+            // Discover = Flow in the Discover mood: new artists close to what you like
+            self.flow.mood = "discover".into();
+            self.set_flow_style("taste", "");
+            if self.flow.active {
+                self.flow_refill();
+            } else {
+                self.flow_fetch(true);
+            }
+            self.refresh_flow_texts();
+            return;
         }
+        let name = if card.label == "MIX" { format!("{} Mix", card.title) } else { card.title.clone() };
+        self.play_list(card.tracks, 0, &name, false);
+    }
+
+    /// Style mixes and new songs, made after Home has loaded (they need its songs).
+    fn load_extra_mixes(&mut self) {
+        let ctx = self.ctx.clone();
+        let pool = self.home.pool.clone();
+        self.ctx.spawn(async move {
+            use kickgate_backend::made_for_you::{new_releases, style_mixes};
+            let (fresh, styles) = futures_util::future::join(new_releases(&ctx), style_mixes(&ctx, &pool)).await;
+            let extra: Vec<_> = fresh.into_iter().chain(styles).collect();
+            later(move |app| {
+                app.home.extra = extra;
+                app.refresh_home();
+            });
+        });
+    }
+
+    /// The "Made for you" tiles: Discover, new songs, your styles, then the artist mixes.
+    fn build_cards(&self) -> Vec<Card> {
+        let mut cards = Vec::new();
+        let pool: Vec<&UiTrack> = self.home.pool.iter().chain(&self.home.on_repeat).chain(&self.home.liked).collect();
+        if !pool.is_empty() {
+            // four covers from different artists, a new pick every day
+            let day = seed() / 86_400_000_000_000;
+            let mut picks: Vec<&UiTrack> = pool.clone();
+            picks.sort_by_key(|t| t.id.bytes().fold(day, |x, c| x.wrapping_mul(31).wrapping_add(c as u64)));
+            let mut seen = HashSet::new();
+            let four: Vec<UiTrack> = picks.into_iter().filter(|t| t.artists.first().is_some_and(|a| seen.insert(a.id.clone()))).take(4).cloned().collect();
+            cards.push(Card { title: "Discover".into(), subtitle: "New artists close to what you like".into(), label: "FLOW", tracks: four, discover: true });
+        }
+        for m in &self.home.extra {
+            let label = if m.title == "New for you" { "NEW" } else { "MIX" };
+            cards.push(Card { title: m.title.clone(), subtitle: m.subtitle.clone(), label, tracks: m.tracks.clone(), discover: false });
+        }
+        for (name, songs) in &self.home.mixes {
+            let mut uniq: Vec<String> = Vec::new();
+            for n in songs.iter().flat_map(|t| t.artists.first()).map(|a| a.name.clone()).filter(|n| n != name) {
+                if !uniq.contains(&n) {
+                    uniq.push(n);
+                }
+            }
+            cards.push(Card { title: name.clone(), subtitle: uniq.into_iter().take(3).collect::<Vec<_>>().join(", "), label: "MIX", tracks: songs.clone(), discover: false });
+        }
+        cards.truncate(8);
+        cards
     }
 
     fn open_playlist(&mut self, id: String) {
@@ -730,7 +813,7 @@ impl App {
         let m = self.songs(&list);
         self.ui.set_search_songs(m);
         let rows: Vec<PlaylistItem> = self.search_playlists.clone().iter().map(|p| self.playlist_item(p)).collect();
-        self.ui.set_search_playlists(ModelRc::new(VecModel::from(rows)));
+        self.ui.set_search_playlists(tile_rows(rows, 5));
         self.fetch_covers();
     }
 
@@ -850,7 +933,9 @@ impl App {
         let (mood, style) = (self.flow.mood.clone(), self.flow.style());
         let mut exclude: Vec<String> = self.queue.history.iter().chain(self.queue.current.iter()).chain(self.queue.upcoming.iter()).map(|t| t.id.clone()).collect();
         exclude.truncate(400);
-        let liked: Vec<serde_json::Value> = Vec::new();
+        // your Liked Songs (the full list if it was opened, else the newest from Home)
+        let liked: &Vec<UiTrack> = self.playlist_cache.get("liked").filter(|l| l.len() > self.home.liked.len()).unwrap_or(&self.home.liked);
+        let liked: Vec<&UiTrack> = liked.iter().take(500).collect();
         let req = json!({
             "mood": mood,
             "style": if style == "taste" || style == "random" { serde_json::Value::Null } else { json!(style) },
@@ -1069,14 +1154,12 @@ impl App {
         self.ui.set_on_repeat(m);
         let m = self.songs(&recent);
         self.ui.set_recent(m);
-        let mixes: Vec<MixCard> = self
-            .home
-            .mixes
-            .clone()
+        self.home.cards = self.build_cards();
+        let cards = self.home.cards.clone();
+        let mixes: Vec<MixCard> = cards
             .iter()
-            .take(4)
-            .map(|(name, songs)| {
-                let four: Vec<&UiTrack> = songs.iter().take(4).collect();
+            .map(|c| {
+                let four: Vec<&UiTrack> = c.tracks.iter().take(4).collect();
                 let mut covers = Vec::new();
                 for t in &four {
                     if let Some(img) = t.cover_url.as_deref().and_then(|u| self.covers.get_medium(u)) {
@@ -1087,24 +1170,23 @@ impl App {
                 if covers.len() < four.len() {
                     covers.clear();
                 }
-                let others: Vec<String> = songs.iter().flat_map(|t| t.artists.first()).map(|a| a.name.clone()).filter(|n| n != name).collect::<Vec<_>>();
-                let mut uniq = Vec::new();
-                for n in others {
-                    if !uniq.contains(&n) {
-                        uniq.push(n);
-                    }
-                }
                 MixCard {
-                    id: name.clone().into(),
-                    title: name.clone().into(),
-                    subtitle: uniq.into_iter().take(3).collect::<Vec<_>>().join(", ").into(),
+                    id: c.title.clone().into(),
+                    title: c.title.clone().into(),
+                    subtitle: c.subtitle.clone().into(),
+                    label: c.label.into(),
                     covers: ModelRc::new(VecModel::from(covers)),
                     tints: ModelRc::new(VecModel::from(four.iter().map(|t| model::tint(&t.album)).collect::<Vec<_>>())),
                     initials: ModelRc::new(VecModel::from(four.iter().map(|t| model::initial(&t.name)).collect::<Vec<SharedString>>())),
                 }
             })
             .collect();
-        self.ui.set_mixes(ModelRc::new(VecModel::from(mixes)));
+        let rows: Vec<MixRow> = mixes.chunks(4).map(|c| MixRow { items: ModelRc::new(VecModel::from(c.to_vec())) }).collect();
+        self.ui.set_mixes(ModelRc::new(VecModel::from(rows)));
+        // your own playlists (Liked Songs first), as tiles: the first 12
+        let mine: Vec<Playlist> = self.playlists.iter().take(12).cloned().collect();
+        let rows: Vec<PlaylistItem> = mine.iter().map(|p| self.playlist_item(p)).collect();
+        self.ui.set_home_playlists(tile_rows(rows, 6));
         self.fetch_covers();
     }
 
@@ -1231,7 +1313,7 @@ impl App {
 
     /// Used by the demo data.
     pub fn set_demo(&mut self, home: (Vec<(String, Vec<UiTrack>)>, Vec<UiTrack>, Vec<UiTrack>), playlists: Vec<Playlist>, queue: Vec<UiTrack>) {
-        self.home = Home { mixes: home.0, on_repeat: home.1, recent: home.2 };
+        self.home = Home { mixes: home.0, on_repeat: home.1, recent: home.2, ..Default::default() };
         self.playlists = playlists;
         self.queue.play_list(queue, 0, "Flow · your taste", 1);
         self.queue.position_ms = 2000;
@@ -1248,6 +1330,12 @@ impl App {
 /// Starts a song on Kickgate's player through the Web API. Right after the
 /// player starts, Spotify may not know it yet ("404 device not found"): make it
 /// the active device first and retry a few times.
+/// Playlist tiles cut into rows of `per`.
+fn tile_rows(items: Vec<PlaylistItem>, per: usize) -> ModelRc<PlaylistRow> {
+    let rows: Vec<PlaylistRow> = items.chunks(per).map(|c| PlaylistRow { items: ModelRc::new(VecModel::from(c.to_vec())) }).collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
 async fn play_on_device(ctx: &Ctx, device: &str, uri: &str, position_ms: u32, mut transferred: bool) -> Result<(), String> {
     let api = Api::new(ctx).await?;
     for attempt in 0..6u64 {

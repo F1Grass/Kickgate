@@ -41,6 +41,8 @@ export component FlowPage inherits Rectangle {
     in property <string> mode;
     in property <string> genre;
     in-out property <string> query;
+    in property <[Choice]> mine;
+    in property <[Choice]> close;
     in property <[Choice]> popular;
     in property <[Choice]> niche;
     in property <[Choice]> found;
@@ -79,6 +81,7 @@ export component FlowPage inherits Rectangle {
                     width: reroll-row.preferred-width + 16px;
                     border-radius: Theme.radius;
                     background: reroll-touch.has-hover ? Theme.surface-2 : transparent;
+                    animate background { duration: Theme.quick; }
                     reroll-row := HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 8px;
@@ -127,6 +130,10 @@ export component FlowPage inherits Rectangle {
                     edited(q) => { root.search(q); }
                     accepted(q) => { root.search(q); }
                 }
+                if query == "" && mine.length > 0: Text { text: "YOUR STYLES"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+                if query == "" && mine.length > 0: ChipGrid { list: mine; chosen: genre; w: root.inner-w; picked(id) => { pick-genre(id); } }
+                if query == "" && close.length > 0: Text { text: "CLOSE TO YOURS"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
+                if query == "" && close.length > 0: ChipGrid { list: close; chosen: genre; w: root.inner-w; picked(id) => { pick-genre(id); } }
                 if query == "": Text { text: "POPULAR"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }
                 if query == "": ChipGrid { list: popular; chosen: genre; w: root.inner-w; picked(id) => { pick-genre(id); } }
                 if query == "": Text { text: "NICHE AND DEEP CUTS"; color: Theme.text-3; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; }

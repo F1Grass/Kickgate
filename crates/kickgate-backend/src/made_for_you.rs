@@ -1,0 +1,241 @@
+//! Kickgate's own "Made for you" mixes, besides the artist mixes on Home
+//! (home_load.rs): one mix for each of your styles, and new songs from the
+//! artists you listen to. Everything comes from this person's own listening.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use tokio::sync::Mutex;
+
+use crate::spotify::{Api, SpAlbum, SpImage, SpTrack, UiTrack};
+use crate::{genres, storage, Ctx};
+
+/// One extra tile on Home.
+#[derive(Clone)]
+pub struct ExtraMix {
+    pub title: String,
+    pub subtitle: String,
+    pub tracks: Vec<UiTrack>,
+}
+
+fn daily(id: &str, day: u64) -> u64 {
+    let mut x = day ^ 0x9E37_79B9;
+    for c in id.bytes() {
+        x = x.wrapping_mul(31).wrapping_add(c as u64);
+    }
+    x
+}
+
+fn title_case(s: &str) -> String {
+    s.split(' ')
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().chain(c).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A mix for each of your top styles, made from songs you already know (Liked
+/// Songs, most played), a new order every day. A style needs at least 8 songs,
+/// and a mix that is mostly the same songs as another one is left out.
+pub async fn style_mixes(app: &Ctx, pool: &[UiTrack]) -> Vec<ExtraMix> {
+    let styles = genres::my_styles(app.clone(), pool.to_vec(), 0).await.mine;
+    let ids: Vec<String> = pool.iter().flat_map(|t| t.artists.iter().take(2).map(|a| a.id.clone())).collect();
+    let known = genres::artist_genres(app, &ids).await;
+    let day = storage::now() / 86_400;
+    let mut out: Vec<ExtraMix> = Vec::new();
+    let mut used: Vec<HashSet<String>> = Vec::new();
+    for style in styles.iter().take(6) {
+        let mut songs: Vec<&UiTrack> = pool
+            .iter()
+            .filter(|t| t.artists.iter().take(2).any(|a| known.get(&a.id).is_some_and(|g| g.iter().any(|x| x == style))))
+            .collect();
+        if songs.len() < 8 {
+            continue;
+        }
+        songs.sort_by_key(|t| daily(&t.id, day));
+        let songs: Vec<UiTrack> = songs.into_iter().take(30).cloned().collect();
+        let set: HashSet<String> = songs.iter().map(|t| t.id.clone()).collect();
+        if used.iter().any(|u| u.intersection(&set).count() * 10 > set.len() * 7) {
+            continue;
+        }
+        let mut names: Vec<String> = Vec::new();
+        for t in &songs {
+            if let Some(a) = t.artists.first() {
+                if !names.contains(&a.name) {
+                    names.push(a.name.clone());
+                }
+            }
+        }
+        used.push(set);
+        out.push(ExtraMix { title: title_case(style), subtitle: names.into_iter().take(3).collect::<Vec<_>>().join(", "), tracks: songs });
+        if out.len() == 3 {
+            break;
+        }
+    }
+    out
+}
+
+/// New songs (last 8 weeks) from your top artists, newest first. Asked at most
+/// every 6 hours: about a dozen small Spotify requests.
+pub async fn new_releases(app: &Ctx) -> Option<ExtraMix> {
+    static CACHE: OnceLock<Mutex<Option<(Instant, Option<ExtraMix>)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let mut saved = cache.lock().await;
+    if let Some((at, mix)) = saved.as_ref() {
+        if at.elapsed() < Duration::from_secs(6 * 3600) {
+            return mix.clone();
+        }
+    }
+    let mix = fetch_new_releases(app).await;
+    *saved = Some((Instant::now(), mix.clone()));
+    mix
+}
+
+#[derive(Deserialize)]
+struct AlbumRef {
+    id: String,
+    #[serde(default)]
+    release_date: String,
+}
+
+#[derive(Deserialize)]
+struct FullAlbum {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    images: Vec<SpImage>,
+    #[serde(default)]
+    release_date: String,
+    #[serde(default)]
+    album_type: String,
+    tracks: Option<TrackPage>,
+}
+
+#[derive(Deserialize)]
+struct TrackPage {
+    #[serde(default)]
+    items: Vec<serde_json::Value>,
+}
+
+async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
+    #[derive(Deserialize)]
+    struct Page {
+        #[serde(default)]
+        items: Vec<Option<AlbumRef>>,
+    }
+    #[derive(Deserialize)]
+    struct Albums {
+        #[serde(default)]
+        albums: Vec<Option<FullAlbum>>,
+    }
+    let api = Api::new(app).await.ok()?;
+    let top = crate::flow_build::top_artists(app).await;
+    if top.is_empty() {
+        return None;
+    }
+    let top_ids: HashSet<&str> = top.iter().map(|(id, _)| id.as_str()).collect();
+    // "YYYY-MM-DD" of 8 weeks ago; Spotify sometimes gives only "YYYY" or "YYYY-MM"
+    let since = date_days_ago(56);
+    let mut fresh: Vec<(String, String)> = Vec::new();
+    for (id, _) in top.iter().take(12) {
+        if !crate::sp_limit::background_ok() {
+            break;
+        }
+        let path = format!("/artists/{id}/albums?include_groups=album,single&limit=5");
+        match api.get::<Page>(&path).await {
+            Ok(p) => {
+                for a in p.items.into_iter().flatten() {
+                    if a.release_date.len() == 10 && a.release_date >= since && !fresh.iter().any(|(x, _)| x == &a.id) {
+                        fresh.push((a.id, a.release_date));
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("[made for you] new releases: {e}");
+                break;
+            }
+        }
+    }
+    if fresh.is_empty() {
+        return None;
+    }
+    fresh.sort_by(|a, b| b.1.cmp(&a.1));
+    fresh.truncate(20);
+    let ids: Vec<&str> = fresh.iter().map(|(id, _)| id.as_str()).collect();
+    let albums = api.get::<Albums>(&format!("/albums?ids={}", ids.join(","))).await.ok()?;
+    let mut tracks: Vec<UiTrack> = Vec::new();
+    let mut seen: HashMap<String, ()> = HashMap::new();
+    let mut albums: Vec<FullAlbum> = albums.albums.into_iter().flatten().collect();
+    albums.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+    for al in albums {
+        let take = if al.album_type == "album" { 2 } else { 3 };
+        let items = al.tracks.map(|t| t.items).unwrap_or_default();
+        let mut n = 0;
+        for v in items {
+            let Ok(mut t) = serde_json::from_value::<SpTrack>(v) else { continue };
+            // only songs your artists are really on
+            if !t.artists.iter().any(|a| top_ids.contains(a.id.as_str())) || t.uri.is_empty() {
+                continue;
+            }
+            let key = format!("{}|{}", t.name.to_lowercase(), t.artists.first().map(|a| a.id.as_str()).unwrap_or(""));
+            if seen.insert(key, ()).is_some() {
+                continue;
+            }
+            t.album = Some(SpAlbum { name: al.name.clone(), images: al.images.clone() });
+            tracks.push(t.ui());
+            n += 1;
+            if n == take {
+                break;
+            }
+        }
+        if tracks.len() >= 30 {
+            break;
+        }
+    }
+    if tracks.len() < 3 {
+        return None;
+    }
+    let mut names: Vec<String> = Vec::new();
+    for t in &tracks {
+        if let Some(a) = t.artists.first() {
+            if !names.contains(&a.name) {
+                names.push(a.name.clone());
+            }
+        }
+    }
+    Some(ExtraMix { title: "New for you".into(), subtitle: names.into_iter().take(3).collect::<Vec<_>>().join(", "), tracks })
+}
+
+/// The date `days` ago as "YYYY-MM-DD" (UTC).
+fn date_days_ago(days: u64) -> String {
+    let d = (storage::now() / 86_400).saturating_sub(days) as i64;
+    // civil-from-days (Howard Hinnant)
+    let z = d + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{day:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dates() {
+        assert_eq!(date_days_ago(0).len(), 10);
+        assert_eq!(title_case("electro house"), "Electro House");
+    }
+}

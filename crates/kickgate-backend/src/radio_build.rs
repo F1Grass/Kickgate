@@ -116,9 +116,26 @@ pub(crate) struct Searcher {
     pub(crate) client: reqwest::Client,
     pub(crate) token: Option<String>,
     pub(crate) used: usize,
+    /// searches that never got an answer; after two we stop trying for this build,
+    /// so a bad connection costs seconds instead of minutes
+    pub(crate) failed: usize,
 }
 
 impl Searcher {
+    pub(crate) fn new(token: Option<String>) -> Self {
+        static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(5))
+                    .timeout(Duration::from_secs(8))
+                    .build()
+                    .unwrap_or_default()
+            })
+            .clone();
+        Searcher { client, token, used: 0, failed: 0 }
+    }
+
     pub(crate) async fn search(&mut self, q: &str) -> Vec<SpTrack> {
         let q: String = q.chars().take(240).collect(); // Spotify refuses queries over 250 characters
         {
@@ -131,7 +148,7 @@ impl Searcher {
             return vec![];
         }
         let Some(token) = self.token.as_deref() else { return vec![] };
-        if self.used >= MAX_SEARCHES_PER_RADIO {
+        if self.used >= MAX_SEARCHES_PER_RADIO || self.failed >= 2 {
             return vec![];
         }
         self.used += 1;
@@ -142,7 +159,8 @@ impl Searcher {
         }
         #[derive(Deserialize)]
         struct Items {
-            items: Vec<Option<SpTrack>>,
+            #[serde(default)]
+            items: Vec<serde_json::Value>,
         }
         let res = self
             .client
@@ -154,7 +172,8 @@ impl Searcher {
         let res = match res {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("[radio] Spotify search failed: {e}");
+                self.failed += 1;
+                eprintln!("[radio] Spotify search failed: {}", crate::why(&e));
                 return vec![];
             }
         };
@@ -162,11 +181,21 @@ impl Searcher {
             sp_limit::hit(sp_limit::retry_after(res.headers()));
             return vec![];
         }
+        let status = res.status();
+        if !status.is_success() {
+            // a hiccup on Spotify's side (5xx, empty body): skip this search, don't remember it
+            eprintln!("[radio] Spotify search said {status}");
+            return vec![];
+        }
         let found: Vec<SpTrack> = match res.json::<Resp>().await {
-            Ok(r) => r.tracks.map(|t| t.items.into_iter().flatten().filter(|t| !t.is_local && !t.uri.is_empty()).collect()).unwrap_or_default(),
+            // one odd song (a missing field) must not throw away the other nine
+            Ok(r) => r
+                .tracks
+                .map(|t| t.items.into_iter().filter_map(|v| serde_json::from_value::<SpTrack>(v).ok()).filter(|t| !t.is_local && !t.uri.is_empty()).collect())
+                .unwrap_or_default(),
             Err(e) => {
                 eprintln!("[radio] Spotify search answer: {e}");
-                vec![]
+                return vec![];
             }
         };
         search_state().lock().unwrap().cache.insert(q, found.clone());
@@ -348,6 +377,10 @@ pub async fn radio_build(
         if seed.uri.is_empty() {
             return vec![];
         }
+        // needs the librespot player session; the Web Playback SDK window has none, so skip quietly
+        if !player::has_engine(player_state).await {
+            return vec![];
+        }
         player::spotify_radio(seed.uri.clone(), Some(40), player_state).await.unwrap_or_else(|e| {
             eprintln!("[radio] Spotify radio: {e}");
             vec![]
@@ -378,9 +411,8 @@ pub async fn radio_build(
         }
     }
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
     let token = player::web_access_token(&app).await.ok();
-    let mut searcher = Searcher { client, token, used: 0 };
+    let mut searcher = Searcher::new(token);
 
     let mut matches = load_matches(&app);
     let mut lb_found = 0;

@@ -71,6 +71,7 @@ export component FullView inherits Rectangle {
                     height: 56px;
                     border-radius: 28px;
                     background: t.has-hover ? #ffffff : Theme.text;
+                    animate background { duration: Theme.quick; }
                     accessible-role: button;
                     accessible-label: now.playing ? "Pause" : "Play";
                     Icon { name: now.playing ? "pause" : "play"; width: 22px; height: 22px; colorize: Theme.bg; }
