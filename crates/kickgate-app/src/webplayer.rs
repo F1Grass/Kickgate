@@ -20,6 +20,8 @@ pub enum Event {
     State { uri: String, paused: bool, position: u32 },
     Error { kind: String, message: String },
     Log { level: String, message: String },
+    /// world radio: "playing", "buffering" or "error"
+    Stream { status: String },
 }
 
 #[cfg(windows)]
@@ -39,7 +41,7 @@ mod imp {
     const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IsolateOrigins,site-per-process \
         --autoplay-policy=no-user-gesture-required \
         --disable-gpu --disable-gpu-compositing \
-        --renderer-process-limit=1 --disable-extensions";
+        --disable-site-isolation-trials --renderer-process-limit=1 --disable-extensions";
 
     const PAGE: &str = include_str!("webplayer.html");
 

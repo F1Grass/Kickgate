@@ -40,57 +40,57 @@ use crate::{listenbrainz, style_lookup};
 #[derive(Deserialize)]
 pub struct UiPlaylist {
     #[serde(default)]
-    tracks: Vec<UiTrack>,
+    pub tracks: Vec<UiTrack>,
 }
 
 /// A song the radio picked, ready for the page.
 #[derive(Serialize, Clone)]
 pub struct Pick {
-    id: String,
-    uri: String,
-    name: String,
-    artists: Vec<Artist>,
-    album: String,
-    duration_ms: u32,
-    cover_url: Option<String>,
+    pub id: String,
+    pub uri: String,
+    pub name: String,
+    pub artists: Vec<Artist>,
+    pub album: String,
+    pub duration_ms: u32,
+    pub cover_url: Option<String>,
     /// why it was picked (Kickgate learns which reasons work for you)
-    signals: Signals,
+    pub signals: Signals,
     /// "Why this?" in plain words (kickgate-core/src/why.rs)
-    why: Vec<String>,
+    pub why: Vec<String>,
 }
 
 #[derive(Serialize)]
 pub struct RadioResult {
-    songs: Vec<Pick>,
+    pub songs: Vec<Pick>,
     /// where the songs came from, for the "Picked by Kickgate from ..." line
-    sources: Vec<&'static str>,
+    pub sources: Vec<&'static str>,
     /// ListenBrainz needs the user's token
-    need_token: bool,
+    pub need_token: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RadioRequest {
-    seed: UiTrack,
+    pub seed: UiTrack,
     /// the song the radio first started from; top-ups keep its style so the
     /// radio doesn't drift one step at a time
     #[serde(default)]
-    anchor: Option<UiTrack>,
+    pub anchor: Option<UiTrack>,
     #[serde(default)]
-    playlists: Vec<UiPlaylist>,
+    pub playlists: Vec<UiPlaylist>,
     #[serde(default)]
-    liked: Vec<UiTrack>,
+    pub liked: Vec<UiTrack>,
     #[serde(default)]
-    top_artists: Vec<String>,
+    pub top_artists: Vec<String>,
     #[serde(default)]
-    exclude: Vec<String>,
+    pub exclude: Vec<String>,
     #[serde(default)]
-    allowlist: Vec<String>,
+    pub allowlist: Vec<String>,
     /// the artist the radio/mix is built around (for "Not for this mix")
     #[serde(default)]
-    seed_artist: Option<String>,
+    pub seed_artist: Option<String>,
     #[serde(default = "default_limit")]
-    limit: usize,
+    pub limit: usize,
 }
 fn default_limit() -> usize {
     20
@@ -116,9 +116,56 @@ pub(crate) struct Searcher {
     pub(crate) client: reqwest::Client,
     pub(crate) token: Option<String>,
     pub(crate) used: usize,
+    /// searches that never got an answer; after two we stop trying for this build,
+    /// so a bad connection costs seconds instead of minutes
+    pub(crate) failed: usize,
+    /// asked for by a click (Flow, a radio you start): only Spotify's own "slow down"
+    /// stops it, not Kickgate's budget for background requests
+    pub(crate) foreground: bool,
+}
+
+/// Says once every 30 s why searches are being skipped (they used to stop silently).
+fn note_skip(why: &str) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.map_or(true, |t| t.elapsed() > Duration::from_secs(30)) {
+        *last = Some(std::time::Instant::now());
+        eprintln!("[radio] Spotify searches skipped for now: {why}");
+    }
 }
 
 impl Searcher {
+    /// The same searcher for something the person clicked (see `foreground`).
+    pub(crate) fn clicked(mut self) -> Self {
+        self.foreground = true;
+        self
+    }
+
+    /// Another searcher on the same connection, with its own counters.
+    pub(crate) fn clone_fresh(&self) -> Searcher {
+        Searcher { client: self.client.clone(), token: self.token.clone(), used: 0, failed: 0, foreground: self.foreground }
+    }
+
+    /// `search` that owns its searcher, so two can run at the same time.
+    pub(crate) async fn search_owned(mut self, q: String) -> Vec<SpTrack> {
+        self.search(&q).await
+    }
+
+    pub(crate) fn new(token: Option<String>) -> Self {
+        static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+        let client = CLIENT
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(4))
+                    .timeout(Duration::from_secs(5))
+                    .pool_idle_timeout(Duration::from_secs(20))
+                    .build()
+                    .unwrap_or_default()
+            })
+            .clone();
+        Searcher { client, token, used: 0, failed: 0, foreground: false }
+    }
+
     pub(crate) async fn search(&mut self, q: &str) -> Vec<SpTrack> {
         let q: String = q.chars().take(240).collect(); // Spotify refuses queries over 250 characters
         {
@@ -127,11 +174,13 @@ impl Searcher {
                 return hit.clone();
             }
         }
-        if !sp_limit::background_ok() {
+        let allowed = if self.foreground { sp_limit::wait_left().is_none() } else { sp_limit::background_ok() };
+        if !allowed {
+            note_skip(if self.foreground { "Spotify asked to slow down" } else { "background budget used up" });
             return vec![];
         }
         let Some(token) = self.token.as_deref() else { return vec![] };
-        if self.used >= MAX_SEARCHES_PER_RADIO {
+        if self.used >= MAX_SEARCHES_PER_RADIO || self.failed >= 2 {
             return vec![];
         }
         self.used += 1;
@@ -142,19 +191,28 @@ impl Searcher {
         }
         #[derive(Deserialize)]
         struct Items {
-            items: Vec<Option<SpTrack>>,
+            #[serde(default)]
+            items: Vec<serde_json::Value>,
         }
-        let res = self
-            .client
-            .get("https://api.spotify.com/v1/search")
-            .query(&[("type", "track"), ("limit", "10"), ("market", "from_token"), ("q", q.as_str())])
-            .bearer_auth(token)
-            .send()
-            .await;
+        let send = || {
+            self.client
+                .get("https://api.spotify.com/v1/search")
+                .query(&[("type", "track"), ("limit", "10"), ("market", "from_token"), ("q", q.as_str())])
+                .bearer_auth(token)
+                .send()
+        };
+        let res = match send().await {
+            Ok(r) => Ok(r),
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                send().await
+            }
+        };
         let res = match res {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("[radio] Spotify search failed: {e}");
+                self.failed += 1;
+                eprintln!("[radio] Spotify search failed: {}", crate::why(&e));
                 return vec![];
             }
         };
@@ -162,11 +220,21 @@ impl Searcher {
             sp_limit::hit(sp_limit::retry_after(res.headers()));
             return vec![];
         }
+        let status = res.status();
+        if !status.is_success() {
+            // a hiccup on Spotify's side (5xx, empty body): skip this search, don't remember it
+            eprintln!("[radio] Spotify search said {status}");
+            return vec![];
+        }
         let found: Vec<SpTrack> = match res.json::<Resp>().await {
-            Ok(r) => r.tracks.map(|t| t.items.into_iter().flatten().filter(|t| !t.is_local && !t.uri.is_empty()).collect()).unwrap_or_default(),
+            // one odd song (a missing field) must not throw away the other nine
+            Ok(r) => r
+                .tracks
+                .map(|t| t.items.into_iter().filter_map(|v| serde_json::from_value::<SpTrack>(v).ok()).filter(|t| !t.is_local && !t.uri.is_empty()).collect())
+                .unwrap_or_default(),
             Err(e) => {
                 eprintln!("[radio] Spotify search answer: {e}");
-                vec![]
+                return vec![];
             }
         };
         search_state().lock().unwrap().cache.insert(q, found.clone());
@@ -256,8 +324,12 @@ pub(crate) fn save_matches(app: &Ctx, m: &mut Matches) {
     }
 }
 
+pub(crate) fn match_key(song: &listenbrainz::LbSong) -> String {
+    format!("{}|{}", norm(&song.artist), norm(&song.title))
+}
+
 pub(crate) async fn find_on_spotify(s: &mut Searcher, matches: &mut Matches, song: &listenbrainz::LbSong) -> Option<SpTrackLite> {
-    let key = format!("{}|{}", norm(&song.artist), norm(&song.title));
+    let key = match_key(song);
     if let Some(hit) = matches.get(&key) {
         return hit.clone();
     }
@@ -348,6 +420,10 @@ pub async fn radio_build(
         if seed.uri.is_empty() {
             return vec![];
         }
+        // needs the librespot player session; the Web Playback SDK window has none, so skip quietly
+        if !player::has_engine(player_state).await {
+            return vec![];
+        }
         player::spotify_radio(seed.uri.clone(), Some(40), player_state).await.unwrap_or_else(|e| {
             eprintln!("[radio] Spotify radio: {e}");
             vec![]
@@ -378,9 +454,8 @@ pub async fn radio_build(
         }
     }
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
     let token = player::web_access_token(&app).await.ok();
-    let mut searcher = Searcher { client, token, used: 0 };
+    let mut searcher = Searcher::new(token);
 
     let mut matches = load_matches(&app);
     let mut lb_found = 0;

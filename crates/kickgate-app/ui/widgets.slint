@@ -1,5 +1,6 @@
 // Small building blocks used on every screen.
 
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Choice } from "types.slint";
 
@@ -34,6 +35,13 @@ export component Icon inherits Image {
         : name == "chart" ? @image-url("icons/chart.svg")
         : name == "disc" ? @image-url("icons/disc.svg")
         : name == "blend" ? @image-url("icons/blend.svg")
+        : name == "star" ? @image-url("icons/star.svg")
+        : name == "starFill" ? @image-url("icons/starFill.svg")
+        : name == "radio" ? @image-url("icons/radio.svg")
+        : name == "dice" ? @image-url("icons/dice.svg")
+        : name == "flag" ? @image-url("icons/flag.svg")
+        : name == "eyeOff" ? @image-url("icons/eyeOff.svg")
+        : name == "ban" ? @image-url("icons/ban.svg")
         : @image-url("icons/disc.svg");
 }
 
@@ -50,6 +58,7 @@ export component IconButton inherits Rectangle {
     height: size;
     border-radius: Theme.radius;
     background: touch.has-hover && enabled ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: label;
     Icon {
@@ -72,6 +81,7 @@ export component PrimaryButton inherits Rectangle {
     height: 36px;
     border-radius: Theme.radius;
     background: touch.pressed ? Theme.accent.darker(0.15) : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+    animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: text;
     HorizontalLayout {
@@ -107,7 +117,9 @@ export component GhostButton inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
     background: touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
@@ -181,6 +193,7 @@ export component Dropdown inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
     background: Theme.surface;
     accessible-role: combobox;
     accessible-label: label;
@@ -207,6 +220,7 @@ export component Dropdown inherits Rectangle {
         x: 0;
         y: root.height + 4px;
         width: max(root.width, 200px);
+        height: min(root.choices.length * 32px, 384px) + 8px;
         Rectangle {
             background: Theme.surface-2;
             border-radius: Theme.radius-lg;
@@ -214,12 +228,17 @@ export component Dropdown inherits Rectangle {
             border-color: Theme.line-strong;
             drop-shadow-blur: 18px;
             drop-shadow-color: #00000088;
-            VerticalLayout {
-                padding: 4px;
+            // long lists (countries) scroll; short ones are shown whole
+            ListView {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: min(root.choices.length * 32px, 384px);
                 for c in choices: Rectangle {
                     height: 32px;
                     border-radius: Theme.radius;
                     background: row.has-hover ? Theme.surface-3 : transparent;
+                    animate background { duration: Theme.quick; }
                     HorizontalLayout {
                         padding-left: 10px;
                         padding-right: 10px;
@@ -229,12 +248,13 @@ export component Dropdown inherits Rectangle {
                             color: c.id == root.current-id ? Theme.accent : Theme.text;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
+                            overflow: elide;
                         }
                         if c.id == root.current-id: Icon { y: (parent.height - self.height) / 2; name: "check"; width: 14px; height: 14px; colorize: Theme.accent; }
                     }
                     row := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.picked(c.id); }
+                        clicked => { root.picked(c.id); popup.close(); }
                     }
                 }
             }
@@ -246,4 +266,156 @@ export component Dropdown inherits Rectangle {
 export component Divider inherits Rectangle {
     height: 1px;
     background: Theme.line;
+}
+
+// A text box with a search icon (the sidebar search, station names, styles).
+export component SearchField inherits Rectangle {
+    in property <string> placeholder: "Search";
+    in-out property <string> text;
+    callback accepted(string);
+    callback edited(string);
+    height: 36px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: field.has-focus ? Theme.accent : Theme.line;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Icon { y: (parent.height - self.height) / 2; name: "search"; width: 15px; height: 15px; colorize: Theme.text-3; }
+        field := TextInput {
+            text <=> root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            accepted => { root.accepted(self.text); }
+            edited => { root.edited(self.text); }
+            Text {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                visible: parent.text == "";
+                text: root.placeholder;
+                color: Theme.text-3;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// One choice of a row of choices (mood, style mode): the chosen one is filled.
+export component Segment inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in property <bool> on;
+    callback clicked;
+    height: 34px;
+    min-width: label.preferred-width + 28px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: on ? Theme.accent : touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
+    background: on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : Theme.surface;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: text;
+    accessible-description: tip;
+    accessible-checked: on;
+    label := Text { text: root.text; color: on ? Theme.text : Theme.text-2; font-weight: on ? 600 : 400; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A style name you can pick; a chosen one shows an x to remove it.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> removable;
+    callback clicked;
+    height: 30px;
+    border-radius: 15px;
+    border-width: 1px;
+    border-color: on ? Theme.accent : touch.has-hover ? Theme.line-strong : Theme.line;
+    animate border-color { duration: Theme.quick; }
+    background: on ? Theme.accent-soft : touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: removable ? "Remove " + text : text;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: removable ? 6px : 12px;
+        spacing: 6px;
+        alignment: center;
+        Text { text: root.text; color: on ? Theme.text : Theme.text-2; vertical-alignment: center; overflow: elide; }
+        if removable: Icon { y: (parent.height - self.height) / 2; name: "x"; width: 14px; height: 14px; colorize: touch.has-hover ? Theme.text : Theme.text-2; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// On/off switch.
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: on ? Theme.accent : Theme.surface-3;
+    accessible-role: switch;
+    accessible-label: label;
+    accessible-checked: on;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: on ? Theme.accent-ink : Theme.text-2;
+        animate x { duration: Theme.quick; easing: Theme.ease; }
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!on); } }
+}
+
+// Visualizer: thin bars (levels 0..1), low notes on the left.
+// The visualizer, drawn like the web window's: thin rounded bars that grow up and
+// down from the middle, coloured bass -> treble (c1 -> c2 -> c3), each with a small
+// cap that jumps up with it and drifts down slowly.
+// `levels` holds the bands first, then a cap height for each band (see viz.rs).
+export component VizBars inherits Rectangle {
+    in property <[float]> levels;
+    in property <color> low: Theme.viz-1;
+    in property <color> high: Theme.viz-2;
+    in property <color> top: Theme.viz-3;
+    property <int> bands: levels.length / 2;
+    in property <length> gap: 2px;
+    property <int> count: max(16, floor(root.width / 7px));
+    property <length> bar-w: (root.width - root.gap * (root.count - 1)) / root.count;
+    for i in root.count: Rectangle {
+        // where this bar sits in the spectrum, between two bands
+        property <float> f: i / max(1, root.count - 1);
+        property <float> pos: f * (root.bands - 1);
+        property <int> b0: floor(pos);
+        property <int> b1: min(root.bands - 1, b0 + 1);
+        property <float> t: pos - b0;
+        property <float> v: Math.pow(max(0, root.levels[b0] * (1 - t) + root.levels[b1] * t), 0.85);
+        property <float> cap: root.levels[root.bands + b0] * (1 - t) + root.levels[root.bands + b1] * t;
+        property <color> tone: f < 0.5 ? root.low.mix(root.high, 1 - f * 2) : root.high.mix(root.top, 2 - f * 2);
+        x: i * (root.bar-w + root.gap);
+        width: root.bar-w;
+        Rectangle {
+            height: max(2px, root.height * 0.92 * v);
+            y: (parent.height - self.height) / 2;
+            border-radius: min(self.width, self.height) / 2;
+            background: tone;
+            opacity: 0.9;
+        }
+        Rectangle {
+            height: 1.5px;
+            y: (parent.height - max(2px, root.height * 0.92 * cap)) / 2 - 3px;
+            background: tone;
+            opacity: 0.8;
+        }
+    }
 }

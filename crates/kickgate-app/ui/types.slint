@@ -26,10 +26,16 @@ export struct PlaylistItem {
     initial: string,
 }
 
+// one row of playlist tiles (rows come ready-made, so hidden tiles never take up space)
+export struct PlaylistRow {
+    items: [PlaylistItem],
+}
+
 export struct MixCard {
     id: string,
     title: string,
     subtitle: string,
+    label: string,
     covers: [image],
     tints: [color],
     initials: [string],
@@ -57,4 +63,76 @@ export struct NowPlaying {
     playing: bool,
     position-ms: int,
     duration-ms: int,
+    // a world radio station instead of a song (no seek bar, a star instead of the heart)
+    live: bool,
+    // the cover's main colour (for the cover tint and the visualizer)
+    glow: color,
+}
+
+// A world radio station.
+export struct StationItem {
+    id: string,
+    name: string,
+    // country and styles
+    sub: string,
+    logo: image,
+    has-logo: bool,
+    tint: color,
+    initial: string,
+    fav: bool,
+    // this one is on (playing or paused)
+    on: bool,
+    playing: bool,
+}
+
+// One line of the song menu.
+export struct MenuItem {
+    id: string,
+    icon: string,
+    title: string,
+    note: string,
+}
+
+
+// One number on the Stats page.
+export struct StatTile {
+    label: string,
+    value: string,
+    unit: string,
+}
+
+// A row of a top list (Stats).
+export struct TopItem {
+    name: string,
+    sub: string,
+    cover: image,
+    has-cover: bool,
+    tint: color,
+    initial: string,
+}
+
+// One line of a Settings list (AI filter lists): a name, a note, a button.
+export struct SettingRow {
+    title: string,
+    desc: string,
+    // "AI" or "Maybe AI" (empty = none)
+    tag: string,
+    button: string,
+    // what the button does, e.g. "unhide-artist:<id>"
+    action: string,
+    // a second, quieter link ("evidence")
+    link: string,
+    link-action: string,
+}
+
+// A list of rows with a heading (Settings).
+export struct SettingGroup {
+    title: string,
+    empty: string,
+    rows: [SettingRow],
+}
+
+// one row of "Made for you" tiles
+export struct MixRow {
+    items: [MixCard],
 }

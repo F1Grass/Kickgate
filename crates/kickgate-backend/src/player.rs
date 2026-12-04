@@ -227,6 +227,11 @@ pub fn parse_track(input: &str) -> Option<SpotifyUri> {
         .map(|id| SpotifyUri::Track { id })
 }
 
+/// True when the librespot player is logged in (only then Spotify's own radio works).
+pub async fn has_engine(state: &PlayerState) -> bool {
+    state.0.lock().await.is_some()
+}
+
 async fn with_engine<T>(state: &PlayerState, f: impl FnOnce(&Engine) -> T) -> Result<T, String> {
     let guard = state.0.lock().await;
     guard

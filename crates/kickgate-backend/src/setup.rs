@@ -40,8 +40,8 @@ pub struct ClientIdCheck {
     /// The cleaned-up Client ID (spaces and labels removed).
     pub client_id: String,
     /// "ok", "unknown_client", "redirect_missing", "unreachable" or "bad_format".
-    result: &'static str,
-    message: String,
+    pub result: &'static str,
+    pub message: String,
 }
 
 /// Checks a pasted Client ID: first that it looks right, then asks Spotify whether

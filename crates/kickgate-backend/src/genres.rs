@@ -248,3 +248,94 @@ pub async fn song_genre(app: Ctx, artist_id: String, artist_name: String, isrc: 
     write_json(file, &*map);
     found
 }
+
+// ---------- your own styles (for the Flow style picker) ----------
+
+/// Styles worked out from what this person listens to, most played first, plus styles
+/// "close to yours" (same family, e.g. bass house next to electro house). Nothing is
+/// shared between people: it comes from their own top artists and Liked Songs.
+#[derive(Serialize, Default, Clone, Debug)]
+pub struct MyStyles {
+    pub mine: Vec<String>,
+    pub close: Vec<String>,
+}
+
+/// `lookups` = how many artists Kickgate doesn't know yet it may ask MusicBrainz about
+/// (about one a second); 0 answers at once from what is remembered on this computer.
+pub async fn my_styles(app: Ctx, liked: Vec<crate::spotify::UiTrack>, lookups: usize) -> MyStyles {
+    // who you listen to, with a weight: your top artists count most, then Liked Songs
+    let mut weight: HashMap<String, (String, f32)> = HashMap::new();
+    for (i, (id, name)) in crate::flow_build::top_artists(&app).await.into_iter().enumerate() {
+        let w = 6.0 - (i as f32 * 0.15).min(4.0);
+        weight.entry(id).or_insert((name, 0.0)).1 += w;
+    }
+    for t in &liked {
+        if let Some(a) = t.artists.first() {
+            weight.entry(a.id.clone()).or_insert((a.name.clone(), 0.0)).1 += 1.0;
+        }
+    }
+    let mut artists: Vec<(String, String, f32)> = weight.into_iter().map(|(id, (n, w))| (id, n, w)).collect();
+    artists.sort_by(|a, b| b.2.total_cmp(&a.2));
+    artists.truncate(60);
+
+    // ask about the most important artists Kickgate doesn't know yet (song_genre remembers them)
+    let file = data_file(&app, "genres-artists.json");
+    let unknown: Vec<(String, String)> = {
+        let mut cache = artist_cache().lock().await;
+        let map = cache.get_or_insert_with(|| std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default());
+        artists.iter().filter(|(id, ..)| !map.contains_key(id)).take(lookups).map(|(id, n, _)| (id.clone(), n.clone())).collect()
+    };
+    for (id, name) in unknown {
+        song_genre(app.clone(), id, name, None).await;
+    }
+
+    let all: Vec<String> = all_genres(&app).await;
+    let known: HashSet<&str> = all.iter().map(String::as_str).collect();
+    let mut score: HashMap<String, f32> = HashMap::new();
+    {
+        let mut cache = artist_cache().lock().await;
+        let map = cache.get_or_insert_with(HashMap::new);
+        for (id, _, w) in &artists {
+            let Some(k) = map.get(id) else { continue };
+            for (j, g) in k.genres.iter().enumerate() {
+                let g = g.trim().to_lowercase();
+                if known.contains(g.as_str()) {
+                    *score.entry(g).or_default() += w * if j == 0 { 1.0 } else { 0.6 };
+                }
+            }
+        }
+    }
+    let mut mine: Vec<(String, f32)> = score.into_iter().collect();
+    mine.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mine: Vec<String> = mine.into_iter().map(|(g, _)| g).take(12).collect();
+
+    // close to yours: same last word as one of your top styles ("electro house" -> "bass house")
+    let have: HashSet<&str> = mine.iter().map(String::as_str).collect();
+    let builtin = builtin_genres();
+    let mut close = Vec::new();
+    for g in mine.iter().take(4) {
+        let family = g.rsplit(' ').next().unwrap_or(g);
+        if family.len() < 3 {
+            continue;
+        }
+        let ends = format!(" {family}");
+        // Kickgate's own list first (in its order: the better known styles), then the rest A to Z
+        let mut family_of: Vec<&String> = all.iter().filter(|o| o.ends_with(&ends) && o.split(' ').count() <= 3 && !have.contains(o.as_str())).collect();
+        family_of.sort_by_key(|o| (builtin.iter().position(|b| b == o).unwrap_or(usize::MAX), (*o).clone()));
+        for other in family_of.into_iter().take(5) {
+            if !close.contains(other) {
+                close.push(other.clone());
+            }
+        }
+    }
+    close.truncate(12);
+    MyStyles { mine, close }
+}
+
+/// The remembered genres of these artists (by Spotify ID), for Home's style mixes.
+pub async fn artist_genres(app: &Ctx, ids: &[String]) -> HashMap<String, Vec<String>> {
+    let file = data_file(app, "genres-artists.json");
+    let mut cache = artist_cache().lock().await;
+    let map = cache.get_or_insert_with(|| std::fs::read_to_string(&file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default());
+    ids.iter().filter_map(|id| map.get(id).map(|k| (id.clone(), k.genres.iter().map(|g| g.trim().to_lowercase()).collect()))).collect()
+}

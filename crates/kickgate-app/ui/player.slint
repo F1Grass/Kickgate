@@ -2,7 +2,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Cover } from "widgets.slint";
+import { Icon, IconButton, Cover, VizBars } from "widgets.slint";
 import { NowPlaying, Song } from "types.slint";
 
 export global Fmt {
@@ -32,8 +32,11 @@ component SeekBar inherits Rectangle {
         Rectangle {
             x: 0;
             width: parent.width * root.shown;
+            // glide between the position updates (4 a second) instead of stepping
+            animate width { duration: drag.pressed ? 0ms : 250ms; easing: linear; }
             border-radius: 2px;
             background: drag.has-hover || drag.pressed ? Theme.accent : Theme.text;
+            animate background { duration: Theme.quick; }
         }
     }
     if drag.has-hover || drag.pressed: Rectangle {
@@ -124,9 +127,10 @@ export component PlayerBar inherits Rectangle {
             }
             if now.has-song: IconButton {
                 y: (parent.height - self.height) / 2;
-                icon: now.liked ? "heartFill" : "heart";
+                icon: now.live ? (now.liked ? "starFill" : "star") : now.liked ? "heartFill" : "heart";
                 active: now.liked;
-                label: now.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+                label: now.live ? (now.liked ? "Remove from your stations" : "Save to your stations")
+                    : now.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
                 clicked => { like(); }
             }
             if !now.has-song: Text { text: "Nothing playing"; color: Theme.text-3; vertical-alignment: center; }
@@ -140,22 +144,33 @@ export component PlayerBar inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 spacing: 14px;
-                IconButton { y: (parent.height - self.height) / 2; icon: "shuffle"; label: "Shuffle"; active: shuffle; clicked => { set-shuffle(!shuffle); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: "prev"; label: "Previous"; enabled: now.has-song; clicked => { prev(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: now.live ? "x" : "shuffle"; label: now.live ? "Stop the radio" : "Shuffle"; active: shuffle && !now.live; clicked => { set-shuffle(!shuffle); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: "prev"; label: now.live ? "Previous station" : "Previous"; enabled: now.has-song; clicked => { prev(); } }
                 Rectangle {
                     width: 38px;
                     height: 38px;
                     border-radius: 19px;
                     background: playtouch.has-hover ? #ffffff : Theme.text;
+                    animate background { duration: Theme.quick; }
                     accessible-role: button;
                     accessible-label: now.playing ? "Pause" : "Play";
                     Icon { name: now.playing ? "pause" : "play"; width: 16px; height: 16px; colorize: Theme.bg; }
                     playtouch := TouchArea { mouse-cursor: pointer; clicked => { toggle(); } }
                 }
-                IconButton { y: (parent.height - self.height) / 2; icon: "next"; label: "Next"; enabled: now.has-song; clicked => { next(); } }
-                IconButton { y: (parent.height - self.height) / 2; icon: "repeat"; label: "Repeat"; active: repeat; clicked => { set-repeat(!repeat); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: "next"; label: now.live ? "Next station" : "Next"; enabled: now.has-song; clicked => { next(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: "repeat"; label: "Repeat"; active: repeat && !now.live; enabled: !now.live; clicked => { set-repeat(!repeat); } }
             }
-            HorizontalLayout {
+            if now.live: HorizontalLayout {
+                spacing: 12px;
+                Text { text: "LIVE"; color: now.playing ? Theme.accent : Theme.text-3; font-size: 11px; font-weight: 700; letter-spacing: 0.8px; vertical-alignment: center; width: 40px; horizontal-alignment: right; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 16px;
+                    Rectangle { y: (parent.height - self.height) / 2; height: 3px; border-radius: 2px; background: now.playing ? Theme.accent : Theme.surface-3; }
+                }
+                Rectangle { width: 40px; }
+            }
+            if !now.live: HorizontalLayout {
                 spacing: 12px;
                 Text { text: Fmt.time(now.position-ms); color: Theme.text-3; font-size: 11px; vertical-alignment: center; width: 40px; horizontal-alignment: right; }
                 SeekBar {
@@ -193,6 +208,7 @@ component QueueRow inherits Rectangle {
     height: 64px;
     border-radius: Theme.radius;
     background: touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -218,28 +234,60 @@ component QueueRow inherits Rectangle {
 
 export component NowPanel inherits Rectangle {
     in property <NowPlaying> now;
+    in property <bool> cover-tint;
+    in property <bool> viz-on;
+    in property <[float]> levels;
     in property <[Song]> up-next;
     in property <string> up-next-note;
     callback like();
+    callback menu();
     callback play-queued(int);
     callback remove-queued(int);
     callback clear-queue();
 
     width: Theme.stage-w;
     background: Theme.side;
+    // "Light tint from the cover" (off by default): a faint wash of its colour at the top
+    if cover-tint && now.has-song: Rectangle {
+        background: @linear-gradient(180deg, now.glow.with-alpha(0.30) 0%, now.glow.with-alpha(0.08) 45%, transparent 75%);
+    }
     Rectangle { x: 0; width: 1px; background: Theme.line; }
 
     VerticalLayout {
         padding: 20px;
         spacing: 0px;
 
-        Cover {
+        if !now.live: Cover {
             width: parent.width - 40px;
             height: self.width;
             source: now.cover;
             has-source: now.has-cover;
             tint: now.has-song ? now.tint : Theme.surface-2;
             initial: now.initial;
+        }
+        // radio logos are tiny: shown small and sharp in the middle of a plain tile, not stretched
+        if now.live: Rectangle {
+            width: parent.width - 40px;
+            height: self.width;
+            border-radius: Theme.radius;
+            background: Theme.surface-2;
+            if now.has-cover: Rectangle {
+                width: 45%;
+                height: 45%;
+                border-radius: Theme.radius;
+                background: #ffffff;
+                clip: true;
+                Image { width: parent.width - 16px; height: parent.height - 16px; source: now.cover; image-fit: contain; }
+            }
+            if !now.has-cover: Text { text: now.initial; font-family: Theme.serif; font-weight: 700; font-size: 96px; color: Theme.text-2; }
+        }
+        // visualizer in its own strip under the cover (on top of a light cover the bars were hard to see)
+        if viz-on && now.has-song: VizBars {
+            height: 34px;
+            levels: root.levels;
+            low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
+            high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
+            top: Theme.viz-3;
         }
         Rectangle { height: 14px; }
         if now.has-song: VerticalLayout {
@@ -250,7 +298,15 @@ export component NowPanel inherits Rectangle {
             HorizontalLayout {
                 spacing: 4px;
                 alignment: start;
-                IconButton { icon: now.liked ? "heartFill" : "heart"; active: now.liked; label: "Like"; size: 30px; icon-size: 16px; clicked => { like(); } }
+                IconButton {
+                    icon: now.live ? (now.liked ? "starFill" : "star") : now.liked ? "heartFill" : "heart";
+                    active: now.liked;
+                    label: now.live ? "Save to your stations" : "Like";
+                    size: 30px;
+                    icon-size: 16px;
+                    clicked => { like(); }
+                }
+                if !now.live: IconButton { icon: "more"; label: "Start radio, hide or report as AI"; size: 30px; icon-size: 16px; clicked => { menu(); } }
             }
             if now.why != "": HorizontalLayout {
                 spacing: 10px;
@@ -270,6 +326,7 @@ export component NowPanel inherits Rectangle {
                 width: clear-text.preferred-width + 12px;
                 border-radius: Theme.radius;
                 background: clear-touch.has-hover ? Theme.surface-2 : transparent;
+                animate background { duration: Theme.quick; }
                 clear-text := Text { text: "Clear"; color: Theme.text-2; font-size: 12px; }
                 clear-touch := TouchArea { mouse-cursor: pointer; clicked => { clear-queue(); } }
             }

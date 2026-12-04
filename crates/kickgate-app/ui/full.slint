@@ -1,0 +1,104 @@
+// Full screen "now playing": a big cover, the song, the controls and the
+// visualizer. Esc or the button closes it.
+
+import { Theme } from "theme.slint";
+import { Icon, IconButton, Cover, VizBars } from "widgets.slint";
+import { NowPlaying } from "types.slint";
+
+export component FullView inherits Rectangle {
+    in property <NowPlaying> now;
+    in property <bool> cover-tint;
+    in property <bool> viz-on;
+    in property <[float]> levels;
+    callback close();
+    callback toggle();
+    callback next();
+    callback prev();
+    callback like();
+    background: Theme.bg;
+    if cover-tint && now.has-song: Rectangle {
+        background: @radial-gradient(circle, now.glow.with-alpha(0.28) 0%, transparent 70%);
+    }
+    TouchArea { }
+    property <length> art: min(root.height - 260px, root.width * 0.42);
+    HorizontalLayout {
+        padding: 56px;
+        spacing: 56px;
+        alignment: center;
+        if !now.live: Cover {
+            y: (parent.height - self.height) / 2 - 30px;
+            width: root.art;
+            height: root.art;
+            source: now.cover;
+            has-source: now.has-cover;
+            tint: now.has-song ? now.tint : Theme.surface-2;
+            initial: now.initial;
+            drop-shadow-blur: 40px;
+            drop-shadow-color: #00000099;
+        }
+        if now.live: Rectangle {
+            y: (parent.height - self.height) / 2 - 30px;
+            width: root.art;
+            height: root.art;
+            border-radius: Theme.radius;
+            background: Theme.surface-2;
+            if now.has-cover: Rectangle {
+                width: 40%;
+                height: 40%;
+                border-radius: Theme.radius;
+                background: #ffffff;
+                clip: true;
+                Image { width: parent.width - 20px; height: parent.height - 20px; source: now.cover; image-fit: contain; }
+            }
+            if !now.has-cover: Text { text: now.initial; font-family: Theme.serif; font-weight: 700; font-size: 140px; color: Theme.text-2; }
+        }
+        VerticalLayout {
+            width: min(520px, root.width - root.art - 170px);
+            alignment: center;
+            spacing: 10px;
+            Text { text: now.source; color: Theme.accent; font-size: 12px; font-weight: 600; letter-spacing: 1px; overflow: elide; }
+            Text { text: now.has-song ? now.title : "Nothing playing"; font-family: Theme.serif; font-weight: 700; font-size: 44px; color: Theme.text; wrap: word-wrap; }
+            Text { text: now.artists + (now.album != "" ? " · " + now.album : ""); color: Theme.text-2; font-size: 17px; wrap: word-wrap; }
+            if now.why != "": Text { text: now.why; color: Theme.text-3; font-size: 13px; font-italic: true; wrap: word-wrap; }
+            Rectangle { height: 12px; }
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: start;
+                IconButton { y: (parent.height - self.height) / 2; icon: now.live ? (now.liked ? "starFill" : "star") : now.liked ? "heartFill" : "heart"; active: now.liked; label: "Like"; size: 40px; icon-size: 20px; clicked => { like(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon: "prev"; label: "Previous"; size: 40px; icon-size: 20px; clicked => { prev(); } }
+                Rectangle {
+                    width: 56px;
+                    height: 56px;
+                    border-radius: 28px;
+                    background: t.has-hover ? #ffffff : Theme.text;
+                    animate background { duration: Theme.quick; }
+                    accessible-role: button;
+                    accessible-label: now.playing ? "Pause" : "Play";
+                    Icon { name: now.playing ? "pause" : "play"; width: 22px; height: 22px; colorize: Theme.bg; }
+                    t := TouchArea { mouse-cursor: pointer; clicked => { toggle(); } }
+                }
+                IconButton { y: (parent.height - self.height) / 2; icon: "next"; label: "Next"; size: 40px; icon-size: 20px; clicked => { next(); } }
+            }
+        }
+    }
+    if viz-on && now.has-song: VizBars {
+        x: 56px;
+        y: root.height - 120px;
+        width: root.width - 112px;
+        height: 80px;
+        gap: 4px;
+        levels: root.levels;
+        low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
+        high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
+        top: Theme.viz-3;
+    }
+    IconButton {
+        x: root.width - 64px;
+        y: 24px;
+        icon: "x";
+        label: "Close full screen (Esc)";
+        size: 40px;
+        icon-size: 20px;
+        clicked => { close(); }
+    }
+}

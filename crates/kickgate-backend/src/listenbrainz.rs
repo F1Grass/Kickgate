@@ -45,7 +45,7 @@ const USER_AGENT: &str = concat!(
     " ( https://github.com/F1Grass/Kickgate )"
 );
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone)]
 pub struct LbSong {
     pub title: String,
     pub artist: String,
@@ -142,13 +142,33 @@ pub async fn lb_radio(app: Ctx, artist: String, mode: Option<String>, kind: Opti
         Some("tag") => format!("tag:({})", name.trim()),
         _ => format!("artist:({})", name.trim()),
     };
-    let res = client()?
-        .get("https://api.listenbrainz.org/1/explore/lb-radio")
-        .query(&[("prompt", prompt.as_str()), ("mode", mode)])
-        .header("Authorization", format!("Token {token}"))
-        .send()
-        .await
-        .map_err(|e| format!("ListenBrainz is not reachable: {e}"))?;
+    // LB Radio builds the playlist while we wait and can be slow; one shared client keeps the
+    // connection open between calls, and a dropped/slow first try gets one more go
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let c = CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(35))
+            .build()
+            .unwrap_or_default()
+    });
+    let send = || {
+        c.get("https://api.listenbrainz.org/1/explore/lb-radio")
+            .query(&[("prompt", prompt.as_str()), ("mode", mode)])
+            .header("Authorization", format!("Token {token}"))
+            .send()
+    };
+    let res = match send().await {
+        Ok(r) => r,
+        Err(first) => {
+            tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+            send().await.map_err(|e| {
+                let why = if e.is_timeout() || first.is_timeout() { "took too long" } else { "connection failed" };
+                format!("ListenBrainz is not reachable ({why}): {}", crate::why(&e))
+            })?
+        }
+    };
     let status = res.status();
     if !status.is_success() {
         let body = res.text().await.unwrap_or_default();

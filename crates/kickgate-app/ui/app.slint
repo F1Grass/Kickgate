@@ -4,13 +4,21 @@
 import { Theme } from "theme.slint";
 import { Sidebar } from "sidebar.slint";
 import { PlayerBar, NowPanel } from "player.slint";
-import { HomePage, PlaylistPage, ComingPage } from "pages.slint";
-import { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying } from "types.slint";
+import { HomePage, PlaylistPage, SearchPage, ComingPage } from "pages.slint";
+import { FlowPage } from "flow.slint";
+import { RadioPage } from "radio.slint";
+import { SongMenu } from "menu.slint";
+import { StatsPage } from "stats.slint";
+import { SettingsPage } from "settings.slint";
+import { FullView } from "full.slint";
+import { SetupPage } from "setup.slint";
+import { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup } from "types.slint";
 
-export { Song, PlaylistItem, MixCard, Choice, Page, NowPlaying }
+export { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup }
 
 export component AppWindow inherits Window {
     title: "Kickgate";
+    icon: @image-url("../assets/icon.png");
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 900px;
@@ -41,16 +49,93 @@ export component AppWindow inherits Window {
     in property <string> style: "taste";
     in property <string> style-label: "My taste";
     in property <string> flow-note;
-    in property <[MixCard]> mixes;
+    in property <[MixRow]> mixes;
     in property <[Song]> on-repeat;
     in property <[Song]> recent;
     in property <string> home-status;
+
+    // Flow page
+    in property <bool> flow-active;
+    in property <bool> flow-loading;
+    in property <string> flow-page-note;
+    in property <bool> flow-can-reroll;
+    in property <string> flow-mode: "taste";
+    in property <string> flow-genre;
+    in-out property <string> genre-query;
+    in property <[Choice]> genres-popular;
+    in property <[Choice]> genres-niche;
+    in property <[Choice]> genres-mine;
+    in property <[Choice]> genres-close;
+    in property <[Choice]> genres-found;
+    in property <string> genres-note;
+
+    // world radio
+    in-out property <string> radio-name;
+    in property <[Choice]> radio-countries;
+    in property <string> radio-country;
+    in property <string> radio-country-label: "All";
+    in property <[Choice]> radio-tags;
+    in property <string> radio-tag;
+    in property <string> radio-tag-label: "Any";
+    in property <[StationItem]> radio-favs;
+    in property <[StationItem]> radio-stations;
+    in property <string> radio-list-title: "Most listened";
+    in property <string> radio-status;
+
+    // stats
+    in property <string> stats-range: "28";
+    in property <[StatTile]> stats-tiles;
+    in property <[TopItem]> stats-songs;
+    in property <[TopItem]> stats-artists;
+    in property <[float]> stats-hours;
+    in property <[float]> stats-days;
+    in property <[TopItem]> stats-sp-songs;
+    in property <[TopItem]> stats-sp-artists;
+    in property <string> stats-status;
+
+    // settings
+    in-out property <string> settings-tab: "account";
+    in property <string> account-title;
+    in property <string> account-desc;
+    in-out property <string> client-id;
+    in property <string> version;
+    in property <string> learned;
+    in property <bool> forget-armed;
+    in property <bool> lb-saved;
+    in-out property <string> lb-token;
+    in property <bool> normalize;
+    in property <[StatTile]> ai-tiles;
+    in property <bool> hide-ai: true;
+    in property <bool> strict;
+    in property <string> ai-note;
+    in property <[SettingGroup]> ai-groups;
+    in property <bool> cover-tint;
+    in property <bool> viz;
+    in property <[float]> viz-levels;
+    in property <bool> full-open;
+    in property <bool> setup-needed;
+    in-out property <string> setup-client-id;
+    in property <string> setup-status;
+    in property <bool> setup-busy;
+
+    // song menu
+    in property <bool> menu-open;
+    in property <string> menu-title;
+    in property <string> menu-sub;
+    in property <[MenuItem]> menu-items;
 
     // playlist
     in property <string> playlist-title;
     in property <string> playlist-subtitle;
     in property <[Song]> playlist-songs;
     in property <string> playlist-status;
+
+    // search
+    in property <string> search-query;
+    in property <[Song]> search-songs;
+    in property <[PlaylistRow]> search-playlists;
+    in property <[PlaylistRow]> home-playlists;
+    in property <string> search-status;
 
     // player
     in property <NowPlaying> now;
@@ -75,6 +160,9 @@ export component AppWindow inherits Window {
     callback play-playlist(int);
     callback like-playlist-song(int);
     callback playlist-row-shown(int);
+    callback play-search(int);
+    callback like-search(int);
+    callback search-row-shown(int);
     callback toggle();
     callback next();
     callback prev();
@@ -87,12 +175,63 @@ export component AppWindow inherits Window {
     callback clear-queue();
     callback fullscreen();
     callback volume-changed(float);
+    callback pick-mode(string);
+    callback pick-genre(string);
+    callback clear-genre();
+    callback genre-search(string);
+    callback flow-reroll();
+    callback radio-search(string);
+    callback radio-pick-country(string);
+    callback radio-pick-tag(string);
+    callback radio-play(string);
+    callback radio-fav(string);
+    // which list ("playlist", "search", "now") and which row
+    callback song-menu(string, int);
+    callback menu-pick(string);
+    callback menu-close();
+    callback stats-pick-range(string);
+    callback settings-pick-tab(string);
+    callback settings-action(string);
+    callback set-setting(string, bool);
+    callback connect-spotify(string);
+    callback save-lb(string);
+    callback open-filter();
+    callback close-full();
+    callback setup-link(string);
+    callback setup-connect(string);
 
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(e) => {
+            if (e.text == Key.Escape && root.menu-open) { root.menu-close(); return accept; }
+            if (e.text == Key.Escape && root.full-open) { root.close-full(); return accept; }
             if (e.text == " ") { root.toggle(); return accept; }
+            if ((e.text == "f" || e.text == "F") && !root.menu-open) { if (root.full-open) { root.close-full(); } else { root.fullscreen(); } return accept; }
             reject
+        }
+    }
+
+    // Escape / space / F must work right after opening full screen or a menu,
+    // even if the search box had the keyboard
+    changed full-open => { if (root.full-open) { keys.focus(); } }
+    changed menu-open => { if (root.menu-open) { keys.focus(); } }
+
+    property <float> page-fade: 1;
+    property <bool> page-fading;
+    changed page => { root.start-fade(); }
+    changed open-playlist => { root.start-fade(); }
+    function start-fade() {
+        root.page-fading = false;
+        root.page-fade = 0.25;
+        fade-timer.running = true;
+    }
+    fade-timer := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.page-fading = true;
+            root.page-fade = 1;
         }
     }
 
@@ -110,10 +249,21 @@ export component AppWindow inherits Window {
                 go(p) => { root.go(p); }
                 open(id) => { root.open(id); }
                 search(q) => { root.search(q); }
+                open-filter => { root.open-filter(); }
             }
             Rectangle {
                 horizontal-stretch: 1;
-                if page == Page.home: HomePage {
+                // a new page fades in instead of popping
+                opacity: root.page-fade;
+                animate opacity { duration: root.page-fading ? 200ms : 0ms; easing: ease-out; }
+                if page == Page.home && setup-needed: SetupPage {
+                    client-id <=> root.setup-client-id;
+                    status: root.setup-status;
+                    busy: root.setup-busy;
+                    link(n) => { root.setup-link(n); }
+                    connect(id) => { root.setup-connect(id); }
+                }
+                if page == Page.home && !setup-needed: HomePage {
                     date: root.date;
                     greeting: root.greeting;
                     flow-playing: root.flow-playing;
@@ -125,6 +275,8 @@ export component AppWindow inherits Window {
                     style-label: root.style-label;
                     flow-note: root.flow-note;
                     mixes: root.mixes;
+                    playlists: root.home-playlists;
+                    open-playlist(id) => { root.open(id); }
                     on-repeat: root.on-repeat;
                     recent: root.recent;
                     status: root.home-status;
@@ -144,14 +296,102 @@ export component AppWindow inherits Window {
                     current-id: root.current-id;
                     play(i) => { root.play-playlist(i); }
                     like(i) => { root.like-playlist-song(i); }
+                    menu(i) => { root.song-menu("playlist", i); }
                     row-shown(i) => { root.playlist-row-shown(i); }
                 }
-                if page == Page.flow: ComingPage { title: "Flow"; note: "The full Flow page moves here in the next step. Mood and style already work on Home."; }
-                if page == Page.search: ComingPage { title: "Search"; note: "Search moves here in the next step. Until then use the old window."; }
-                if page == Page.radio: ComingPage { title: "Radio"; note: "Radio and world radio move here in the next step."; }
-                if page == Page.stats: ComingPage { title: "Stats"; note: "Stats move here in a later step."; }
+                if page == Page.flow: FlowPage {
+                    playing: root.flow-playing;
+                    active: root.flow-active;
+                    loading: root.flow-loading;
+                    note: root.flow-page-note;
+                    can-reroll: root.flow-can-reroll;
+                    moods: root.moods;
+                    mood: root.mood;
+                    mode: root.flow-mode;
+                    genre: root.flow-genre;
+                    query <=> root.genre-query;
+                    popular: root.genres-popular;
+                    niche: root.genres-niche;
+                    mine: root.genres-mine;
+                    close: root.genres-close;
+                    found: root.genres-found;
+                    genres-note: root.genres-note;
+                    toggle => { root.flow-toggle(); }
+                    pick-mood(id) => { root.pick-mood(id); }
+                    pick-mode(id) => { root.pick-mode(id); }
+                    pick-genre(id) => { root.pick-genre(id); }
+                    clear-genre => { root.clear-genre(); }
+                    search(q) => { root.genre-search(q); }
+                    reroll => { root.flow-reroll(); }
+                }
+                if page == Page.search: SearchPage {
+                    query: root.search-query;
+                    songs: root.search-songs;
+                    playlists: root.search-playlists;
+                    status: root.search-status;
+                    current-id: root.current-id;
+                    play(i) => { root.play-search(i); }
+                    like(i) => { root.like-search(i); }
+                    menu(i) => { root.song-menu("search", i); }
+                    open(id) => { root.open(id); }
+                    row-shown(i) => { root.search-row-shown(i); }
+                }
+                if page == Page.radio: RadioPage {
+                    name <=> root.radio-name;
+                    countries: root.radio-countries;
+                    country: root.radio-country;
+                    country-label: root.radio-country-label;
+                    tags: root.radio-tags;
+                    tag: root.radio-tag;
+                    tag-label: root.radio-tag-label;
+                    favs: root.radio-favs;
+                    stations: root.radio-stations;
+                    list-title: root.radio-list-title;
+                    status: root.radio-status;
+                    search(q) => { root.radio-search(q); }
+                    pick-country(id) => { root.radio-pick-country(id); }
+                    pick-tag(id) => { root.radio-pick-tag(id); }
+                    play(id) => { root.radio-play(id); }
+                    fav(id) => { root.radio-fav(id); }
+                }
+                if page == Page.stats: StatsPage {
+                    range: root.stats-range;
+                    tiles: root.stats-tiles;
+                    top-songs: root.stats-songs;
+                    top-artists: root.stats-artists;
+                    by-hour: root.stats-hours;
+                    by-day: root.stats-days;
+                    spotify-songs: root.stats-sp-songs;
+                    spotify-artists: root.stats-sp-artists;
+                    status: root.stats-status;
+                    pick-range(r) => { root.stats-pick-range(r); }
+                }
                 if page == Page.dj: ComingPage { title: "DJ Mix"; note: "Coming soon."; }
-                if page == Page.settings: ComingPage { title: "Settings"; note: "Settings and the AI filter move here in a later step. Until then use the old window."; }
+                if page == Page.settings: SettingsPage {
+                    tab: root.settings-tab;
+                    account-title: root.account-title;
+                    account-desc: root.account-desc;
+                    client-id <=> root.client-id;
+                    version: root.version;
+                    learned: root.learned;
+                    forget-armed: root.forget-armed;
+                    lb-saved: root.lb-saved;
+                    lb-token <=> root.lb-token;
+                    normalize: root.normalize;
+                    ai-tiles: root.ai-tiles;
+                    hide-ai: root.hide-ai;
+                    strict: root.strict;
+                    ai-note: root.ai-note;
+                    ai-groups: root.ai-groups;
+                    panel-open: root.panel-open;
+                    cover-tint: root.cover-tint;
+                    viz: root.viz;
+                    pick-tab(t) => { root.settings-pick-tab(t); }
+                    action(a) => { root.settings-action(a); }
+                    set-setting(k, v) => { root.set-setting(k, v); }
+                    connect(id) => { root.connect-spotify(id); }
+                    save-lb(t) => { root.save-lb(t); }
+                }
 
                 if toast != "": Rectangle {
                     y: parent.height - self.height - 16px;
@@ -167,9 +407,13 @@ export component AppWindow inherits Window {
             }
             if panel-open: NowPanel {
                 now: root.now;
+                cover-tint: root.cover-tint;
+                viz-on: root.viz;
+                levels: root.viz-levels;
                 up-next: root.up-next;
                 up-next-note: root.up-next-note;
                 like => { root.like-current(); }
+                menu => { root.song-menu("now", 0); }
                 play-queued(i) => { root.play-queued(i); }
                 remove-queued(i) => { root.remove-queued(i); }
                 clear-queue => { root.clear-queue(); }
@@ -188,9 +432,31 @@ export component AppWindow inherits Window {
             set-shuffle(on) => { root.set-shuffle(on); }
             set-repeat(on) => { root.set-repeat(on); }
             like => { root.like-current(); }
-            toggle-panel => { root.panel-open = !root.panel-open; }
+            toggle-panel => { root.set-setting("panel", !root.panel-open); }
             fullscreen => { root.fullscreen(); }
             volume-changed(v) => { root.volume-changed(v); }
         }
+    }
+    if full-open: FullView {
+        width: root.width;
+        height: root.height;
+        now: root.now;
+        cover-tint: root.cover-tint;
+        viz-on: root.viz;
+        levels: root.viz-levels;
+        close => { root.close-full(); }
+        toggle => { root.toggle(); }
+        next => { root.next(); }
+        prev => { root.prev(); }
+        like => { root.like-current(); }
+    }
+    if menu-open: SongMenu {
+        width: root.width;
+        height: root.height;
+        title: root.menu-title;
+        sub: root.menu-sub;
+        items: root.menu-items;
+        pick(id) => { root.menu-pick(id); }
+        close => { root.menu-close(); }
     }
 }

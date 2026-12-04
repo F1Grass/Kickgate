@@ -148,6 +148,10 @@ pub struct FlowSignals {
     /// The song was found for the chosen style (genre).
     #[serde(default)]
     pub in_style: bool,
+    /// The artist is known to play the chosen style (or is one of its artists' close
+    /// relatives): ranked above songs only tagged with it by listeners.
+    #[serde(default)]
+    pub style_fit: bool,
     /// In your Liked Songs.
     #[serde(default)]
     pub liked: bool,
@@ -189,6 +193,9 @@ fn score(c: &FlowCandidate, mood: Mood) -> f32 {
     if s.in_style {
         v += 2.5;
     }
+    if s.style_fit {
+        v += 4.0;
+    }
     if s.liked {
         v += if discover { -3.0 } else { 1.2 };
     }
@@ -212,7 +219,7 @@ fn reasons(c: &FlowCandidate, mood: Mood, style: Option<&str>) -> Vec<String> {
         (Some(_), None, Some(seed)) => out.push((6.0, format!("Fans of {seed} play this"))),
         _ => {}
     }
-    if s.in_style && s.lb_rank.is_none() {
+    if (s.in_style && s.lb_rank.is_none()) || s.style_fit {
         if let Some(st) = style {
             out.push((5.0, format!("Fits your style: {st}")));
         }

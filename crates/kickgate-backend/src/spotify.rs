@@ -94,11 +94,25 @@ pub struct Api {
     token: String,
 }
 
+/// One client for every Spotify call: connections are reused, and ones that sat
+/// idle are dropped before Spotify closes them (a closed one gave "error sending request").
+pub(crate) fn shared_client() -> reqwest::Client {
+    static C: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(20))
+            .pool_idle_timeout(Duration::from_secs(20))
+            .build()
+            .unwrap_or_default()
+    })
+    .clone()
+}
+
 impl Api {
     pub async fn new(app: &Ctx) -> Result<Api, String> {
         let token = crate::player::web_access_token(app).await?;
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
-        Ok(Api { client, token })
+        Ok(Api { client: shared_client(), token })
     }
 
     /// GET https://api.spotify.com/v1{path}.
@@ -119,9 +133,27 @@ impl Api {
                 tokio::time::sleep(wait).await;
             }
             sp_limit::record();
-            let r = self.client.get(format!("https://api.spotify.com/v1{path}")).query(query).bearer_auth(&self.token).send().await.map_err(|e| e.to_string())?;
+            let url = format!("https://api.spotify.com/v1{path}");
+            let send = || self.client.get(&url).query(query).bearer_auth(&self.token).send();
+            // a dropped connection gets one more try on a fresh one
+            let r = match send().await {
+                Ok(r) => r,
+                Err(first) => {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    send().await.map_err(|e| {
+                        let msg = crate::why(&e);
+                        eprintln!("[spotify] {} failed twice: {} / {msg}", path.split('?').next().unwrap_or(path), crate::why(&first));
+                        msg
+                    })?
+                }
+            };
             if r.status().as_u16() == 429 {
                 sp_limit::hit(sp_limit::retry_after(r.headers()));
+                continue;
+            }
+            // 502/503: Spotify is briefly overloaded; one more try after a short pause
+            if matches!(r.status().as_u16(), 502 | 503) && attempt == 0 {
+                tokio::time::sleep(Duration::from_millis(900)).await;
                 continue;
             }
             if !r.status().is_success() {

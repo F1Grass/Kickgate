@@ -1,6 +1,7 @@
 //! Turns Kickgate's data into what the Slint screens show.
 
 use kickgate_backend::spotify::UiTrack;
+use kickgate_backend::world_radio::Station;
 use slint::{Color, Image, SharedString};
 
 use crate::covers::Covers;
@@ -102,6 +103,35 @@ pub fn now_playing(t: Option<&UiTrack>, covers: &mut Covers, source: &str, liked
         playing,
         position_ms: position_ms as i32,
         duration_ms: t.duration_ms as i32,
+        live: false,
+        glow: t.cover_url.as_deref().and_then(|u| covers.color(u)).map(|(r, g, b)| Color::from_rgb_u8(r, g, b)).unwrap_or_else(|| tint(&t.album_or_id())),
+    }
+}
+
+/// A world radio station in the player (`liked` = saved to your stations).
+pub fn station_now(st: &Station, covers: &mut Covers, playing: bool, buffering: bool, liked: bool) -> NowPlaying {
+    let (img, has) = match st.favicon.as_deref().and_then(|u| covers.get_big(u)) {
+        Some(img) => (img, true),
+        None => (Image::default(), false),
+    };
+    let sub: Vec<&str> = std::iter::once(st.country.as_str()).chain(st.tags.iter().take(3).map(|t| t.as_str())).filter(|s| !s.is_empty()).collect();
+    NowPlaying {
+        has_song: true,
+        title: st.name.clone().into(),
+        artists: if sub.is_empty() { "Internet radio".into() } else { sub.join(" · ").into() },
+        album: SharedString::default(),
+        source: (if !playing { "RADIO PAUSED" } else if buffering { "TUNING IN…" } else { "LIVE RADIO" }).into(),
+        cover: img,
+        has_cover: has,
+        tint: tint(&st.id),
+        initial: initial(&st.name),
+        liked,
+        why: SharedString::default(),
+        playing,
+        position_ms: 0,
+        duration_ms: 0,
+        live: true,
+        glow: st.favicon.as_deref().and_then(|u| covers.color(u)).map(|(r, g, b)| Color::from_rgb_u8(r, g, b)).unwrap_or_else(|| tint(&st.id)),
     }
 }
 

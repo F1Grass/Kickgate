@@ -146,3 +146,34 @@ pub async fn playlist_tracks_paged(ctx: &Ctx, id: &str, mut on_page: impl FnMut(
     }
     Ok(())
 }
+
+#[derive(Default)]
+pub struct SearchResult {
+    pub tracks: Vec<UiTrack>,
+    pub playlists: Vec<Playlist>,
+}
+
+/// Songs and playlists for a search (at most 10 each: Spotify's limit for
+/// personal apps). On Spotify's "slow down" the error is "LIMIT:<seconds>".
+pub async fn search(ctx: &Ctx, q: &str) -> Result<SearchResult, String> {
+    let v = crate::spotify::spotify_search(ctx.clone(), q.to_string()).await?;
+    let items = |kind: &str| v.get(kind).and_then(|k| k.get("items")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let tracks = items("tracks")
+        .into_iter()
+        .filter_map(|t| serde_json::from_value::<SpTrack>(t).ok())
+        .filter(|t| !t.is_local && !t.uri.is_empty())
+        .map(|t| t.ui())
+        .collect();
+    let playlists = items("playlists")
+        .into_iter()
+        .filter_map(|p| serde_json::from_value::<SpPlaylist>(p).ok())
+        .map(|p| Playlist {
+            cover_url: p.images.as_deref().and_then(best_image),
+            total: p.items.or(p.tracks).map(|c| c.total).unwrap_or(0),
+            owner: p.owner.and_then(|o| o.display_name).unwrap_or_default(),
+            name: p.name,
+            id: p.id,
+        })
+        .collect();
+    Ok(SearchResult { tracks, playlists })
+}

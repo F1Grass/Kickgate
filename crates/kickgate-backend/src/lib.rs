@@ -13,6 +13,7 @@ pub mod genres;
 pub mod home_load;
 pub mod library;
 pub mod listenbrainz;
+pub mod made_for_you;
 pub mod player;
 pub mod queue;
 pub mod radio_build;
@@ -23,6 +24,19 @@ pub mod storage;
 pub mod style_lookup;
 pub mod viz;
 pub mod world_radio;
+
+/// An error with its causes ("error sending request" alone does not say if it was a timeout,
+/// a refused connection or a TLS problem).
+pub fn why(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut src = e.source();
+    while let Some(s) = src {
+        out.push_str(": ");
+        out.push_str(&s.to_string());
+        src = s.source();
+    }
+    out
+}
 
 use std::path::PathBuf;
 use std::sync::Arc;

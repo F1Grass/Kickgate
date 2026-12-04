@@ -44,3 +44,59 @@ pub fn fill(app: &mut App) {
     app.ui.set_greeting(format!("{greeting}, Alex.").into());
     app.set_demo((mixes, on_repeat, recent), playlists, queue);
 }
+
+/// Made-up radio stations (no stream: only for screenshots).
+pub fn stations() -> Vec<kickgate_backend::world_radio::Station> {
+    let names = ["Harbor FM", "Radio Lumen", "Night Owl Jazz", "Static Pop 24", "Coastal Classics", "Drift Lounge", "Northbound Rock", "Amber Talk", "Velvet Soul", "City Pulse", "Orchard Folk", "Neon Waves"];
+    let places = [("Bulgaria", "BG"), ("Portugal", "PT"), ("Canada", "CA"), ("Japan", "JP"), ("Germany", "DE"), ("Brazil", "BR")];
+    let tags = ["pop", "jazz", "rock", "lounge", "classical", "news", "soul", "electronic"];
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| kickgate_backend::world_radio::Station {
+            id: format!("demo-station-{i}"),
+            name: n.to_string(),
+            country: places[i % places.len()].0.into(),
+            country_code: places[i % places.len()].1.into(),
+            tags: vec![tags[i % tags.len()].into(), tags[(i + 3) % tags.len()].into()],
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// Made-up listening stats for screenshots.
+pub fn stats() -> kickgate_backend::filters::StatsView {
+    use kickgate_backend::filters::{StatsView, TopRow};
+    let stats = kickgate_core::stats::Stats {
+        minutes: 1834,
+        plays: 612,
+        skips: 87,
+        finished: 431,
+        songs: 288,
+        artists: 97,
+        by_hour: vec![4, 1, 0, 0, 0, 0, 2, 18, 41, 36, 22, 25, 30, 28, 33, 40, 52, 61, 74, 88, 95, 70, 38, 12],
+        by_weekday: vec![210, 245, 190, 260, 310, 380, 239],
+        streak_days: 9,
+        best_streak_days: 23,
+        ..Default::default()
+    };
+    let tracks = (0..10)
+        .map(|i| {
+            let t = song(i * 3 + 1);
+            TopRow { id: t.id, name: t.name, artist: t.artists[0].name.clone(), cover: None, plays: 40 - i as u32 * 3, minutes: 130 - i as u32 * 9 }
+        })
+        .collect();
+    let artist_rows = (0..10)
+        .map(|i| TopRow { id: format!("a{i}"), name: ARTISTS[i % ARTISTS.len()].into(), artist: String::new(), cover: None, plays: 90 - i as u32 * 7, minutes: 300 - i as u32 * 22 })
+        .collect();
+    StatsView { stats, tracks, artist_rows }
+}
+
+/// Made-up "your styles" for the demo window.
+pub fn my_styles() -> kickgate_backend::genres::MyStyles {
+    let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+    kickgate_backend::genres::MyStyles {
+        mine: v(&["electro house", "eurodance", "house", "edm", "dancehall", "trance", "deep house"]),
+        close: v(&["bass house", "slap house", "big room house", "tech house", "progressive house"]),
+    }
+}

@@ -1,0 +1,143 @@
+// Your listening stats: counted by Kickgate from what you play (kept on your
+// computer), and what Spotify counted on all your devices.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Cover, SectionHead, Segment } from "widgets.slint";
+import { StatTile, TopItem } from "types.slint";
+
+component Tile inherits Rectangle {
+    in property <StatTile> tile;
+    height: 84px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.surface;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 4px;
+        alignment: center;
+        Text { text: tile.label; color: Theme.text-2; font-size: 12px; overflow: elide; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Text { text: tile.value; font-family: Theme.serif; font-weight: 700; font-size: 28px; color: Theme.text; vertical-alignment: bottom; }
+            Text { text: tile.unit; color: Theme.text-3; font-size: 12px; vertical-alignment: bottom; overflow: elide; }
+        }
+    }
+}
+
+component TopList inherits VerticalLayout {
+    in property <string> title;
+    in property <[TopItem]> items;
+    spacing: 0px;
+    alignment: start;
+    if title != "": Text { text: title.to-uppercase(); color: Theme.text-2; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; height: 28px; vertical-alignment: center; }
+    for it[i] in items: Rectangle {
+        height: 52px;
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+        HorizontalLayout {
+            spacing: 12px;
+            Text { text: i + 1; width: 22px; color: Theme.text-3; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
+            Cover { y: (parent.height - self.height) / 2; width: 38px; height: 38px; source: it.cover; has-source: it.has-cover; tint: it.tint; initial: it.initial; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px;
+                horizontal-stretch: 1;
+                Text { text: it.name; color: Theme.text; overflow: elide; }
+                Text { text: it.sub; color: Theme.text-2; font-size: 12px; overflow: elide; }
+            }
+        }
+    }
+}
+
+// Minutes per hour or per weekday as thin bars.
+component Bars inherits VerticalLayout {
+    in property <string> title;
+    in property <[float]> values;
+    in property <[string]> axis;
+    spacing: 6px;
+    Text { text: title.to-uppercase(); color: Theme.text-2; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; height: 28px; vertical-alignment: center; }
+    Rectangle {
+        height: 110px;
+        HorizontalLayout {
+            spacing: 3px;
+            for v in values: Rectangle {
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: max(2px, parent.height * v);
+                    border-radius: 2px;
+                    background: v > 0 ? Theme.accent : Theme.surface-3;
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        for a in axis: Text { text: a; color: Theme.text-3; font-size: 11px; horizontal-stretch: 1; horizontal-alignment: center; }
+    }
+}
+
+export component StatsPage inherits Rectangle {
+    in property <string> range;
+    in property <[StatTile]> tiles;
+    in property <[TopItem]> top-songs;
+    in property <[TopItem]> top-artists;
+    in property <[float]> by-hour;
+    in property <[float]> by-day;
+    in property <[TopItem]> spotify-songs;
+    in property <[TopItem]> spotify-artists;
+    in property <string> status;
+    callback pick-range(string);
+    property <length> inner-w: max(600px, root.width - 72px - 14px);
+
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-left: 36px;
+            padding-right: 36px;
+            padding-top: 28px;
+            padding-bottom: 36px;
+            spacing: 0px;
+            Text { text: "Your stats"; font-family: Theme.serif; font-weight: 700; font-size: 34px; color: Theme.text; }
+            Rectangle { height: 4px; }
+            Text { text: "Any day of the year, no waiting for Wrapped. Counted by Kickgate from what you play here, kept on your computer."; color: Theme.text-2; wrap: word-wrap; }
+            Rectangle { height: 16px; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Segment { text: "4 weeks"; on: range == "28"; clicked => { pick-range("28"); } }
+                Segment { text: "6 months"; on: range == "182"; clicked => { pick-range("182"); } }
+                Segment { text: "Year"; on: range == "365"; clicked => { pick-range("365"); } }
+                Segment { text: "All time"; on: range == "all"; clicked => { pick-range("all"); } }
+            }
+            Rectangle { height: 20px; }
+            if status != "": Text { text: status; color: Theme.text-2; wrap: word-wrap; }
+            if tiles.length > 0: HorizontalLayout {
+                spacing: 12px;
+                for t in tiles: Tile { tile: t; horizontal-stretch: 1; }
+            }
+            if tiles.length > 0: Rectangle { height: 28px; }
+            if tiles.length > 0: HorizontalLayout {
+                spacing: 32px;
+                TopList { width: (root.inner-w - 32px) / 2; title: "Top songs"; items: top-songs; }
+                TopList { width: (root.inner-w - 32px) / 2; title: "Top artists"; items: top-artists; }
+            }
+            if tiles.length > 0: Rectangle { height: 28px; }
+            if tiles.length > 0: HorizontalLayout {
+                spacing: 32px;
+                Bars { width: (root.inner-w - 32px) / 2; title: "When you listen"; values: by-hour; axis: ["0:00", "6:00", "12:00", "18:00", "23:00"]; }
+                Bars { width: (root.inner-w - 32px) / 2; title: "Days of the week"; values: by-day; axis: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]; }
+            }
+            if spotify-songs.length > 0 || spotify-artists.length > 0: VerticalLayout {
+                padding-top: 32px;
+                spacing: 8px;
+                SectionHead { title: "What Spotify counted"; note: "All your devices"; }
+                HorizontalLayout {
+                    spacing: 32px;
+                    TopList { width: (root.inner-w - 32px) / 2; title: ""; items: spotify-songs; }
+                    TopList { width: (root.inner-w - 32px) / 2; title: ""; items: spotify-artists; }
+                }
+            }
+        }
+    }
+}

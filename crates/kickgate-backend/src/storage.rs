@@ -170,8 +170,8 @@ pub fn rec_disliked(storage: &Storage) -> Vec<Disliked> {
 
 #[derive(Serialize)]
 pub struct RecSummary {
-    listens: usize,
-    disliked: usize,
+    pub listens: usize,
+    pub disliked: usize,
 }
 
 /// For Settings: how much Kickgate has learned.

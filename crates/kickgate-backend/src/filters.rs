@@ -779,20 +779,20 @@ pub fn stats_note(song: NoteSong) -> Result<(), String> {
 
 #[derive(Serialize)]
 pub struct TopRow {
-    id: String,
-    name: String,
-    artist: String,
-    cover: Option<String>,
-    plays: u32,
-    minutes: u32,
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub cover: Option<String>,
+    pub plays: u32,
+    pub minutes: u32,
 }
 
 #[derive(Serialize)]
 pub struct StatsView {
     #[serde(flatten)]
-    stats: kickgate_core::stats::Stats,
-    tracks: Vec<TopRow>,
-    artist_rows: Vec<TopRow>,
+    pub stats: kickgate_core::stats::Stats,
+    pub tracks: Vec<TopRow>,
+    pub artist_rows: Vec<TopRow>,
 }
 
 /// Your listening stats: `days` back (None = all time), in your time zone.
@@ -802,38 +802,38 @@ pub fn stats(
     utc_offset_min: i32,
 ) -> StatsView {
     let events = storage.events();
-    let mut stats = kickgate_core::stats::compute(&events, now(), days, utc_offset_min, 20);
+    let mut stats = kickgate_core::stats::compute(&events, now(), days, utc_offset_min, 30);
     let c = f().catalog.lock().unwrap();
     let tracks = std::mem::take(&mut stats.top_tracks)
         .into_iter()
-        .map(|t| {
-            let known = c.tracks.get(&t.id);
-            TopRow {
-                name: known
-                    .map(|k| k.name.clone())
-                    .unwrap_or_else(|| "Unknown song".into()),
-                artist: known.map(|k| k.artist.clone()).unwrap_or_default(),
-                cover: known.and_then(|k| k.cover.clone()),
+        // a song Kickgate never learned the name of (older versions) would only
+        // show as "Unknown song": it still counts in the totals, but isn't listed
+        .filter_map(|t| {
+            let known = c.tracks.get(&t.id)?;
+            Some(TopRow {
+                name: known.name.clone(),
+                artist: known.artist.clone(),
+                cover: known.cover.clone(),
                 id: t.id,
                 plays: t.plays,
                 minutes: t.minutes,
-            }
+            })
         })
+        .take(20)
         .collect();
     let artist_rows = std::mem::take(&mut stats.top_artists)
         .into_iter()
-        .map(|t| TopRow {
-            name: c
-                .artists
-                .get(&t.id)
-                .cloned()
-                .unwrap_or_else(|| "Unknown artist".into()),
-            artist: String::new(),
-            cover: None,
-            id: t.id,
-            plays: t.plays,
-            minutes: t.minutes,
+        .filter_map(|t| {
+            Some(TopRow {
+                name: c.artists.get(&t.id)?.clone(),
+                artist: String::new(),
+                cover: None,
+                id: t.id,
+                plays: t.plays,
+                minutes: t.minutes,
+            })
         })
+        .take(20)
         .collect();
     StatsView {
         stats,
