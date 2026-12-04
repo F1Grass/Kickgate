@@ -89,7 +89,9 @@ pub async fn new_releases(app: &Ctx) -> Option<ExtraMix> {
     let cache = CACHE.get_or_init(|| Mutex::new(None));
     let mut saved = cache.lock().await;
     if let Some((at, mix)) = saved.as_ref() {
-        if at.elapsed() < Duration::from_secs(6 * 3600) {
+        // nothing found (or Spotify was busy): ask again after 30 minutes, not 6 hours
+        let keep = if mix.is_some() { 6 * 3600 } else { 1800 };
+        if at.elapsed() < Duration::from_secs(keep) {
             return mix.clone();
         }
     }
@@ -103,7 +105,8 @@ pub async fn new_releases(app: &Ctx) -> Option<ExtraMix> {
     }
     if let Some(f) = &file {
         if let Some(d) = std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Saved>(&t).ok()) {
-            if storage::now().saturating_sub(d.at) < 6 * 3600 {
+            let keep = if d.tracks.is_empty() { 1800 } else { 6 * 3600 };
+            if storage::now().saturating_sub(d.at) < keep {
                 let mix = (!d.tracks.is_empty()).then(|| ExtraMix { title: "New for you".into(), subtitle: d.subtitle, tracks: d.tracks });
                 *saved = Some((Instant::now(), mix.clone()));
                 return mix;
@@ -161,6 +164,7 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
     let api = Api::new(app).await.ok()?;
     let top = crate::flow_build::top_artists(app).await;
     if top.is_empty() {
+        eprintln!("[made for you] new releases: no top artists yet");
         return None;
     }
     let top_ids: HashSet<&str> = top.iter().map(|(id, _)| id.as_str()).collect();
@@ -168,7 +172,14 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
     let since = date_days_ago(56);
     let mut fresh: Vec<(String, String)> = Vec::new();
     for (id, _) in top.iter().take(12) {
-        if !crate::sp_limit::background_ok() {
+        // Spotify busy with what you clicked: wait a little (up to 20 s) instead of giving up
+        let mut waited = 0;
+        while !crate::sp_limit::background_ok() && waited < 10 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            waited += 1;
+        }
+        if waited == 10 {
+            eprintln!("[made for you] new releases: Spotify stayed busy, checked {} artists", fresh.len());
             break;
         }
         let path = format!("/artists/{id}/albums?include_groups=album,single&limit=5");
@@ -187,12 +198,19 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
         }
     }
     if fresh.is_empty() {
+        eprintln!("[made for you] new releases: none from your top artists in the last 8 weeks");
         return None;
     }
     fresh.sort_by(|a, b| b.1.cmp(&a.1));
     fresh.truncate(20);
     let ids: Vec<&str> = fresh.iter().map(|(id, _)| id.as_str()).collect();
-    let albums = api.get::<Albums>(&format!("/albums?ids={}", ids.join(","))).await.ok()?;
+    let albums = match api.get::<Albums>(&format!("/albums?ids={}", ids.join(","))).await {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("[made for you] new releases, albums: {e}");
+            return None;
+        }
+    };
     let mut tracks: Vec<UiTrack> = Vec::new();
     let mut seen: HashMap<String, ()> = HashMap::new();
     let mut albums: Vec<FullAlbum> = albums.albums.into_iter().flatten().collect();
@@ -223,8 +241,10 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
         }
     }
     if tracks.len() < 3 {
+        eprintln!("[made for you] new releases: only {} songs from {} new records", tracks.len(), ids.len());
         return None;
     }
+    eprintln!("[made for you] new releases: {} songs", tracks.len());
     let mut names: Vec<String> = Vec::new();
     for t in &tracks {
         if let Some(a) = t.artists.first() {
