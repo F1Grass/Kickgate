@@ -391,7 +391,10 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
             let ui = UiTrack { id: format!("sp-{}", t.id), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
             if fits_style(&ui) != Some(false) {
                 from_artists += 1;
-                add(&mut cands, ui, |s| s.in_style = true);
+                add(&mut cands, ui, |s| {
+                    s.in_style = true;
+                    s.style_fit = true;
+                });
             }
         }
         eprintln!("[flow] {st}: {} of your artists play it, {from_artists} songs from them and similar artists, {:.1} s so far", seeds.len(), started.elapsed().as_secs_f32());
@@ -449,6 +452,7 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         s.liked |= liked_ids.contains(t.id.as_str());
         s.top_artist |= t.artists.iter().any(|a| top_ids.contains(a.id.as_str()));
         s.known_artist |= t.artists.iter().any(|a| known.contains(&a.id));
+        s.style_fit |= fits_style(t) == Some(true);
     }
 
     // 4. energy and tempo, to judge the mood (ReccoBeats, remembered on this computer)

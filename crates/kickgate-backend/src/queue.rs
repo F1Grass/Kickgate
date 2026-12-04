@@ -94,6 +94,10 @@ impl Queue {
             return Action::Seek(0);
         }
         let t = self.history.pop().expect("checked above");
+        // also in the unshuffled order, or turning shuffle off would lose it
+        if let Some(list) = self.unshuffled.as_mut() {
+            list.insert(0, cur.clone());
+        }
         self.upcoming.insert(0, cur);
         self.start(t)
     }
@@ -118,6 +122,9 @@ impl Queue {
             return Action::Nothing;
         }
         let t = self.upcoming.remove(index);
+        if let Some(list) = self.unshuffled.as_mut() {
+            list.retain(|x| x.id != t.id);
+        }
         if let Some(cur) = self.current.take() {
             self.history.push(cur);
         }
@@ -130,6 +137,14 @@ impl Queue {
             if let Some(list) = self.unshuffled.as_mut() {
                 list.retain(|x| x.id != t.id);
             }
+        }
+    }
+
+    /// Keeps only the upcoming songs `keep` says yes to (in both orders).
+    pub fn retain_upcoming(&mut self, mut keep: impl FnMut(&UiTrack) -> bool) {
+        self.upcoming.retain(|t| keep(t));
+        if let Some(list) = self.unshuffled.as_mut() {
+            list.retain(|t| keep(t));
         }
     }
 
@@ -186,7 +201,26 @@ impl Queue {
     pub fn on_player_state(&mut self, uri: &str, paused: bool, position_ms: u32) -> Action {
         let Some(cur) = &self.current else { return Action::Nothing };
         if !uri.is_empty() && uri != cur.uri {
-            return Action::Nothing; // an old song's late report
+            // Spotify moved on by itself to the song we had next (a playlist it plays
+            // as a whole): follow it instead of starting that song again
+            // (only at the end of ours: right after "previous" the song we left is
+            // next in line, and its late reports must not pull us back to it)
+            let ending = cur.duration_ms > 0 && self.last_reported.max(self.position_ms) + 5000 > cur.duration_ms;
+            if ending && self.upcoming.first().is_some_and(|t| t.uri == uri) && !self.repeat {
+                let t = self.upcoming.remove(0);
+                if let Some(list) = self.unshuffled.as_mut() {
+                    list.retain(|x| x.id != t.id);
+                }
+                if let Some(cur) = self.current.take() {
+                    self.history.push(cur);
+                }
+                self.current = Some(t);
+                self.last_reported = position_ms;
+                self.overrun = 0;
+                self.playing = !paused;
+                self.position_ms = position_ms;
+            }
+            return Action::Nothing; // otherwise an old song's late report
         }
         let dur = cur.duration_ms;
         let near_end = dur > 0 && self.last_reported.max(self.position_ms) + 4000 > dur;
@@ -248,6 +282,36 @@ mod tests {
         assert_eq!(q.prev(), Action::Play { uri: "spotify:track:1".into(), position_ms: 0 });
         assert!(q.playing, "the previous song plays even if the current one was paused");
         assert_eq!(q.upcoming[0].id, "sp-2");
+    }
+
+    #[test]
+    fn songs_stay_queued_when_shuffle_goes_off_after_previous_or_jump() {
+        let mut q = Queue::default();
+        q.play_list((1..=5).map(song).collect(), 0, "", 1);
+        q.next(false); // plays 2
+        q.set_shuffle(true, 7);
+        q.prev(); // back to 1, 2 queued again
+        let jumped = q.upcoming.iter().position(|t| t.id == "sp-4").unwrap();
+        q.jump_to(jumped); // plays 4
+        q.set_shuffle(false, 0);
+        let ids: Vec<&str> = q.upcoming.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["sp-2", "sp-3", "sp-5"]);
+    }
+
+    #[test]
+    fn follows_spotify_when_it_moves_on_to_our_next_song() {
+        let mut q = Queue::default();
+        q.play_list((1..=3).map(song).collect(), 0, "", 1);
+        // early on, a report of the next song is ignored (a late one, after "previous")
+        q.on_player_state("spotify:track:2", false, 500);
+        assert_eq!(q.current.as_ref().unwrap().id, "sp-1");
+        q.on_player_state("spotify:track:1", false, 8000);
+        assert_eq!(q.on_player_state("spotify:track:2", false, 500), Action::Nothing);
+        assert_eq!(q.current.as_ref().unwrap().id, "sp-2");
+        assert_eq!(q.upcoming.len(), 1);
+        // a stray report of some other song changes nothing
+        assert_eq!(q.on_player_state("spotify:track:9", false, 500), Action::Nothing);
+        assert_eq!(q.current.as_ref().unwrap().id, "sp-2");
     }
 
     #[test]

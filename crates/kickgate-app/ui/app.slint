@@ -211,6 +211,11 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Escape / space / F must work right after opening full screen or a menu,
+    // even if the search box had the keyboard
+    changed full-open => { if (root.full-open) { keys.focus(); } }
+    changed menu-open => { if (root.menu-open) { keys.focus(); } }
+
     property <float> page-fade: 1;
     property <bool> page-fading;
     changed page => { root.start-fade(); }

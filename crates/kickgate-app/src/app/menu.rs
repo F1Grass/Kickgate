@@ -102,8 +102,8 @@ impl App {
     pub(super) fn apply_filter(&mut self, snap: filters::Snapshot) {
         self.filter = snap;
         self.refresh_filter_note();
-        let upcoming: Vec<UiTrack> = self.queue.upcoming.iter().filter(|t| !self.hidden(t)).cloned().collect();
-        self.queue.upcoming = upcoming;
+        let hidden: std::collections::HashSet<String> = self.queue.upcoming.iter().filter(|t| self.hidden(t)).map(|t| t.id.clone()).collect();
+        self.queue.retain_upcoming(|t| !hidden.contains(&t.id));
         let songs: Vec<UiTrack> = self.playlist_songs.iter().filter(|t| !self.hidden(t)).cloned().collect();
         if songs.len() != self.playlist_songs.len() {
             self.playlist_songs = songs;

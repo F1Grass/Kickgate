@@ -263,6 +263,10 @@ fn wire(ui: &AppWindow) {
         }
     }));
     ui.on_play_playlist(|i| with_app(move |app| {
+        if app.playlist_songs.is_empty() {
+            // someone else's playlist: Spotify hides its songs, but can still play it
+            return app.play_locked_playlist();
+        }
         let list = app.playlist_songs.clone();
         let name = app.ui.get_playlist_title().to_string();
         app.play_list(list, i as usize, &name, false)
@@ -622,6 +626,48 @@ impl App {
         self.listen.ended = "other";
         let a = self.queue.play_list(list, start, source, seed());
         self.act(a);
+    }
+
+    /// Plays a playlist whose songs Spotify won't list for Kickgate (made by someone
+    /// else): Spotify starts it, and Kickgate learns what is in it from Spotify's queue.
+    fn play_locked_playlist(&mut self) {
+        let id = self.open_playlist.clone();
+        if id.is_empty() || id == "liked" || self.demo {
+            return;
+        }
+        let Some(device) = self.device_id.clone() else {
+            self.toast(if self.connected { "Spotify's player is still starting, try again in a moment" } else { "Connect Spotify first" });
+            return;
+        };
+        let name = self.ui.get_playlist_title().to_string();
+        self.flow.active = false;
+        self.song_radio = None;
+        self.refresh_flow_texts();
+        self.world_stop();
+        self.cmd(json!({ "type": "activate" }));
+        let ctx = self.ctx.clone();
+        let transferred = self.transferred;
+        self.ctx.spawn(async move {
+            let res = play_playlist_on_device(&ctx, &device, &id, transferred).await;
+            later(move |app| match res {
+                Ok(list) => {
+                    app.transferred = true;
+                    if app.open_playlist == id && app.playlist_songs.is_empty() {
+                        app.playlist_songs = list.clone();
+                        app.rebuild_playlist_rows();
+                        app.ui.set_playlist_status("Spotify doesn't list this playlist for personal apps; these are the songs coming up, read from Spotify's queue.".into());
+                    }
+                    app.listen.ended = "other";
+                    // Spotify already plays the first one: only take over the queue
+                    let _ = app.queue.play_list(list, 0, &name, seed());
+                    app.refresh_player();
+                }
+                Err(e) => {
+                    app.transferred = false;
+                    app.toast(&friendly(&e));
+                }
+            });
+        });
     }
 
     fn play_mix(&mut self, i: usize) {
@@ -1368,6 +1414,54 @@ async fn play_on_device(ctx: &Ctx, device: &str, uri: &str, position_ms: u32, mu
         }
     }
     Err("Spotify's player did not answer".into())
+}
+
+/// Starts a whole playlist on Kickgate's player, then reads Spotify's queue to
+/// learn its songs (what plays now first).
+async fn play_playlist_on_device(ctx: &Ctx, device: &str, playlist_id: &str, mut transferred: bool) -> Result<Vec<UiTrack>, String> {
+    let api = Api::new(ctx).await?;
+    let body = json!({ "context_uri": format!("spotify:playlist:{playlist_id}") });
+    let mut started = false;
+    for attempt in 0..6u64 {
+        let res = async {
+            if !transferred {
+                api.send(reqwest::Method::PUT, "/me/player", Some(json!({ "device_ids": [device], "play": false }))).await?;
+                transferred = true;
+            }
+            api.send(reqwest::Method::PUT, &format!("/me/player/play?device_id={}", urlencode(device)), Some(body.clone())).await
+        }
+        .await;
+        match res {
+            Ok(_) => {
+                started = true;
+                break;
+            }
+            Err(e) if e.starts_with("404") && attempt < 5 => {
+                transferred = false;
+                tokio::time::sleep(Duration::from_millis(1000 * (attempt + 1))).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if !started {
+        return Err("Spotify's player did not answer".into());
+    }
+    // Spotify needs a moment before its queue shows the playlist
+    for _ in 0..4 {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let Ok(v) = api.get::<serde_json::Value>("/me/player/queue").await else { continue };
+        let parse = |t: &serde_json::Value| serde_json::from_value::<kickgate_backend::spotify::SpTrack>(t.clone()).ok().map(|t| t.ui());
+        let Some(now) = v.get("currently_playing").and_then(parse) else { continue };
+        let mut list = vec![now];
+        let mut seen: HashSet<String> = list.iter().map(|t| t.id.clone()).collect();
+        for t in v.get("queue").and_then(|q| q.as_array()).into_iter().flatten().filter_map(parse) {
+            if seen.insert(t.id.clone()) {
+                list.push(t);
+            }
+        }
+        return Ok(list);
+    }
+    Err("Spotify started the playlist but didn't say what is in it".into())
 }
 
 fn urlencode(s: &str) -> String {
