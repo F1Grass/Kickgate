@@ -124,24 +124,17 @@ pub async fn new_releases(app: &Ctx) -> Option<ExtraMix> {
     mix
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct AlbumRef {
     id: String,
     #[serde(default)]
     release_date: String,
-}
-
-#[derive(Deserialize)]
-struct FullAlbum {
     #[serde(default)]
     name: String,
     #[serde(default)]
     images: Vec<SpImage>,
     #[serde(default)]
-    release_date: String,
-    #[serde(default)]
     album_type: String,
-    tracks: Option<TrackPage>,
 }
 
 #[derive(Deserialize)]
@@ -156,11 +149,6 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
         #[serde(default)]
         items: Vec<Option<AlbumRef>>,
     }
-    #[derive(Deserialize)]
-    struct Albums {
-        #[serde(default)]
-        albums: Vec<Option<FullAlbum>>,
-    }
     let api = Api::new(app).await.ok()?;
     let top = crate::flow_build::top_artists(app).await;
     if top.is_empty() {
@@ -170,7 +158,7 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
     let top_ids: HashSet<&str> = top.iter().map(|(id, _)| id.as_str()).collect();
     // "YYYY-MM-DD" of 8 weeks ago; Spotify sometimes gives only "YYYY" or "YYYY-MM"
     let since = date_days_ago(56);
-    let mut fresh: Vec<(String, String)> = Vec::new();
+    let mut fresh: Vec<AlbumRef> = Vec::new();
     for (id, _) in top.iter().take(12) {
         // Spotify busy with what you clicked: wait a little (up to 20 s) instead of giving up
         let mut waited = 0;
@@ -186,8 +174,8 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
         match api.get::<Page>(&path).await {
             Ok(p) => {
                 for a in p.items.into_iter().flatten() {
-                    if a.release_date.len() == 10 && a.release_date >= since && !fresh.iter().any(|(x, _)| x == &a.id) {
-                        fresh.push((a.id, a.release_date));
+                    if a.release_date.len() == 10 && a.release_date >= since && !fresh.iter().any(|x| x.id == a.id) {
+                        fresh.push(a);
                     }
                 }
             }
@@ -201,23 +189,25 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
         eprintln!("[made for you] new releases: none from your top artists in the last 8 weeks");
         return None;
     }
-    fresh.sort_by(|a, b| b.1.cmp(&a.1));
-    fresh.truncate(20);
-    let ids: Vec<&str> = fresh.iter().map(|(id, _)| id.as_str()).collect();
-    let albums = match api.get::<Albums>(&format!("/albums?ids={}", ids.join(","))).await {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("[made for you] new releases, albums: {e}");
-            return None;
-        }
-    };
+    // newest first; Spotify answers 403 to the several-albums call (/albums?ids=) for
+    // personal apps, so each record's songs are asked for on their own
+    fresh.sort_by(|a, b| b.release_date.cmp(&a.release_date));
+    fresh.truncate(12);
+    let n_records = fresh.len();
     let mut tracks: Vec<UiTrack> = Vec::new();
     let mut seen: HashMap<String, ()> = HashMap::new();
-    let mut albums: Vec<FullAlbum> = albums.albums.into_iter().flatten().collect();
-    albums.sort_by(|a, b| b.release_date.cmp(&a.release_date));
-    for al in albums {
+    for al in fresh {
+        if !crate::sp_limit::background_ok() {
+            break;
+        }
+        let items = match api.get::<TrackPage>(&format!("/albums/{}/tracks?limit=20", al.id)).await {
+            Ok(p) => p.items,
+            Err(e) => {
+                eprintln!("[made for you] new releases, album songs: {e}");
+                break;
+            }
+        };
         let take = if al.album_type == "album" { 2 } else { 3 };
-        let items = al.tracks.map(|t| t.items).unwrap_or_default();
         let mut n = 0;
         for v in items {
             let Ok(mut t) = serde_json::from_value::<SpTrack>(v) else { continue };
@@ -241,7 +231,7 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
         }
     }
     if tracks.len() < 3 {
-        eprintln!("[made for you] new releases: only {} songs from {} new records", tracks.len(), ids.len());
+        eprintln!("[made for you] new releases: only {} songs from {} new records", tracks.len(), n_records);
         return None;
     }
     eprintln!("[made for you] new releases: {} songs", tracks.len());
