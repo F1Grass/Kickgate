@@ -196,10 +196,19 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
     let n_records = fresh.len();
     let mut tracks: Vec<UiTrack> = Vec::new();
     let mut seen: HashMap<String, ()> = HashMap::new();
+    let mut asked = 0;
     for al in fresh {
-        if !crate::sp_limit::background_ok() {
+        // Spotify's shared budget (sp_limit) runs low after Home: wait for it, don't stop
+        let mut waited = 0;
+        while !crate::sp_limit::background_ok() && waited < 15 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            waited += 1;
+        }
+        if waited == 15 {
+            eprintln!("[made for you] new releases: Spotify stayed busy after {asked} records");
             break;
         }
+        asked += 1;
         let items = match api.get::<TrackPage>(&format!("/albums/{}/tracks?limit=20", al.id)).await {
             Ok(p) => p.items,
             Err(e) => {
@@ -231,7 +240,7 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
         }
     }
     if tracks.len() < 3 {
-        eprintln!("[made for you] new releases: only {} songs from {} new records", tracks.len(), n_records);
+        eprintln!("[made for you] new releases: only {} songs from {asked} of {n_records} new records", tracks.len());
         return None;
     }
     eprintln!("[made for you] new releases: {} songs", tracks.len());
