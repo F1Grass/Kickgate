@@ -230,7 +230,7 @@ impl App {
         if self.ui.get_client_id().is_empty() {
             self.ui.set_client_id(setup.client_id.into());
         }
-        self.ui.set_version(format!("v{}", kickgate_backend::app_info().version).into());
+        self.ui.set_version(format!("v{} BETA", kickgate_backend::app_info().version).into());
         // playback
         let learned = kickgate_backend::storage::rec_summary(self.ctx.storage());
         self.ui.set_learned(

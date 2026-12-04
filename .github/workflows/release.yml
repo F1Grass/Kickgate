@@ -1,5 +1,5 @@
 # Builds the Windows installer and attaches it to a GitHub release.
-# Run it from the Actions tab ("Release" → "Run workflow"), or push a tag like v0.1.0.
+# Run it from the Actions tab ("Release" → "Run workflow"), or push a tag like v0.2.0.
 # The release is created as a DRAFT pre-release; publish it by hand after checking it.
 name: Release
 
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version tag, for example v0.1.0"
+        description: "Version tag, for example v0.2.0"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.0"
   push:
     tags: ["v*"]
 
