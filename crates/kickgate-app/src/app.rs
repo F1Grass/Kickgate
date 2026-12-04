@@ -1040,6 +1040,15 @@ impl App {
                         let songs: Vec<UiTrack> = songs.into_iter().filter(|t| !app.hidden(t)).collect();
                         if songs.is_empty() {
                             app.flow.replace = false;
+                            if !fresh && app.queue.current.is_some() {
+                                // this style has given all it had: keep going with songs like the
+                                // ones playing (a radio), instead of stopping
+                                eprintln!("[flow] nothing new left for this style, going on like a radio");
+                                if app.queue.upcoming.is_empty() && !app.queue.playing {
+                                    app.radio_continue();
+                                }
+                                return;
+                            }
                             app.toast("Flow found no songs for this. Try another mood or style");
                             return;
                         }

@@ -127,6 +127,8 @@ fn add(cands: &mut Cands, t: UiTrack, f: impl FnOnce(&mut FlowSignals)) {
 pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureState, req: FlowRequest) -> Result<FlowResult, String> {
     let started = Instant::now();
     let salt = storage::now() ^ 0x0005_DEEC_E66D;
+    // the first batch takes artists' biggest songs; later ones dig deeper
+    let first_batch = req.exclude.len() < 5;
     let mood = req.mood;
     let style = if req.random {
         Some(random_style(mood, salt, &req.recent_styles))
@@ -302,7 +304,11 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
                 .map(|(i, name)| {
                     let tok = tok.clone();
                     async move {
-                        let songs = crate::style_lookup::artist_top_songs(&name, 3).await;
+                        // their top 10, a different few each time, so later batches bring new songs
+                        let mut songs = crate::style_lookup::artist_top_songs(&name, 10).await;
+                        if !first_batch {
+                            songs.sort_by_key(|x| hash(&x.title) ^ salt);
+                        }
                         let mut s = Searcher::new(tok).clicked();
                         let mut m: crate::radio_build::Matches = HashMap::new();
                         let mut hits = Vec::new();
