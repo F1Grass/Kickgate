@@ -259,6 +259,19 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
                 break;
             }
         }
+        // none of your artists is known to play it: start from the artists Spotify's genre
+        // search and ListenBrainz brought up
+        if seeds.is_empty() {
+            let names = genre_found.iter().filter_map(|t| t.artists.first().map(|a| a.name.clone())).chain(lb_songs.iter().map(|s| s.artist.clone()));
+            for n in names {
+                if !n.is_empty() && !seeds.contains(&n) {
+                    seeds.push(n);
+                }
+                if seeds.len() >= 3 {
+                    break;
+                }
+            }
+        }
     }
     let artist_step = {
         let (app, seeds, tok) = (app.clone(), seeds.clone(), token.clone());
