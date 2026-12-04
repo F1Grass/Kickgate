@@ -22,9 +22,15 @@ fn song(i: usize) -> UiTrack {
         artists: vec![Artist { id: format!("a{}", i % ARTISTS.len()), name: a.to_string() }],
         album: format!("{} EP", TITLES[(i * 7 + 3) % TITLES.len()]),
         duration_ms: 150_000 + (i as u32 * 17_000) % 90_000,
-        cover_url: None,
+        cover_url: cover((i * 7 + 3) % TITLES.len()),
         isrc: None,
     }
+}
+
+/// Covers for screenshots: `KICKGATE_DEMO_COVERS=http://127.0.0.1:8000` serves
+/// made-up pictures named `0.jpg`, `1.jpg`... Without it the tiles show letters.
+fn cover(n: usize) -> Option<String> {
+    std::env::var("KICKGATE_DEMO_COVERS").ok().map(|base| format!("{}/{n}.jpg", base.trim_end_matches('/')))
 }
 
 pub fn songs(n: usize) -> Vec<UiTrack> {
@@ -37,7 +43,7 @@ pub fn fill(app: &mut App) {
     let recent = (0..9).map(|i| song(i * 3 + 2)).collect();
     let names = ["Late Night Drive", "Morning Coffee", "Gym Rotation", "Indie Finds", "Rainy Day", "Chill Sundays", "Focus Deep", "Road Trip 2026", "Throwbacks", "Party Starters", "Acoustic Evenings"];
     let mut playlists = vec![Playlist { id: "liked".into(), name: "Liked Songs".into(), owner: "You".into(), total: 64, cover_url: None }];
-    playlists.extend(names.iter().enumerate().map(|(i, n)| Playlist { id: format!("p{i}"), name: n.to_string(), owner: "You".into(), total: 20 + i as u32, cover_url: None }));
+    playlists.extend(names.iter().enumerate().map(|(i, n)| Playlist { id: format!("p{i}"), name: n.to_string(), owner: "You".into(), total: 20 + i as u32, cover_url: cover(TITLES.len() + i) }));
     let queue = (0..12).map(|i| song(i + 8)).collect();
     app.ui.set_avatar("A".into());
     let (_, greeting) = crate::clock::date_and_greeting();
@@ -96,7 +102,7 @@ pub fn stats() -> kickgate_backend::filters::StatsView {
 pub fn my_styles() -> kickgate_backend::genres::MyStyles {
     let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
     kickgate_backend::genres::MyStyles {
-        mine: v(&["electro house", "eurodance", "house", "edm", "dancehall", "trance", "deep house"]),
-        close: v(&["bass house", "slap house", "big room house", "tech house", "progressive house"]),
+        mine: v(&["indie pop", "dream pop", "indie rock", "shoegaze", "synthpop", "bedroom pop", "alt-folk"]),
+        close: v(&["chillwave", "post-punk revival", "art pop", "slowcore", "neo-psychedelia"]),
     }
 }

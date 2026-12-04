@@ -14,36 +14,46 @@ Plans change; this file is updated when they do.
 - AI filter framework and community blocklist file
 - Windows installer built by GitHub Actions
 
-## Next
+## Done: 0.2.0 BETA (Windows)
 
-### AI blocker
-- Fill the community list. Every entry needs a public source (a creator's admission, a label
-  statement, a credible article). Artists who only use AI as a tool are not listed.
-- "Report as AI" button that hides the artist right away and opens a ready-filled GitHub issue.
-- Automatic check of new artists (release rate, catalogue size, MusicBrainz presence). Unconfirmed
-  artists are only hidden in strict mode.
+- Native Rust interface ([Slint](https://slint.dev)); only a tiny hidden web view is left to play
+  Spotify. About 80–120 MB of RAM instead of about 250 MB. Details: [NATIVE-UI.md](NATIVE-UI.md).
+- New look: playlist sidebar, song table, Up next, warm dark colours, teal accent; optional cover tint
+- Flow (endless music by taste, mood and style), recommendations that stay in your style, "Why this song?"
+- Made for you: Kickgate's own mixes, New for you, mixes for your styles
+- World radio (Radio Browser)
+- AI blocker: community list with evidence, Report as AI, automatic check of new artists, strict mode
+- Hide a song or artist forever, true shuffle, Stats
 
-### Recommendations
-- Radio and mixes that stay in your style instead of jumping between genres.
-- More ways to start music without picking a song first.
+## Planned for 0.3.0
 
-### Native Rust interface (in progress)
-The interface is being rewritten in Rust with [Slint](https://slint.dev), step by step, while the
-web window keeps working. A hidden web view stays for one job: playing Spotify. The Web Playback SDK
-is the only route Spotify allows that works for every account, and it runs only in a browser engine.
-Plan, steps and how to try it: [NATIVE-UI.md](NATIVE-UI.md).
+- **Local music files + real DJ Mix**: crossfade, BPM beatmatching, key and energy ordering. Allowed
+  only with your own files; Spotify's policy forbids overlapping Spotify songs (see Postponed).
+- **Auto DJ switch for any playlist**: tempo, key and energy ordering; crossfade only with your own files.
+- **Lossless playback for local files** (FLAC and similar).
+- **Synced lyrics** in fullscreen.
+- **Playlist from a mood**: describe it ("rainy evening") and get a playlist.
+- **Wrapped any time**: a shareable summary from Stats, whenever you want.
+- **Last.fm scrobbling.**
+- **Mini player**, Windows media keys and global hotkeys.
+- **Shared online AI blocklist**: reports from the app go into one online list that updates for
+  everyone, not only through GitHub issues and new releases.
+- **Signed Windows installer** (SignPath Foundation is the likely route, see [CODE-SIGNING.md](CODE-SIGNING.md)).
+
+## Later
+
+- **Android**: control the installed Spotify app through Spotify's App Remote SDK (the Web Playback
+  SDK doesn't work on phones) and reuse the Rust code.
+- **TV**, after Android.
 
 ## Postponed
 
 | What | Why it waits |
 |---|---|
 | Pure Rust playback (librespot) | Since November 2026 Spotify withholds audio keys from librespot for newer accounts (librespot issue #1649), so songs can't be decoded. No fix exists. librespot stays in the code as a fallback. |
-| Lossless | Spotify doesn't offer lossless to third-party apps or the Web Playback SDK. |
+| Lossless for Spotify songs | Spotify doesn't offer lossless to third-party apps or the Web Playback SDK. |
 | DJ Mix with overlap | Spotify's Developer Policy forbids apps from mixing, overlapping or segueing Spotify songs, even with other Spotify songs, and from combining them with other services' audio. Real mixing (crossfade, tempo matching) comes with your own local music files in **0.3.0**. For Spotify songs, Kickgate only chooses the order (tempo, key, energy). |
 | AI audio enhancer | Spotify audio is DRM-protected; an app has no access to the sound. Shelved. |
-| Android | Far future. Plan: control the installed Spotify app through Spotify's App Remote SDK (the Web Playback SDK doesn't work on phones) and reuse the Rust code with Tauri for Android. |
-| TV | After Android. |
-| Code signing | Costs money or a foundation sponsorship (SignPath Foundation is the likely route). See [CODE-SIGNING.md](CODE-SIGNING.md). |
 
 ## Won't do
 
