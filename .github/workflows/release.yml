@@ -43,11 +43,21 @@ jobs:
       - name: Build Kickgate
         run: cargo build --release -p kickgate-app --locked
 
-      - name: Build installer (NSIS, already on GitHub's Windows machines)
+      # GitHub's newer Windows machines no longer come with NSIS, so install it when it's missing
+      - name: Install NSIS
+        shell: bash
+        run: |
+          if [ ! -f "/c/Program Files (x86)/NSIS/makensis.exe" ] && [ ! -f "/c/Program Files/NSIS/makensis.exe" ]; then
+            choco install nsis -y --no-progress
+          fi
+
+      - name: Build installer (NSIS)
         shell: bash
         run: |
           v="${TAG#v}"
-          "/c/Program Files (x86)/NSIS/makensis.exe" -DVERSION="$v" installer/kickgate.nsi
+          mk="/c/Program Files (x86)/NSIS/makensis.exe"
+          [ -f "$mk" ] || mk="/c/Program Files/NSIS/makensis.exe"
+          "$mk" -DVERSION="$v" installer/kickgate.nsi
 
       - name: Create draft pre-release with the installer
         shell: bash
