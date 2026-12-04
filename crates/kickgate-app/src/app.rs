@@ -560,6 +560,10 @@ impl App {
                 self.world_stop();
                 self.play_uri(uri, position_ms);
                 self.radio_top_up();
+                // Flow asks for more while a few songs are still left, so the music never stops
+                if self.flow.active && !self.flow.loading && self.queue.upcoming.len() <= 3 {
+                    self.flow_fetch(false);
+                }
             }
             Action::Pause => self.cmd(json!({ "type": "pause" })),
             Action::Resume => {
@@ -1001,7 +1005,7 @@ impl App {
             "liked": liked,
             "exclude": exclude,
             "allowlist": self.allowlist(),
-            "limit": 12,
+            "limit": 25,
         });
         let ctx = self.ctx.clone();
         self.ctx.spawn(async move {
