@@ -228,6 +228,11 @@ async fn fetch_new_releases(app: &Ctx) -> Option<ExtraMix> {
             if seen.insert(key, ()).is_some() {
                 continue;
             }
+            // at most 3 songs per artist, so one busy artist doesn't fill the whole mix
+            let first = t.artists.first().map(|a| a.id.clone()).unwrap_or_default();
+            if tracks.iter().filter(|x| x.artists.first().is_some_and(|a| a.id == first)).count() >= 3 {
+                continue;
+            }
             t.album = Some(SpAlbum { name: al.name.clone(), images: al.images.clone() });
             tracks.push(t.ui());
             n += 1;
