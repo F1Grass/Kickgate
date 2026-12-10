@@ -88,10 +88,21 @@
     },
   };
 
+  // Logged in = Tidal's app is running and shows no "Log in" button
+  // (Tidal's internal session shape changes, so this looks at the page).
+  function loginButton() {
+    if (document.querySelector('[data-test*="login-button"], [data-test="login"], a[href*="login.tidal.com"]')) return true;
+    for (const b of document.querySelectorAll("button, a")) {
+      const t = (b.textContent || "").trim().toLowerCase();
+      if (t === "log in" || t === "login" || t === "sign in") return true;
+    }
+    return false;
+  }
   function loggedIn() {
     const st = state();
     if (st && st.session && (st.session.userId || st.session.isLoggedIn)) return true;
-    return !!document.querySelector('[data-test^="header-profile-menu-button"], [data-test^="profile-image-button"]');
+    if (document.querySelector('[data-test^="header-profile-menu-button"], [data-test^="profile-image-button"]')) return true;
+    return !!st && document.readyState === "complete" && !loginButton();
   }
 
   let reportedLogin = null;

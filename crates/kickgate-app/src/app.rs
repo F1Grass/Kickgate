@@ -140,6 +140,8 @@ pub struct App {
     /// Tidal's own web player, for Tidal keys that can't stream to Kickgate directly
     tidal_web: Option<crate::tidalweb::TidalWeb>,
     tidal_web_ready: bool,
+    /// the Tidal page is shown as a login window right now
+    tidal_login_shown: bool,
     /// a Tidal song waiting for the web player to load / for the Tidal login
     tidal_pending: Option<serde_json::Value>,
     device_id: Option<String>,
@@ -189,6 +191,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         player: None,
         tidal_web: None,
         tidal_web_ready: false,
+        tidal_login_shown: false,
         tidal_pending: None,
         device_id: None,
         transferred: false,
@@ -527,8 +530,21 @@ impl App {
         }
         self.tidal_web_ready = false;
         match crate::tidalweb::TidalWeb::new(self.ui.window(), self.ctx.data_dir(), |ev| later(move |app| app.on_tidal_web(ev))) {
-            Ok(w) => self.tidal_web = Some(w),
+            Ok(w) => {
+                self.tidal_web = Some(w);
+                self.tidal_login_shown = false;
+            }
             Err(e) => self.toast(&format!("Tidal's player could not start: {e}")),
+        }
+    }
+
+    fn tidal_show_login(&mut self, show: bool) {
+        if show == self.tidal_login_shown {
+            return;
+        }
+        if let Some(w) = &self.tidal_web {
+            w.show_login(show);
+            self.tidal_login_shown = show;
         }
     }
 
@@ -539,16 +555,14 @@ impl App {
                 eprintln!("[tidal web] loaded {host}");
                 if host != "listen.tidal.com" {
                     // Tidal's login page
-                    if let Some(w) = &self.tidal_web {
-                        w.show_login(true);
-                    }
+                    self.tidal_show_login(true);
                     self.toast("Log in to Tidal in the small window. Kickgate remembers it next time");
                 }
             }
             W::Page { logged_in } => {
                 eprintln!("[tidal web] logged in: {logged_in}");
+                self.tidal_show_login(!logged_in);
                 if let Some(w) = &self.tidal_web {
-                    w.show_login(!logged_in);
                     if logged_in {
                         w.cmd(json!({ "type": "volume", "value": self.ui.get_volume() }));
                     }
@@ -564,6 +578,8 @@ impl App {
                 }
             }
             W::State { id, paused, position_ms, quality, bit_depth, sample_rate } => {
+                // playing means logged in: make sure the login window is gone
+                self.tidal_show_login(false);
                 if !quality.is_empty() && bit_depth > 0 {
                     eprintln!("[tidal web] {quality} {bit_depth}-bit/{sample_rate} Hz");
                 }
