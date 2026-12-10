@@ -264,29 +264,16 @@ pub async fn playlist_tracks_paged(ctx: &Ctx, id: &str, mut on_page: impl FnMut(
     Ok(())
 }
 
+/// Tidal moved the search words into a filter (autumn 2026):
+/// `/searchResults?filter[query]=...&include=tracks,playlists`; the hits are in
+/// `data[0].relationships`.
 pub async fn search(ctx: &Ctx, q: &str) -> Result<SearchResult, String> {
-    let mut url = reqwest::Url::parse(V2).map_err(|e| e.to_string())?;
-    url.path_segments_mut().map_err(|_| "bad url")?.push("searchResults").push(q.trim());
-    let base = url.to_string();
-    let ids: Vec<String> = match get(ctx, &format!("{base}/relationships/tracks"), &[]).await {
-        Ok(tv) => ids_of(&tv, "tracks"),
-        // older shape: the search result itself with its tracks
-        Err(_) => {
-            let v = get(ctx, &base, &[("include", "tracks".into())]).await?;
-            v.get("data")
-                .map(|d| rel_ids(d, "tracks"))
-                .unwrap_or_default()
-        }
-    };
-    let ids: Vec<String> = ids.into_iter().take(25).collect();
+    let v = get(ctx, "/searchResults", &[("filter[query]", q.trim().to_string()), ("include", "tracks,playlists".into())]).await?;
+    let first = v.get("data").and_then(|d| d.as_array().and_then(|a| a.first().cloned()).or_else(|| Some(d.clone()))).unwrap_or_default();
+    let ids: Vec<String> = rel_ids(&first, "tracks").into_iter().take(25).collect();
     let tracks = tracks_by_id(ctx, &ids).await?;
-    let playlists = match get(ctx, &format!("{base}/relationships/playlists"), &[("include", "playlists".into())]).await {
-        Ok(pv) => {
-            let inc = included(&pv);
-            ids_of(&pv, "playlists").into_iter().take(10).filter_map(|id| inc.get(&("playlists".into(), id)).and_then(playlist_from)).collect()
-        }
-        Err(_) => Vec::new(),
-    };
+    let inc = included(&v);
+    let playlists = rel_ids(&first, "playlists").into_iter().take(10).filter_map(|id| inc.get(&("playlists".into(), id)).and_then(playlist_from)).collect();
     Ok(SearchResult { tracks, playlists })
 }
 
