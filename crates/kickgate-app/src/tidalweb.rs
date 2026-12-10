@@ -34,6 +34,12 @@ mod imp {
     const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
         --autoplay-policy=no-user-gesture-required --disable-extensions";
 
+    /// Out of sight but desktop-sized, so Tidal shows its desktop page (its
+    /// buttons are what Kickgate presses) and keeps running at full speed.
+    fn hidden() -> Rect {
+        Rect { position: LogicalPosition::new(-4000, -4000).into(), size: LogicalSize::new(1280, 800).into() }
+    }
+
     pub struct TidalWeb {
         view: WebView,
         _context: WebContext,
@@ -54,7 +60,7 @@ mod imp {
                 .with_browser_accelerator_keys(false)
                 .with_initialization_script(SCRIPT)
                 .with_url("https://listen.tidal.com/")
-                .with_bounds(Rect { position: LogicalPosition::new(0, 0).into(), size: LogicalSize::new(1, 1).into() })
+                .with_bounds(hidden())
                 .with_focused(false)
                 .with_ipc_handler(move |req: http::Request<String>| match serde_json::from_str::<Event>(req.body()) {
                     Ok(ev) => on_event(ev),
@@ -66,6 +72,9 @@ mod imp {
         }
 
         pub fn cmd(&self, json: serde_json::Value) {
+            if json.get("type").and_then(|t| t.as_str()) != Some("volume") {
+                eprintln!("[tidal web] cmd {json}");
+            }
             if let Err(e) = self.view.evaluate_script(&format!("window.KGT && KGT.cmd({json})")) {
                 eprintln!("[tidal web] {e}");
             }
@@ -76,7 +85,7 @@ mod imp {
             let rect = if show {
                 Rect { position: LogicalPosition::new(260, 60).into(), size: LogicalSize::new(520, 680).into() }
             } else {
-                Rect { position: LogicalPosition::new(0, 0).into(), size: LogicalSize::new(1, 1).into() }
+                hidden()
             };
             if let Err(e) = self.view.set_bounds(rect) {
                 eprintln!("[tidal web] {e}");
