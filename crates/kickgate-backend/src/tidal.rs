@@ -53,6 +53,10 @@ struct Saved {
     country: String,
     #[serde(default)]
     username: String,
+    /// "official" = a developer.tidal.com key logged in through the browser;
+    /// "" = a key that logs in with a code
+    #[serde(default)]
+    kind: String,
 }
 
 static STATE: Mutex<Option<Saved>> = Mutex::new(None);
@@ -124,6 +128,10 @@ pub fn open_guide() -> Result<(), String> {
 }
 
 // ---------- login with a code ----------
+
+/// Returned by [`login_start`] when the key must log in through the browser
+/// ([`login_browser`]) instead of with a code.
+pub const BROWSER: &str = "BROWSER";
 
 #[derive(Serialize, Clone, Debug)]
 pub struct LoginCode {
@@ -205,7 +213,11 @@ pub async fn login_start(ctx: Ctx, client_id: String, client_secret: String) -> 
     if !r.status().is_success() {
         let code = r.status().as_u16();
         let body = r.text().await.unwrap_or_default();
-        return Err(format!("Tidal refused this Client ID ({code}). It must be an app that may log in with a code. {}", short(&body)));
+        if body.contains("Limited Input Device") {
+            // an official developer.tidal.com key: it logs in through the browser instead
+            return Err(BROWSER.into());
+        }
+        return Err(format!("Tidal refused this Client ID ({code}). {}", short(&body)));
     }
     let d: DeviceAuth = r.json().await.map_err(|e| e.to_string())?;
     let url = with_https(d.verification_uri_complete.as_deref().unwrap_or(&d.verification_uri));
@@ -251,6 +263,185 @@ pub async fn login_wait(ctx: Ctx, code: LoginCode) -> Result<Status, String> {
     Err("The Tidal code expired. Press Connect again".into())
 }
 
+// ---------- login through the browser (official developer.tidal.com keys) ----------
+
+/// Add exactly this as Redirect URI in your app on developer.tidal.com.
+pub const REDIRECT: &str = "http://localhost:8899/tidal";
+const PORT: u16 = 8899;
+const OFFICIAL_SCOPE: &str = "user.read collection.read playlists.read search.read playback entitlements.read";
+
+fn random_text(n: usize) -> Result<String, String> {
+    use base64::Engine;
+    let mut buf = vec![0u8; n];
+    getrandom::getrandom(&mut buf).map_err(|e| e.to_string())?;
+    Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf))
+}
+
+fn pkce_challenge(verifier: &str) -> String {
+    use base64::Engine;
+    use sha2::Digest;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = || b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' => match hex() {
+                Some(v) => {
+                    out.push(v);
+                    i += 2;
+                }
+                None => out.push(b'%'),
+            },
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `code` and `state` from "GET /tidal?code=..&state=.. HTTP/1.1".
+fn read_redirect(request_line: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let path = request_line.split_whitespace().nth(1).unwrap_or("");
+    let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+    let mut code = None;
+    let mut state = None;
+    let mut error = None;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        match k {
+            "code" => code = Some(percent_decode(v)),
+            "state" => state = Some(percent_decode(v)),
+            "error_description" => error = Some(percent_decode(v)),
+            "error" if error.is_none() => error = Some(percent_decode(v)),
+            _ => {}
+        }
+    }
+    (code, state, error)
+}
+
+/// Waits (up to 5 minutes) for the browser to come back to localhost:8899
+/// with Tidal's answer. Listens on both 127.0.0.1 and ::1, because browsers
+/// may turn "localhost" into either.
+fn wait_for_redirect(listeners: Vec<std::net::TcpListener>) -> Result<String, String> {
+    use std::io::{BufRead, BufReader, Write};
+    let end = std::time::Instant::now() + Duration::from_secs(300);
+    while std::time::Instant::now() < end {
+        for l in &listeners {
+            if let Ok((mut stream, _)) = l.accept() {
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut line = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut line);
+                if !line.contains("/tidal") {
+                    let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                    continue;
+                }
+                let page = "<html><body style=\"font-family:sans-serif;background:#111;color:#eee;padding:40px\"><h2>Kickgate is connected to Tidal.</h2><p>You can close this tab.</p></body></html>";
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len()).as_bytes());
+                return Ok(line);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("The Tidal login took too long. Press Connect Tidal again".into())
+}
+
+/// Logs in with an official developer.tidal.com key: the browser opens Tidal's
+/// login page and comes back to http://localhost:8899/tidal.
+pub async fn login_browser(ctx: Ctx) -> Result<Status, String> {
+    let s = load(&ctx);
+    if s.client_id.is_empty() {
+        return Err("Paste a Tidal Client ID first".into());
+    }
+    let mut listeners = Vec::new();
+    for addr in [format!("127.0.0.1:{PORT}"), format!("[::1]:{PORT}")] {
+        if let Ok(l) = std::net::TcpListener::bind(&addr) {
+            let _ = l.set_nonblocking(true);
+            listeners.push(l);
+        }
+    }
+    if listeners.is_empty() {
+        return Err(format!("Port {PORT} is busy. Close the other program using it and try again"));
+    }
+    let verifier = random_text(48)?;
+    let state = random_text(16)?;
+    let q = [
+        ("response_type", "code"),
+        ("client_id", s.client_id.as_str()),
+        ("redirect_uri", REDIRECT),
+        ("scope", OFFICIAL_SCOPE),
+        ("code_challenge_method", "S256"),
+        ("code_challenge", &pkce_challenge(&verifier)),
+        ("state", state.as_str()),
+    ];
+    let url = reqwest::Url::parse_with_params("https://login.tidal.com/authorize", &q).map_err(|e| e.to_string())?;
+    open::that_detached(url.as_str()).map_err(|e| format!("Could not open the browser: {e}"))?;
+    let line = tokio::task::spawn_blocking(move || wait_for_redirect(listeners)).await.map_err(|e| e.to_string())??;
+    let (code, got_state, error) = read_redirect(&line);
+    if let Some(e) = error {
+        return Err(format!("Tidal login failed: {e}"));
+    }
+    if got_state.as_deref() != Some(state.as_str()) {
+        return Err("Tidal login failed (the answer didn't match). Try again".into());
+    }
+    let code = code.ok_or("Tidal sent no login code")?;
+    let mut form = vec![
+        ("grant_type", "authorization_code"),
+        ("client_id", s.client_id.as_str()),
+        ("code", code.as_str()),
+        ("redirect_uri", REDIRECT),
+        ("code_verifier", verifier.as_str()),
+    ];
+    if !s.client_secret.is_empty() {
+        form.push(("client_secret", s.client_secret.as_str()));
+    }
+    let r = client().post(format!("{AUTH}/token")).form(&form).send().await.map_err(|e| format!("Tidal couldn't be reached: {}", crate::why(&e)))?;
+    if !r.status().is_success() {
+        let code = r.status().as_u16();
+        let body = r.text().await.unwrap_or_default();
+        return Err(format!("Tidal login failed ({code}): {}", short(&body)));
+    }
+    let v: Value = r.json().await.map_err(|e| e.to_string())?;
+    let user_id = v.get("user_id").and_then(|u| u.as_u64().or_else(|| u.as_str().and_then(|s| s.parse().ok()))).unwrap_or(0);
+    let t: TokenAnswer = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    store_token(&ctx, t)?;
+    let mut s = load(&ctx);
+    s.kind = "official".into();
+    if s.user_id == 0 {
+        s.user_id = user_id;
+    }
+    save(&ctx, s)?;
+    official_me(&ctx).await;
+    Ok(status(&ctx))
+}
+
+/// Name, ID and country from Tidal's official API (best effort).
+async fn official_me(ctx: &Ctx) {
+    let Ok(s) = token(ctx).await else { return };
+    let r = client().get("https://openapi.tidal.com/v2/users/me").bearer_auth(&s.access_token).header("Accept", "application/vnd.api+json").send().await;
+    let Ok(r) = r else { return };
+    let Ok(v) = r.json::<Value>().await else { return };
+    let data = v.get("data").cloned().unwrap_or_default();
+    let attr = data.get("attributes").cloned().unwrap_or_default();
+    let mut s = load(ctx);
+    if let Some(id) = data.get("id").and_then(Value::as_str).and_then(|i| i.parse().ok()) {
+        s.user_id = id;
+    }
+    if let Some(c) = attr.get("country").and_then(Value::as_str) {
+        s.country = c.to_string();
+    }
+    if let Some(n) = attr.get("username").or_else(|| attr.get("firstName")).and_then(Value::as_str) {
+        s.username = n.to_string();
+    }
+    let _ = save(ctx, s);
+}
+
 fn store_token(ctx: &Ctx, t: TokenAnswer) -> Result<(), String> {
     let mut s = load(ctx);
     s.access_token = t.access_token;
@@ -286,11 +477,12 @@ async fn token(ctx: &Ctx) -> Result<Saved, String> {
     if s.refresh_token.is_empty() {
         return Err("Connect Tidal first (Settings > Account)".into());
     }
+    let scope = if s.kind == "official" { OFFICIAL_SCOPE } else { SCOPE };
     let mut form = vec![
         ("client_id", s.client_id.as_str()),
         ("refresh_token", s.refresh_token.as_str()),
         ("grant_type", "refresh_token"),
-        ("scope", SCOPE),
+        ("scope", scope),
     ];
     if !s.client_secret.is_empty() {
         form.push(("client_secret", s.client_secret.as_str()));
@@ -492,11 +684,52 @@ struct PlaybackInfo {
     manifest: String,
 }
 
+/// Official developer.tidal.com keys: asks Tidal's official API what it gives.
+/// Reports show it gives full songs only with protection (Widevine), which
+/// Kickgate never decrypts; then this says so clearly instead of a vague error.
+async fn official_stream(ctx: &Ctx, track_id: &str) -> Result<(Stream, String), String> {
+    let s = token(ctx).await?;
+    let country = if s.country.is_empty() { "US".to_string() } else { s.country.clone() };
+    let r = client()
+        .get(format!("https://openapi.tidal.com/v2/trackManifests/{track_id}"))
+        .query(&[
+            ("countryCode", country.as_str()),
+            ("manifestType", "MPEG_DASH"),
+            ("formats", "FLAC"),
+            ("uriScheme", "DATA"),
+            ("usage", "PLAYBACK"),
+            ("adaptive", "false"),
+        ])
+        .bearer_auth(&s.access_token)
+        .header("Accept", "application/vnd.api+json")
+        .send()
+        .await
+        .map_err(|e| format!("Tidal couldn't be reached: {}", crate::why(&e)))?;
+    let code = r.status().as_u16();
+    let body = r.text().await.unwrap_or_default();
+    eprintln!("[tidal] official manifest {code}: {}", short(&body));
+    if code != 200 {
+        return Err(format!("Tidal doesn't let this official key play songs ({code}). Kickgate needs a key that logs in with a code (see the Tidal guide)"));
+    }
+    let v: Value = serde_json::from_str(&body).unwrap_or_default();
+    let attr = v.get("data").and_then(|d| d.get("attributes")).cloned().unwrap_or_default();
+    if attr.get("trackPresentation").and_then(Value::as_str) == Some("PREVIEW") {
+        return Err("Tidal gives this official key only 30-second previews".into());
+    }
+    if attr.get("drmData").is_some_and(|d| !d.is_null()) || body.contains("ContentProtection") {
+        return Err("Tidal sends songs to this official key only protected (DRM). Kickgate plays only unprotected audio, natively. Use a key that logs in with a code (see the Tidal guide)".into());
+    }
+    Err("Tidal sent this official key unprotected audio in a format Kickgate can't play yet (DASH). Please tell the developers: this is good news".into())
+}
+
 /// The audio address of a song: lossless FLAC when Tidal gives it unprotected,
 /// otherwise the best unprotected quality below it.
 pub async fn stream(ctx: &Ctx, track_id: &str) -> Result<(Stream, String), String> {
     if !track_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("unknown Tidal song".into());
+    }
+    if load(ctx).kind == "official" {
+        return official_stream(ctx, track_id).await;
     }
     let mut last = String::new();
     for q in [Quality::Lossless, Quality::High] {
@@ -515,4 +748,27 @@ pub async fn stream(ctx: &Ctx, track_id: &str) -> Result<(Stream, String), Strin
         }
     }
     Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_answer_reads() {
+        let (code, state, err) = read_redirect("GET /tidal?code=ab%2Fc+d&state=xyz HTTP/1.1\r\n");
+        assert_eq!(code.as_deref(), Some("ab/c d"));
+        assert_eq!(state.as_deref(), Some("xyz"));
+        assert!(err.is_none());
+        let (code, _, err) = read_redirect("GET /tidal?error=access_denied&error_description=User%20said%20no HTTP/1.1");
+        assert!(code.is_none());
+        assert_eq!(err.as_deref(), Some("User said no"));
+        assert_eq!(percent_decode("100%"), "100%");
+    }
+
+    #[test]
+    fn pkce_challenge_matches_the_rfc_example() {
+        // RFC 7636 appendix B
+        assert_eq!(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
 }

@@ -193,6 +193,15 @@ impl App {
         self.ctx.spawn(async move {
             let code = match kickgate_backend::tidal::login_start(ctx.clone(), client_id, secret).await {
                 Ok(c) => c,
+                // an official developer.tidal.com key: log in through the browser
+                Err(e) if e == kickgate_backend::tidal::BROWSER => {
+                    later(|app| {
+                        app.ui.set_tidal_secret("".into());
+                        app.toast("Log in to Tidal in your browser, then come back here");
+                    });
+                    let res = kickgate_backend::tidal::login_browser(ctx).await;
+                    return later(move |app| app.tidal_connected(res.map(|_| ())));
+                }
                 Err(e) => return later(move |app| app.toast(&e)),
             };
             let shown = code.user_code.clone();
@@ -202,22 +211,24 @@ impl App {
                 app.toast("Log in on Tidal's page in your browser and type the code shown in Settings");
             });
             let res = kickgate_backend::tidal::login_wait(ctx, code).await;
-            later(move |app| {
-                app.ui.set_tidal_code("".into());
-                match res {
-                    Ok(_) => {
-                        app.toast("Tidal is connected");
-                        if app.source() == MusicSource::Tidal {
-                            app.boot();
-                        } else {
-                            app.switch_source(MusicSource::Tidal);
-                        }
-                    }
-                    Err(e) => app.toast(&e),
-                }
-                app.refresh_settings();
-            });
+            later(move |app| app.tidal_connected(res.map(|_| ())));
         });
+    }
+
+    fn tidal_connected(&mut self, res: Result<(), String>) {
+        self.ui.set_tidal_code("".into());
+        match res {
+            Ok(()) => {
+                self.toast("Tidal is connected");
+                if self.source() == MusicSource::Tidal {
+                    self.boot();
+                } else {
+                    self.switch_source(MusicSource::Tidal);
+                }
+            }
+            Err(e) => self.toast(&e),
+        }
+        self.refresh_settings();
     }
 
     /// The setup page: check the Client ID with Spotify, then log in in the browser.

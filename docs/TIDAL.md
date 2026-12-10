@@ -48,6 +48,14 @@ The key and your login are saved only on your computer, in `tidal.json` in
 Kickgate's data folder (`%APPDATA%\app.kickgate.desktop`). **Log out** in Settings
 removes the login.
 
+## Official developer.tidal.com keys
+
+A key from your own app on developer.tidal.com logs in through the browser: add
+`http://localhost:8899/tidal` as **Redirect URI** in that app, then press **Connect Tidal**.
+Reports (November 2026) say Tidal gives such keys full songs **only protected (DRM)**.
+Kickgate plays natively and never decrypts, so it can't play those; it tells you so
+when you press play. Search and playlists may still work.
+
 ## If something goes wrong
 
 - *"Tidal refused this Client ID"*: the key can't log in with a code. Try another.
