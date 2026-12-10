@@ -87,6 +87,8 @@ export component PlayerBar inherits Rectangle {
     in property <bool> cover-tint;
     // e.g. "AAC 256 kbps" (what Spotify's web player sends), "LIVE" for radio
     in property <string> quality;
+    // which service plays the song: "Spotify", "Tidal", "Radio" (empty = none)
+    in property <string> service;
     in-out property <float> volume: 0.8;
     callback toggle();
     callback next();
@@ -134,8 +136,17 @@ export component PlayerBar inherits Rectangle {
                 Text { text: now.title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; max-width: 220px; }
                 Text { text: now.artists; color: Theme.text-2; font-size: 12px; overflow: elide; max-width: 220px; }
                 // sound quality under the song (e.g. AAC 256 kbps, LIVE), then where it plays from
-                if now.source != "" || quality != "": HorizontalLayout {
+                if now.source != "" || quality != "" || service != "": HorizontalLayout {
                     spacing: 6px;
+                    if service != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 16px;
+                        width: svc.preferred-width + 10px;
+                        border-radius: 3px;
+                        border-width: 1px;
+                        border-color: service == "Spotify" ? #1ed760 : Theme.text-2;
+                        svc := Text { text: service.to-uppercase(); color: service == "Spotify" ? #1ed760 : Theme.text; font-size: 9px; font-weight: 800; letter-spacing: 0.5px; vertical-alignment: center; horizontal-alignment: center; }
+                    }
                     if quality != "": Text { text: quality; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
                     if quality != "" && now.source != "": Text { text: "·"; color: Theme.text-3; font-size: 11px; vertical-alignment: center; }
                     if now.source != "": Text { text: now.source; color: Theme.text-3; font-size: 11px; overflow: elide; max-width: 170px; vertical-alignment: center; }

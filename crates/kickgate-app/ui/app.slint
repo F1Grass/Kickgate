@@ -165,6 +165,7 @@ export component AppWindow inherits Window {
     in property <Song> current-song;
     in property <bool> can-back;
     in property <string> quality;
+    in property <string> service;
     in property <bool> can-forward;
     in property <string> up-next-note;
     in property <bool> shuffle;
@@ -509,6 +510,7 @@ export component AppWindow inherits Window {
             panel-open: root.panel-open;
             cover-tint: root.cover-tint;
             quality: root.quality;
+            service: root.service;
             menu => { root.song-menu("now", 0); }
             volume <=> root.volume;
             toggle => { root.toggle(); }

@@ -184,6 +184,9 @@ pub struct App {
     mini: Option<crate::MiniWindow>,
     nav: nav::Nav,
     lyrics_state: lyrics::LyricsState,
+    /// Quality the player reported for the current song (e.g. Tidal's FLAC);
+    /// None = the usual text for the service.
+    stream_quality: Option<String>,
     lastfm: lastfm::LastFm,
     mood_list: mood::MoodList,
     /// media keys, Windows' media overlay and global shortcuts
@@ -232,6 +235,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         mini: None,
         nav: nav::Nav::default(),
         lyrics_state: lyrics::LyricsState::default(),
+        stream_quality: None,
         lastfm: lastfm::LastFm::default(),
         mood_list: mood::MoodList::default(),
         media: None,
@@ -1443,9 +1447,25 @@ impl App {
         self.fetch_covers();
     }
 
-    fn refresh_now(&mut self) {
+    /// Which service plays now and the sound quality, shown under the song so
+    /// it is always clear whether a song comes from Spotify or Tidal.
+    fn service_and_quality(&self) -> (&'static str, String) {
+        if self.world.station.is_some() {
+            return ("Radio", "LIVE".into());
+        }
+        let Some(cur) = self.queue.current.as_ref() else { return ("", String::new()) };
+        if cur.uri.starts_with("tidal:") {
+            let q = self.stream_quality.clone().unwrap_or_default();
+            return ("Tidal", tidal_quality_text(&q));
+        }
         // Spotify's web player streams AAC at 256 kbit/s for Premium
-        self.ui.set_quality(if self.world.station.is_some() { "LIVE".into() } else if self.queue.current.is_some() { "AAC 256 kbps".into() } else { "".into() });
+        ("Spotify", "AAC 256 kbps".into())
+    }
+
+    fn refresh_now(&mut self) {
+        let (service, quality) = self.service_and_quality();
+        self.ui.set_service(service.into());
+        self.ui.set_quality(quality.into());
         if let Some(cur) = self.queue.current.clone() {
             let liked = self.liked.contains(&cur.id);
             let why = self.why.get(&cur.id).cloned().unwrap_or_default();
@@ -1642,5 +1662,17 @@ mod tests {
         for (id, _) in MOODS {
             assert!(serde_json::from_value::<kickgate_core::flow::Mood>(json!(id)).is_ok(), "{id}");
         }
+    }
+}
+
+/// Tidal's quality names in plain words ("LOSSLESS" -> "FLAC 16-bit/44.1 kHz").
+fn tidal_quality_text(q: &str) -> String {
+    match q {
+        "" => String::new(),
+        "LOSSLESS" => "FLAC 16-bit/44.1 kHz".into(),
+        "HI_RES" | "HI_RES_LOSSLESS" => "FLAC Hi-Res".into(),
+        "HIGH" => "AAC 320 kbps".into(),
+        "LOW" => "AAC 96 kbps".into(),
+        other => other.replace('_', " "),
     }
 }
