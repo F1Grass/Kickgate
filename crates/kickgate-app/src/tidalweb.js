@@ -25,7 +25,27 @@
     }
     return null;
   }
-  const getStore = () => store || (store = findStore());
+  const log = (message) => send({ type: "log", message: String(message).slice(0, 600) });
+  window.addEventListener("error", (e) => log("js error: " + (e.message || e)));
+  // remembers Tidal's own recent actions (names + payload keys) to see how its
+  // player starts songs when something doesn't work
+  const seen = [];
+  function watch(s) {
+    if (!s || s.__kg) return s;
+    const orig = s.dispatch.bind(s);
+    s.dispatch = (a) => {
+      try {
+        if (a && a.type && !/progress|TIME_UPDATE|SET_CURRENT_TIME/i.test(a.type)) {
+          seen.push(a.type + " " + JSON.stringify(a.payload || {}).slice(0, 160));
+          if (seen.length > 25) seen.shift();
+        }
+      } catch (e) {}
+      return orig(a);
+    };
+    s.__kg = true;
+    return s;
+  }
+  const getStore = () => store || (store = watch(findStore()));
   const state = () => { const s = getStore(); try { return s ? s.getState() : null; } catch (e) { return null; } };
   const dispatch = (type, payload) => { const s = getStore(); if (s) s.dispatch({ type, payload }); return !!s; };
 
@@ -47,11 +67,22 @@
     const g = ++gen;
     want = String(id);
     ended = false;
-    // 1) ask Tidal's player directly to play just this song
-    dispatch("playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [Number(id)], fromIndex: 0 });
-    for (let i = 0; i < 12; i++) {
-      await delay(250);
-      if (g !== gen) return;
+    log("play " + want + " store=" + !!getStore() + " now=" + productId() + " at " + location.pathname);
+    // 1) ask Tidal's player directly to play just this song (a few known shapes)
+    const tries = [
+      ["playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [Number(id)], fromIndex: 0 }],
+      ["playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [String(id)] }],
+      ["playQueue/RESET", { context: { type: "UNKNOWN" }, items: [{ id: Number(id), type: "track" }], currentIndex: 0, autoplay: true }],
+    ];
+    dispatch("content/LOAD_SINGLE_MEDIA_ITEM", { id: Number(id), itemType: "track" });
+    for (const [t, p] of tries) {
+      try { dispatch(t, p); } catch (e) { log(t + " threw " + e); }
+      for (let i = 0; i < 8; i++) {
+        await delay(250);
+        if (g !== gen) return;
+        if (productId() === want) break;
+      }
+      log(t + " -> now " + productId());
       if (productId() === want) break;
     }
     // 2) otherwise open the song's page and press its play button
@@ -67,7 +98,15 @@
         if (b) { b.click(); pressed = true; break; }
         await delay(250);
       }
-      if (!pressed) { send({ type: "error", message: "Tidal's player didn't start this song" }); return; }
+      if (!pressed) {
+        const rows = Array.from(document.querySelectorAll('[data-test="tracklist-row"]')).slice(0, 3).map((r) => r.getAttribute("data-track-id"));
+        const tests = Array.from(new Set(Array.from(document.querySelectorAll("[data-test]")).map((e) => e.getAttribute("data-test")))).slice(0, 60);
+        log("no play button at " + location.pathname + " rows=" + JSON.stringify(rows) + " data-test=" + JSON.stringify(tests));
+        log("tidal's recent actions: " + JSON.stringify(seen));
+        send({ type: "error", message: "Tidal's player didn't start this song" });
+        return;
+      }
+      log("pressed the song's play button");
     }
     dispatch("playbackControls/PLAY");
     if (positionMs > 0) {
@@ -135,5 +174,6 @@
     }
   }
   setInterval(tick, 500);
+  window.KGT.debug = () => log("debug now=" + productId() + " recent=" + JSON.stringify(seen));
   send({ type: "loaded", host: location.host });
 })();

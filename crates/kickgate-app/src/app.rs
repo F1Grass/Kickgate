@@ -587,6 +587,7 @@ impl App {
                     self.on_player_event(Event::State { uri: kickgate_core::source::tidal_uri(&id), paused, position: position_ms });
                 }
             }
+            W::Log { message } => eprintln!("[tidal web js] {message}"),
             W::Error { message } => {
                 eprintln!("[tidal web] {message}");
                 self.toast(&message);

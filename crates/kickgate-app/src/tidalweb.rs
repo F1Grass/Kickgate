@@ -20,6 +20,7 @@ pub enum Event {
     Page { logged_in: bool },
     State { id: String, paused: bool, position_ms: u32, quality: String, bit_depth: u32, sample_rate: u32 },
     Error { message: String },
+    Log { message: String },
 }
 
 #[cfg(windows)]
