@@ -35,3 +35,11 @@ client ID make it hang silently. librespot stays as a fallback for accounts it s
 
 Trade-off: the SDK's audio is DRM-protected and cannot be processed, so true crossfade/beatmatching
 is limited to volume fades in this mode. Other platforms (Android, TV) need a separate check.
+
+## Update (2026-12-10): Tidal as a second music source
+
+Kickgate can now play from Tidal instead of Spotify (Settings → Account → Music source).
+Here Kickgate gets the audio file itself (only when Tidal sends it unprotected), streams it into
+memory and plays it with rodio (`crates/kickgate-backend/src/tidal_player.rs`). That makes lossless
+possible and, next, real DJ Mix with crossfades and beatmatching, which Spotify's player can't do.
+It uses Tidal's private API with a key each user pastes; see [TIDAL.md](TIDAL.md) for the risks.

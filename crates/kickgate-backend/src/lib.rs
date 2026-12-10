@@ -21,6 +21,8 @@ pub mod setup;
 pub mod sp_limit;
 pub mod spotify;
 pub mod storage;
+pub mod tidal;
+pub mod tidal_player;
 pub mod style_lookup;
 pub mod viz;
 pub mod world_radio;

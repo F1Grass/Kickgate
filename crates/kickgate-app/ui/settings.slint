@@ -124,6 +124,14 @@ export component SettingsPage inherits Rectangle {
     in property <string> account-desc;
     in-out property <string> client-id;
     in property <string> version;
+    // music source (Spotify or Tidal) and the Tidal login
+    in property <string> music-source: "spotify";
+    in property <string> tidal-title;
+    in property <string> tidal-desc;
+    in property <bool> tidal-connected;
+    in property <string> tidal-code;
+    in-out property <string> tidal-client-id;
+    in-out property <string> tidal-secret;
     // playback
     in property <string> learned;
     in property <bool> forget-armed;
@@ -145,6 +153,7 @@ export component SettingsPage inherits Rectangle {
     callback action(string);
     callback set-setting(string, bool);
     callback connect(string);
+    callback connect-tidal(string, string);
     callback save-lb(string);
 
     ScrollView {
@@ -168,6 +177,52 @@ export component SettingsPage inherits Rectangle {
             Rectangle { height: 8px; }
 
             if tab == "account": VerticalLayout {
+                GroupTitle { text: "MUSIC SOURCE"; }
+                Rectangle { height: 8px; }
+                Group {
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+                        Text { text: "Where your music comes from"; color: Theme.text; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Segment { text: "Spotify"; on: music-source == "spotify"; clicked => { action("source:spotify"); } }
+                            Segment { text: "Tidal"; on: music-source == "tidal"; clicked => { action("source:tidal"); } }
+                        }
+                        Text { text: "One at a time: your library, search and player follow the source you pick. Lossless sound and DJ Mix work only with Tidal and local files. Home, Flow and Radio use Spotify for now."; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
+                GroupTitle { text: "TIDAL ACCOUNT"; }
+                Rectangle { height: 8px; }
+                Group {
+                    Line {
+                        title: tidal-title;
+                        desc: tidal-desc;
+                        if tidal-connected: GhostButton { y: (parent.height - self.height) / 2; text: "Log out"; clicked => { action("tidal-logout"); } }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+                        Text { text: "Tidal Client ID and secret"; color: Theme.text; font-weight: 600; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Field { horizontal-stretch: 1; placeholder: "Client ID"; text <=> root.tidal-client-id; }
+                            Field { horizontal-stretch: 1; secret: true; placeholder: "Client secret (if it has one)"; text <=> root.tidal-secret; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            PrimaryButton { text: "Connect Tidal"; clicked => { connect-tidal(root.tidal-client-id, root.tidal-secret); } }
+                            GhostButton { y: (parent.height - self.height) / 2; text: "Tidal guide"; clicked => { action("tidal-guide"); } }
+                        }
+                        if tidal-code != "": Text { text: "Your code: " + tidal-code; color: Theme.accent; font-weight: 700; font-size: 22px; }
+                        Text { text: "Kickgate does not include a Tidal key: paste your own (the Tidal guide explains). Then log in on Tidal's page in your browser and type the code shown here. A Tidal subscription is required."; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
+                    }
+                }
                 GroupTitle { text: "SPOTIFY ACCOUNT"; }
                 Rectangle { height: 8px; }
                 Group {

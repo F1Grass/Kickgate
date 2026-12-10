@@ -3,6 +3,7 @@
 
 use super::*;
 use kickgate_backend::filters::{self, Snapshot};
+use kickgate_core::source::MusicSource;
 
 use crate::{SettingGroup, SettingRow, StatTile};
 
@@ -123,6 +124,19 @@ impl App {
         let name = artist_name(&self.filter, id);
         let res = match what {
             "setup-guide" => kickgate_backend::setup::open_link("guide".into()).map(|_| None),
+            "tidal-guide" => kickgate_backend::tidal::open_guide().map(|_| None),
+            "source" => {
+                self.switch_source(MusicSource::parse(id));
+                Ok(None)
+            }
+            "tidal-logout" => kickgate_backend::tidal::log_out(&self.ctx).map(|_| {
+                kickgate_backend::tidal_player::stop();
+                self.toast("Logged out of Tidal");
+                if self.source() == MusicSource::Tidal {
+                    self.switch_source(MusicSource::Spotify);
+                }
+                None
+            }),
             "evidence" => filters::open_evidence(id.into()).map(|_| None),
             // forgetting is asked twice: the first click only arms the button
             "forget" => {
@@ -167,6 +181,41 @@ impl App {
                     app.refresh_settings();
                 }
                 Err(e) => app.toast(&e),
+            });
+        });
+    }
+
+    /// Settings > Account > Connect Tidal: shows a code to type on Tidal's page,
+    /// then waits until Tidal says you logged in.
+    pub(super) fn connect_tidal(&mut self, client_id: String, secret: String) {
+        self.ui.set_tidal_code("".into());
+        let ctx = self.ctx.clone();
+        self.ctx.spawn(async move {
+            let code = match kickgate_backend::tidal::login_start(ctx.clone(), client_id, secret).await {
+                Ok(c) => c,
+                Err(e) => return later(move |app| app.toast(&e)),
+            };
+            let shown = code.user_code.clone();
+            later(move |app| {
+                app.ui.set_tidal_secret("".into());
+                app.ui.set_tidal_code(shown.into());
+                app.toast("Log in on Tidal's page in your browser and type the code shown in Settings");
+            });
+            let res = kickgate_backend::tidal::login_wait(ctx, code).await;
+            later(move |app| {
+                app.ui.set_tidal_code("".into());
+                match res {
+                    Ok(_) => {
+                        app.toast("Tidal is connected");
+                        if app.source() == MusicSource::Tidal {
+                            app.boot();
+                        } else {
+                            app.switch_source(MusicSource::Tidal);
+                        }
+                    }
+                    Err(e) => app.toast(&e),
+                }
+                app.refresh_settings();
             });
         });
     }
@@ -231,6 +280,20 @@ impl App {
             self.ui.set_client_id(setup.client_id.into());
         }
         self.ui.set_version(format!("v{} BETA", kickgate_backend::app_info().version).into());
+        // music source + Tidal
+        self.ui.set_music_source(self.source().as_str().into());
+        let td = kickgate_backend::tidal::status(&self.ctx);
+        self.ui.set_tidal_connected(td.connected);
+        if td.connected {
+            self.ui.set_tidal_title(if td.username.is_empty() { "Connected".into() } else { td.username.clone().into() });
+            self.ui.set_tidal_desc(format!("Connected to Tidal{}. Songs play in lossless (FLAC) when Tidal allows it.", if td.country.is_empty() { String::new() } else { format!(" ({})", td.country) }).into());
+        } else {
+            self.ui.set_tidal_title("Not connected".into());
+            self.ui.set_tidal_desc("Paste a Tidal Client ID below and connect.".into());
+        }
+        if self.ui.get_tidal_client_id().is_empty() {
+            self.ui.set_tidal_client_id(td.client_id.into());
+        }
         // playback
         let learned = kickgate_backend::storage::rec_summary(self.ctx.storage());
         self.ui.set_learned(

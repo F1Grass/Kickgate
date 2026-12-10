@@ -15,6 +15,7 @@ use kickgate_backend::library::Playlist;
 use kickgate_backend::queue::{Action, Queue};
 use kickgate_backend::spotify::{Api, UiTrack};
 use kickgate_backend::Ctx;
+use kickgate_core::source::MusicSource;
 use serde_json::json;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -215,6 +216,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     wire(&ui);
+    kickgate_backend::tidal_player::set_listener(|e| later(move |app| app.on_tidal_event(e)));
     with_app(move |app| {
         app.load_settings();
         app.load_flow_prefs();
@@ -358,6 +360,7 @@ fn wire(ui: &AppWindow) {
     ui.on_settings_action(|a| with_app(move |app| app.settings_action(&a)));
     ui.on_set_setting(|k, v| with_app(move |app| app.set_setting(&k, v)));
     ui.on_connect_spotify(|id| with_app(move |app| app.connect_spotify(id.to_string())));
+    ui.on_connect_tidal(|id, secret| with_app(move |app| app.connect_tidal(id.to_string(), secret.to_string())));
     ui.on_save_lb(|t| with_app(move |app| app.save_lb(t.to_string())));
     ui.on_open_filter(|| with_app(move |app| app.settings_open("ai")));
 }
@@ -398,6 +401,9 @@ impl App {
     // ---------- start-up ----------
 
     fn boot(&mut self) {
+        if self.source() == MusicSource::Tidal {
+            return self.boot_tidal();
+        }
         let setup = kickgate_backend::setup::setup_status(self.ctx.clone());
         if !setup.connected {
             // first start: the setup page shows on Home until Spotify is connected
@@ -431,7 +437,89 @@ impl App {
         });
         self.load_home();
         self.load_playlists();
-        self.start_player();
+        if self.player.is_none() {
+            self.start_player();
+        }
+    }
+
+    fn source(&self) -> MusicSource {
+        kickgate_backend::library::source(&self.ctx)
+    }
+
+    /// Start with Tidal as the music source: your Tidal playlists and search.
+    /// Home, Flow and Radio still need Spotify, so Home says so.
+    fn boot_tidal(&mut self) {
+        self.ui.set_setup_needed(false);
+        let st = kickgate_backend::tidal::status(&self.ctx);
+        self.connected = st.connected;
+        if !st.connected {
+            self.ui.set_home_status("Connect Tidal in Settings > Account to see your music.".into());
+            self.ui.set_library_note("Connect Tidal in Settings > Account.".into());
+            return;
+        }
+        self.ui.set_home_status("Tidal is your music source. Your playlists and Search use Tidal; Home, Flow and Radio use Spotify for now.".into());
+        let first = st.username.split(|c: char| c.is_whitespace() || c == '@').next().unwrap_or("").to_string();
+        let (_, greeting) = crate::clock::date_and_greeting();
+        self.ui.set_greeting(if first.is_empty() { format!("{greeting}.") } else { format!("{greeting}, {first}.") }.into());
+        self.ui.set_avatar(model::initial(&st.username));
+        self.load_playlists();
+        // the hidden page still plays world radio
+        if self.player.is_none() {
+            self.start_player();
+        }
+    }
+
+    /// Settings > Account > Music source.
+    pub(super) fn switch_source(&mut self, to: MusicSource) {
+        if to == self.source() {
+            return;
+        }
+        if let Err(e) = kickgate_backend::library::set_source(&self.ctx, to) {
+            return self.toast(&e);
+        }
+        // stop what plays and forget the other source's lists
+        if self.queue.playing {
+            self.cmd(json!({ "type": "pause" }));
+            self.queue.playing = false;
+        }
+        kickgate_backend::tidal_player::stop();
+        self.playlists.clear();
+        self.playlist_cache.clear();
+        self.search_songs.clear();
+        self.search_playlists.clear();
+        self.open_playlist.clear();
+        self.refresh_playlists();
+        self.refresh_search();
+        self.toast(&format!("Music source: {}", to.label()));
+        self.boot();
+        // the page skipped Spotify's login while Tidal was the source
+        if to == MusicSource::Spotify && self.device_id.is_none() && self.player.is_some() {
+            self.cmd(json!({ "type": "start" }));
+        }
+    }
+
+    fn playing_tidal(&self) -> bool {
+        self.queue.current.as_ref().is_some_and(|t| MusicSource::of_uri(&t.uri) == MusicSource::Tidal)
+    }
+
+    /// What the Tidal player reports, handled like Spotify's player.
+    fn on_tidal_event(&mut self, e: kickgate_backend::tidal_player::PlayerEvent) {
+        use kickgate_backend::tidal_player::PlayerEvent as T;
+        match e {
+            T::State { uri, paused, position_ms } => {
+                if self.playing_tidal() {
+                    self.on_player_event(Event::State { uri, paused, position: position_ms });
+                }
+            }
+            T::Loading { .. } => {}
+            T::Started { uri, quality } => eprintln!("[tidal] playing {uri} ({quality})"),
+            T::Error(msg) => {
+                eprintln!("[tidal] {msg}");
+                self.queue.playing = false;
+                self.toast(&msg);
+                self.refresh_player();
+            }
+        }
     }
 
     fn allowlist(&self) -> Vec<String> {
@@ -503,6 +591,20 @@ impl App {
     }
 
     fn cmd(&self, c: serde_json::Value) {
+        use kickgate_backend::tidal_player as tp;
+        let kind = c.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        if kind == "volume" {
+            tp::set_volume(c.get("value").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32);
+        }
+        if self.playing_tidal() {
+            match kind {
+                "pause" => return tp::pause(),
+                "resume" => return tp::resume(),
+                "seek" => return tp::seek(c.get("ms").and_then(|v| v.as_u64()).unwrap_or(0) as u32),
+                "activate" => return,
+                _ => {}
+            }
+        }
         if let Some(p) = &self.player {
             p.cmd(c);
         }
@@ -510,6 +612,8 @@ impl App {
 
     fn on_player_event(&mut self, ev: Event) {
         match ev {
+            // with Tidal as the source the page only plays world radio: no Spotify login
+            Event::PageReady if self.source() == MusicSource::Tidal => {}
             Event::PageReady => self.cmd(json!({ "type": "start" })),
             Event::NeedToken => {
                 let ctx = self.ctx.clone();
@@ -577,6 +681,15 @@ impl App {
     }
 
     fn play_uri(&mut self, uri: String, position_ms: u32) {
+        if MusicSource::of_uri(&uri) == MusicSource::Tidal {
+            if let Some(p) = &self.player {
+                p.cmd(json!({ "type": "pause" }));
+            }
+            kickgate_backend::tidal_player::set_volume(self.ui.get_volume());
+            kickgate_backend::tidal_player::play(&self.ctx, uri, position_ms);
+            return;
+        }
+        kickgate_backend::tidal_player::stop();
         let Some(device) = self.device_id.clone() else {
             self.toast(if self.connected { "Spotify's player is still starting, try again in a moment" } else { "Connect Spotify first" });
             self.queue.playing = false;

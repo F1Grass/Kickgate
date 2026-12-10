@@ -200,6 +200,14 @@ pub fn ai_filter(extra_allowlist: Vec<String>) -> AiFilter {
     build(&f().saved.lock().unwrap(), extra_allowlist)
 }
 
+/// Lower-case name -> ID of every artist on the community list (confirmed and
+/// likely AI). Tidal songs are matched to the list by artist name, because the
+/// list holds Spotify IDs.
+pub fn ai_artist_names() -> std::collections::HashMap<String, String> {
+    let bl = &ai_filter(Vec::new()).blocklist;
+    bl.confirmed().into_iter().chain(bl.suspects()).map(|e| (e.name.trim().to_lowercase(), e.id)).collect()
+}
+
 // ---------- what the page gets ----------
 
 #[derive(Serialize)]

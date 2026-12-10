@@ -99,6 +99,13 @@ export component AppWindow inherits Window {
     in property <string> account-desc;
     in-out property <string> client-id;
     in property <string> version;
+    in property <string> music-source: "spotify";
+    in property <string> tidal-title;
+    in property <string> tidal-desc;
+    in property <bool> tidal-connected;
+    in property <string> tidal-code;
+    in-out property <string> tidal-client-id;
+    in-out property <string> tidal-secret;
     in property <string> learned;
     in property <bool> forget-armed;
     in property <bool> lb-saved;
@@ -194,6 +201,7 @@ export component AppWindow inherits Window {
     callback settings-action(string);
     callback set-setting(string, bool);
     callback connect-spotify(string);
+    callback connect-tidal(string, string);
     callback save-lb(string);
     callback open-filter();
     callback close-full();
@@ -373,6 +381,13 @@ export component AppWindow inherits Window {
                     account-desc: root.account-desc;
                     client-id <=> root.client-id;
                     version: root.version;
+                    music-source: root.music-source;
+                    tidal-title: root.tidal-title;
+                    tidal-desc: root.tidal-desc;
+                    tidal-connected: root.tidal-connected;
+                    tidal-code: root.tidal-code;
+                    tidal-client-id <=> root.tidal-client-id;
+                    tidal-secret <=> root.tidal-secret;
                     learned: root.learned;
                     forget-armed: root.forget-armed;
                     lb-saved: root.lb-saved;
@@ -390,6 +405,7 @@ export component AppWindow inherits Window {
                     action(a) => { root.settings-action(a); }
                     set-setting(k, v) => { root.set-setting(k, v); }
                     connect(id) => { root.connect-spotify(id); }
+                    connect-tidal(id, secret) => { root.connect-tidal(id, secret); }
                     save-lb(t) => { root.save-lb(t); }
                 }
 
