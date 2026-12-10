@@ -477,6 +477,8 @@ impl App {
         self.ui.set_greeting(if first.is_empty() { format!("{greeting}.") } else { format!("{greeting}, {first}.") }.into());
         self.ui.set_avatar(model::initial(&st.username));
         self.load_playlists();
+        // open Tidal's hidden player now, so the first song starts at once
+        self.warm_tidal_web(0);
         // the hidden page still plays world radio
         if self.player.is_none() {
             self.start_player();
@@ -528,16 +530,35 @@ impl App {
     }
 
     fn ensure_tidal_web(&mut self) {
+        if let Err(e) = self.open_tidal_web() {
+            self.toast(&format!("Tidal's player could not start: {e}"));
+        }
+    }
+
+    fn open_tidal_web(&mut self) -> Result<(), String> {
         if self.tidal_web.is_some() {
-            return;
+            return Ok(());
         }
         self.tidal_web_ready = false;
-        match crate::tidalweb::TidalWeb::new(self.ui.window(), self.ctx.data_dir(), |ev| later(move |app| app.on_tidal_web(ev))) {
-            Ok(w) => {
-                self.tidal_web = Some(w);
-                self.tidal_login_shown = false;
+        let w = crate::tidalweb::TidalWeb::new(self.ui.window(), self.ctx.data_dir(), |ev| later(move |app| app.on_tidal_web(ev)))?;
+        self.tidal_web = Some(w);
+        self.tidal_login_shown = false;
+        Ok(())
+    }
+
+    /// At start with Tidal as the source: loads Tidal's page in the background
+    /// (the window may not be ready yet, so it tries again for a few seconds).
+    fn warm_tidal_web(&mut self, attempt: u32) {
+        if self.source() != MusicSource::Tidal || !self.tidal_uses_web() || self.tidal_web.is_some() {
+            return;
+        }
+        match self.open_tidal_web() {
+            Ok(()) => eprintln!("[tidal web] warmed up at start (attempt {})", attempt + 1),
+            Err(e) if attempt < 30 => {
+                eprintln!("[tidal web] not created yet: {e}");
+                slint::Timer::single_shot(Duration::from_millis(500), move || with_app(move |app| app.warm_tidal_web(attempt + 1)));
             }
-            Err(e) => self.toast(&format!("Tidal's player could not start: {e}")),
+            Err(e) => eprintln!("[tidal web] could not start: {e}"),
         }
     }
 

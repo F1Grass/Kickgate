@@ -216,6 +216,21 @@
     return !!st && st.playbackControls !== undefined && document.readyState === "complete" && !loginButton();
   }
 
+  // loads the browser's Widevine module once in the background, so the first
+  // song does not wait for it (it only asks whether Widevine is there)
+  let drmWarm = false;
+  async function warmDrm() {
+    if (drmWarm || !navigator.requestMediaKeySystemAccess) return;
+    drmWarm = true;
+    const t = Date.now();
+    try {
+      const cfg = [{ initDataTypes: ["cenc"], audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }, { contentType: 'audio/mp4; codecs="flac"' }] }];
+      const access = await navigator.requestMediaKeySystemAccess("com.widevine.alpha", cfg);
+      await access.createMediaKeys();
+      log("drm warm " + (Date.now() - t) + " ms");
+    } catch (e) { log("drm warm failed: " + e); }
+  }
+
   let reportedLogin = null;
   const started = Date.now();
   function tick() {
@@ -226,6 +241,7 @@
     const sure = li || loginButton() || Date.now() - started > 15000;
     if (li !== reportedLogin && sure) {
       reportedLogin = li;
+      if (li) warmDrm();
       send({ type: "page", logged_in: li });
     }
     if (!want) return;
