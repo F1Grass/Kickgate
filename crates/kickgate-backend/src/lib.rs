@@ -23,6 +23,7 @@ pub mod spotify;
 pub mod storage;
 pub mod tidal;
 pub mod tidal_player;
+pub mod tidal_v2;
 pub mod style_lookup;
 pub mod viz;
 pub mod world_radio;

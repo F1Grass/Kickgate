@@ -188,6 +188,26 @@ pub fn image_url(id: &str, w: u32, h: u32) -> Option<String> {
     Some(format!("https://resources.tidal.com/images/{}/{w}x{h}.jpg", id.replace('-', "/")))
 }
 
+/// Tidal's official API gives durations like "PT3M21S" (ISO 8601). Milliseconds.
+pub fn iso_duration_ms(s: &str) -> u32 {
+    let Some(rest) = s.trim().strip_prefix("PT").or_else(|| s.trim().strip_prefix("pt")) else { return 0 };
+    let mut total = 0f64;
+    let mut num = String::new();
+    for c in rest.chars() {
+        match c {
+            '0'..='9' | '.' => num.push(c),
+            'H' | 'h' => total += num.parse::<f64>().unwrap_or(0.0) * 3600.0,
+            'M' | 'm' => total += num.parse::<f64>().unwrap_or(0.0) * 60.0,
+            'S' | 's' => total += num.parse::<f64>().unwrap_or(0.0),
+            _ => return 0,
+        }
+        if c.is_ascii_alphabetic() {
+            num.clear();
+        }
+    }
+    (total * 1000.0).round() as u32
+}
+
 /// What Tidal answers while you haven't typed the login code yet.
 pub fn login_pending(error: &str) -> bool {
     matches!(error, "authorization_pending" | "slow_down")
@@ -233,6 +253,14 @@ mod tests {
         assert_eq!(t.full_title(), "Song (Live)");
         assert!(t.playable());
         assert_eq!(t.cover_url().unwrap(), "https://resources.tidal.com/images/ab/cd/640x640.jpg");
+    }
+
+    #[test]
+    fn iso_durations() {
+        assert_eq!(iso_duration_ms("PT3M21S"), 201_000);
+        assert_eq!(iso_duration_ms("PT1H0M2.5S"), 3_602_500);
+        assert_eq!(iso_duration_ms("PT45S"), 45_000);
+        assert_eq!(iso_duration_ms("3:21"), 0);
     }
 
     #[test]

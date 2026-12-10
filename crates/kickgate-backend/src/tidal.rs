@@ -35,28 +35,28 @@ const MAX_PLAYLISTS: usize = 500;
 const MAX_SONGS: usize = 2000;
 
 #[derive(Serialize, Deserialize, Default, Clone)]
-struct Saved {
+pub(crate) struct Saved {
     #[serde(default)]
-    client_id: String,
+    pub(crate) client_id: String,
     #[serde(default)]
-    client_secret: String,
+    pub(crate) client_secret: String,
     #[serde(default)]
-    access_token: String,
+    pub(crate) access_token: String,
     #[serde(default)]
-    refresh_token: String,
+    pub(crate) refresh_token: String,
     /// unix seconds
     #[serde(default)]
-    expires_at: u64,
+    pub(crate) expires_at: u64,
     #[serde(default)]
-    user_id: u64,
+    pub(crate) user_id: u64,
     #[serde(default)]
-    country: String,
+    pub(crate) country: String,
     #[serde(default)]
-    username: String,
+    pub(crate) username: String,
     /// "official" = a developer.tidal.com key logged in through the browser;
     /// "" = a key that logs in with a code
     #[serde(default)]
-    kind: String,
+    pub(crate) kind: String,
 }
 
 static STATE: Mutex<Option<Saved>> = Mutex::new(None);
@@ -67,7 +67,7 @@ fn file(ctx: &Ctx) -> PathBuf {
     ctx.data_dir().join("tidal.json")
 }
 
-fn load(ctx: &Ctx) -> Saved {
+pub(crate) fn load(ctx: &Ctx) -> Saved {
     let mut st = STATE.lock().unwrap();
     if st.is_none() {
         let saved = std::fs::read_to_string(file(ctx)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -76,7 +76,7 @@ fn load(ctx: &Ctx) -> Saved {
     st.clone().unwrap_or_default()
 }
 
-fn save(ctx: &Ctx, s: Saved) -> Result<(), String> {
+pub(crate) fn save(ctx: &Ctx, s: Saved) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
     let path = file(ctx);
     let tmp = path.with_extension("tmp");
@@ -90,7 +90,7 @@ fn now() -> u64 {
     crate::storage::now() / 1000
 }
 
-fn client() -> reqwest::Client {
+pub(crate) fn client() -> reqwest::Client {
     crate::spotify::shared_client()
 }
 
@@ -464,7 +464,7 @@ fn store_token(ctx: &Ctx, t: TokenAnswer) -> Result<(), String> {
 }
 
 /// A valid access token, refreshed when it is about to run out.
-async fn token(ctx: &Ctx) -> Result<Saved, String> {
+pub(crate) async fn token(ctx: &Ctx) -> Result<Saved, String> {
     let s = load(ctx);
     if !s.access_token.is_empty() && s.expires_at > now() + 60 {
         return Ok(s);
@@ -506,7 +506,7 @@ async fn token(ctx: &Ctx) -> Result<Saved, String> {
     Ok(load(ctx))
 }
 
-fn short(s: &str) -> String {
+pub(crate) fn short(s: &str) -> String {
     s.chars().take(200).collect()
 }
 
@@ -537,7 +537,7 @@ async fn get<T: DeserializeOwned>(ctx: &Ctx, path: &str, query: &[(&str, String)
     r.json().await.map_err(|e| format!("Tidal's answer could not be read: {e}"))
 }
 
-fn user_id(ctx: &Ctx) -> Result<u64, String> {
+pub(crate) fn user_id(ctx: &Ctx) -> Result<u64, String> {
     let s = load(ctx);
     if s.user_id == 0 {
         return Err("Connect Tidal first (Settings > Account)".into());
@@ -604,6 +604,9 @@ fn tracks_from(values: Vec<Value>) -> Vec<UiTrack> {
 
 /// "My favorite songs" first, then your playlists.
 pub async fn playlists(ctx: &Ctx) -> Result<Vec<Playlist>, String> {
+    if is_official(ctx) {
+        return crate::tidal_v2::playlists(ctx).await;
+    }
     let uid = user_id(ctx)?;
     let fav: Page<Value> = get(ctx, &format!("/users/{uid}/favorites/tracks"), &[("limit", "1".into())]).await?;
     let mut out = vec![Playlist { id: "liked".into(), name: "My favorite songs".into(), owner: "You".into(), total: fav.total_number_of_items, cover_url: None }];
@@ -630,6 +633,9 @@ pub async fn playlists(ctx: &Ctx) -> Result<Vec<Playlist>, String> {
 
 /// The songs of a playlist ("liked" = favorites), page by page.
 pub async fn playlist_tracks_paged(ctx: &Ctx, id: &str, mut on_page: impl FnMut(Vec<UiTrack>)) -> Result<(), String> {
+    if is_official(ctx) {
+        return crate::tidal_v2::playlist_tracks_paged(ctx, id, on_page).await;
+    }
     let path = if id == "liked" {
         format!("/users/{}/favorites/tracks", user_id(ctx)?)
     } else {
@@ -657,11 +663,19 @@ pub async fn playlist_tracks_paged(ctx: &Ctx, id: &str, mut on_page: impl FnMut(
 }
 
 pub async fn search(ctx: &Ctx, q: &str) -> Result<SearchResult, String> {
+    if is_official(ctx) {
+        return crate::tidal_v2::search(ctx, q).await;
+    }
     let v: Value = get(ctx, "/search", &[("query", q.to_string()), ("types", "TRACKS,PLAYLISTS".into()), ("limit", "25".into())]).await?;
     let items = |kind: &str| v.get(kind).and_then(|k| k.get("items")).and_then(Value::as_array).cloned().unwrap_or_default();
     let tracks = tracks_from(items("tracks"));
     let playlists = items("playlists").into_iter().filter_map(|p| serde_json::from_value::<TdPlaylist>(p).ok()).map(|p| playlist(&p)).collect();
     Ok(SearchResult { tracks, playlists })
+}
+
+/// Logged in with an official developer.tidal.com key: uses Tidal's official API.
+pub(crate) fn is_official(ctx: &Ctx) -> bool {
+    load(ctx).kind == "official"
 }
 
 /// Your name on Tidal ("" if unknown).
