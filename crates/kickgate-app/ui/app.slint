@@ -103,6 +103,7 @@ export component AppWindow inherits Window {
     in property <string> tidal-title;
     in property <string> tidal-desc;
     in property <bool> tidal-connected;
+    in property <bool> tidal-has-key;
     in property <string> tidal-code;
     in-out property <string> tidal-client-id;
     in-out property <string> tidal-secret;
@@ -385,6 +386,7 @@ export component AppWindow inherits Window {
                     tidal-title: root.tidal-title;
                     tidal-desc: root.tidal-desc;
                     tidal-connected: root.tidal-connected;
+                    tidal-has-key: root.tidal-has-key;
                     tidal-code: root.tidal-code;
                     tidal-client-id <=> root.tidal-client-id;
                     tidal-secret <=> root.tidal-secret;

@@ -103,6 +103,8 @@ pub struct Status {
     pub connected: bool,
     pub username: String,
     pub country: String,
+    /// "official" (browser login: search and playlists) or "code" (plays songs)
+    pub kind: String,
 }
 
 pub fn status(ctx: &Ctx) -> Status {
@@ -112,8 +114,14 @@ pub fn status(ctx: &Ctx) -> Status {
         connected: !s.refresh_token.is_empty() || (!s.access_token.is_empty() && s.expires_at > now()),
         username: s.username,
         country: s.country,
+        kind: if s.kind == "official" { "official".into() } else if s.client_id.is_empty() { String::new() } else { "code".into() },
         client_id: s.client_id,
     }
+}
+
+/// Forgets the key and the login.
+pub fn remove_key(ctx: &Ctx) -> Result<(), String> {
+    save(ctx, Saved::default())
 }
 
 /// Forgets the Tidal login (the Client ID stays).

@@ -129,6 +129,7 @@ export component SettingsPage inherits Rectangle {
     in property <string> tidal-title;
     in property <string> tidal-desc;
     in property <bool> tidal-connected;
+    in property <bool> tidal-has-key;
     in property <string> tidal-code;
     in-out property <string> tidal-client-id;
     in-out property <string> tidal-secret;
@@ -201,6 +202,7 @@ export component SettingsPage inherits Rectangle {
                         title: tidal-title;
                         desc: tidal-desc;
                         if tidal-connected: GhostButton { y: (parent.height - self.height) / 2; text: "Log out"; clicked => { action("tidal-logout"); } }
+                        if tidal-has-key: GhostButton { y: (parent.height - self.height) / 2; text: "Remove key"; clicked => { action("tidal-remove-key"); } }
                     }
                     Rectangle { height: 1px; background: Theme.line; }
                     VerticalLayout {
@@ -211,7 +213,7 @@ export component SettingsPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
                             Field { horizontal-stretch: 1; placeholder: "Client ID"; text <=> root.tidal-client-id; }
-                            Field { horizontal-stretch: 1; secret: true; placeholder: "Client secret (if it has one)"; text <=> root.tidal-secret; }
+                            Field { horizontal-stretch: 1; secret: true; placeholder: "Client secret (kept hidden after saving)"; text <=> root.tidal-secret; }
                         }
                         HorizontalLayout {
                             spacing: 8px;

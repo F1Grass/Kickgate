@@ -129,6 +129,17 @@ impl App {
                 self.switch_source(MusicSource::parse(id));
                 Ok(None)
             }
+            "tidal-remove-key" => kickgate_backend::tidal::remove_key(&self.ctx).map(|_| {
+                kickgate_backend::tidal_player::stop();
+                self.ui.set_tidal_client_id("".into());
+                self.ui.set_tidal_secret("".into());
+                self.ui.set_tidal_code("".into());
+                self.toast("Tidal key removed. Paste the new one and press Connect Tidal");
+                if self.source() == MusicSource::Tidal {
+                    self.switch_source(MusicSource::Spotify);
+                }
+                None
+            }),
             "tidal-logout" => kickgate_backend::tidal::log_out(&self.ctx).map(|_| {
                 kickgate_backend::tidal_player::stop();
                 self.toast("Logged out of Tidal");
@@ -295,12 +306,26 @@ impl App {
         self.ui.set_music_source(self.source().as_str().into());
         let td = kickgate_backend::tidal::status(&self.ctx);
         self.ui.set_tidal_connected(td.connected);
+        self.ui.set_tidal_has_key(!td.client_id.is_empty());
+        let key = match td.kind.as_str() {
+            "official" => "Key: official developer key (browser login). Search and playlists work; songs can't play with it.",
+            "code" => "Key: code-login key. Songs play inside Kickgate (FLAC when Tidal allows it, otherwise AAC).",
+            _ => "No key saved yet.",
+        };
+        let tail = |v: &str| v.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+        let saved = if td.client_id.is_empty() {
+            String::new()
+        } else {
+            format!(" Saved Client ID ends in …{}{}.", tail(&td.client_id), if td.has_secret { ", secret saved" } else { ", no secret" })
+        };
+        let key = format!("{key}{saved}");
         if td.connected {
-            self.ui.set_tidal_title(if td.username.is_empty() { "Connected".into() } else { td.username.clone().into() });
-            self.ui.set_tidal_desc(format!("Connected to Tidal{}. Songs play in lossless (FLAC) when Tidal allows it.", if td.country.is_empty() { String::new() } else { format!(" ({})", td.country) }).into());
+            let who = if td.username.is_empty() { String::new() } else { format!(" as {}", td.username) };
+            self.ui.set_tidal_title(format!("Connected{who}").into());
+            self.ui.set_tidal_desc(format!("{key}{}", if td.country.is_empty() { String::new() } else { format!(" Country: {}.", td.country) }).into());
         } else {
             self.ui.set_tidal_title("Not connected".into());
-            self.ui.set_tidal_desc("Paste a Tidal Client ID below and connect.".into());
+            self.ui.set_tidal_desc(format!("{key} Paste a Tidal Client ID below and press Connect Tidal.").into());
         }
         if self.ui.get_tidal_client_id().is_empty() {
             self.ui.set_tidal_client_id(td.client_id.into());
