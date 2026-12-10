@@ -78,6 +78,19 @@ pub struct FlowResult {
 }
 
 /// Your most played artists (ID, name), asked from Spotify at most once an hour.
+/// The artists that come up most in a list of songs (id, name), most first.
+fn artists_of(songs: &[UiTrack]) -> Vec<(String, String)> {
+    let mut count: HashMap<(String, String), u32> = HashMap::new();
+    for t in songs {
+        for a in t.artists.iter().take(1).filter(|a| !a.id.is_empty()) {
+            *count.entry((a.id.clone(), a.name.clone())).or_default() += 1;
+        }
+    }
+    let mut list: Vec<_> = count.into_iter().collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0 .1.cmp(&b.0 .1)));
+    list.into_iter().map(|(a, _)| a).take(30).collect()
+}
+
 pub(crate) async fn top_artists(app: &Ctx) -> Vec<(String, String)> {
     type Saved = Option<(Instant, Vec<(String, String)>)>;
     static CACHE: OnceLock<Mutex<Saved>> = OnceLock::new();
@@ -150,12 +163,14 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         }
     };
     let token = player::web_access_token(&app).await.ok();
+    // Tidal as the source: songs are looked up on Tidal
+    let tidal_ctx: Option<Ctx> = Searcher::new(None).on(&app).tidal;
     // for a style: Spotify's genre search at the same time as ListenBrainz and your top artists
-    let (style_q, token_q) = (style.clone(), token.clone());
+    let (style_q, token_q, tc) = (style.clone(), token.clone(), tidal_ctx.clone());
     let genre_search = async move {
         let mut found = Vec::new();
         let Some(st) = style_q else { return found };
-        let s = Searcher::new(token_q).clicked();
+        let s = Searcher::new(token_q).clicked().with_tidal(tc);
         let year = 1990 + (salt % 30) as u32;
         let qs = [format!("genre:\"{st}\""), format!("genre:\"{st}\" year:{year}-{}", year + 8)];
         let (a, b) = futures_util::future::join(s.clone_fresh().search_owned(qs[0].clone()), s.search_owned(qs[1].clone())).await;
@@ -170,6 +185,8 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         }
         None => (top_artists(&app).await, None, Vec::new()),
     };
+    // no Spotify top list (Tidal as the source): your most liked artists instead
+    let top = if top.is_empty() { artists_of(&req.liked) } else { top };
     let top_ids: HashSet<&str> = top.iter().map(|(id, _)| id.as_str()).collect();
     let liked_ids: HashSet<&str> = req.liked.iter().map(|t| t.id.as_str()).collect();
     let mut known: HashSet<String> = req.liked.iter().flat_map(|t| t.artists.iter().map(|a| a.id.clone())).collect();
@@ -208,7 +225,7 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
     }
 
     let mut cands: Cands = HashMap::new();
-    let mut searcher = Searcher::new(token.clone()).clicked();
+    let mut searcher = Searcher::new(token.clone()).clicked().with_tidal(tidal_ctx.clone());
     let mut matches = load_matches(&app);
     let mut lb_found = 0;
     // ListenBrainz songs -> Spotify songs, six at a time instead of one after another
@@ -228,8 +245,9 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         .into_iter()
         .map(|(i, key, song)| {
             let tok = token.clone();
+            let tc = tidal_ctx.clone();
             async move {
-                let mut s = Searcher::new(tok).clicked();
+                let mut s = Searcher::new(tok).clicked().with_tidal(tc);
                 let mut m: crate::radio_build::Matches = HashMap::new();
                 let hit = find_on_spotify(&mut s, &mut m, &song).await;
                 let searched = m.contains_key(&key);
@@ -276,7 +294,7 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
         }
     }
     let artist_step = {
-        let (app, seeds, tok) = (app.clone(), seeds.clone(), token.clone());
+        let (app, seeds, tok, tc) = (app.clone(), seeds.clone(), token.clone(), tidal_ctx.clone());
         async move {
             if seeds.is_empty() {
                 return (HashSet::new(), HashMap::new(), Vec::new());
@@ -303,13 +321,14 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
                 .enumerate()
                 .map(|(i, name)| {
                     let tok = tok.clone();
+                    let tc = tc.clone();
                     async move {
                         // their top 10, a different few each time, so later batches bring new songs
                         let mut songs = crate::style_lookup::artist_top_songs(&name, 10).await;
                         if !first_batch {
                             songs.sort_by_key(|x| hash(&x.title) ^ salt);
                         }
-                        let mut s = Searcher::new(tok).clicked();
+                        let mut s = Searcher::new(tok).clicked().with_tidal(tc);
                         let mut m: crate::radio_build::Matches = HashMap::new();
                         let mut hits = Vec::new();
                         for song in songs.iter().take(if i < n_own { 2 } else { 3 }) {
@@ -343,7 +362,7 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
     for (rank, hit) in found.into_iter().enumerate() {
         if let Some(t) = hit {
             lb_found += 1;
-            let ui = UiTrack { id: format!("sp-{}", t.id), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
+            let ui = UiTrack { id: crate::radio_build::ui_id(&t.id, &t.uri), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
             let in_style = style.is_some();
             let seed = seed_artist.clone();
             add(&mut cands, ui, |s| {
@@ -394,7 +413,7 @@ pub async fn flow_next(app: Ctx, storage: &Storage, features_state: &FeatureStat
     let mut from_artists = 0;
     if let Some(st) = &style {
         for t in artist_hits {
-            let ui = UiTrack { id: format!("sp-{}", t.id), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
+            let ui = UiTrack { id: crate::radio_build::ui_id(&t.id, &t.uri), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
             if fits_style(&ui) != Some(false) {
                 from_artists += 1;
                 add(&mut cands, ui, |s| {

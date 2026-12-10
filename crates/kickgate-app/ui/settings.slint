@@ -192,7 +192,7 @@ export component SettingsPage inherits Rectangle {
                             Segment { text: "Spotify"; on: music-source == "spotify"; clicked => { action("source:spotify"); } }
                             Segment { text: "Tidal"; on: music-source == "tidal"; clicked => { action("source:tidal"); } }
                         }
-                        Text { text: "One at a time: your library, search and player follow the source you pick. Lossless sound and DJ Mix work only with Tidal and local files. Home, Flow and Radio use Spotify for now."; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
+                        Text { text: "One at a time: your library, search and player follow the source you pick. Lossless sound and DJ Mix work only with Tidal and local files. Flow and Radio find their songs on Tidal; the Home mixes still use Spotify for now."; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
                     }
                 }
                 GroupTitle { text: "TIDAL ACCOUNT"; }

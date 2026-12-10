@@ -475,7 +475,7 @@ impl App {
             self.ui.set_library_note("Connect Tidal in Settings > Account.".into());
             return;
         }
-        self.ui.set_home_status("Tidal is your music source. Your playlists and Search use Tidal; Home, Flow and Radio use Spotify for now.".into());
+        self.ui.set_home_status("Tidal is your music source. Your playlists, Search, Flow and Radio use Tidal; the Home mixes still come from Spotify for now.".into());
         let first = st.username.split(|c: char| c.is_whitespace() || c == '@').next().unwrap_or("").to_string();
         let (_, greeting) = crate::clock::date_and_greeting();
         self.ui.set_greeting(if first.is_empty() { format!("{greeting}.") } else { format!("{greeting}, {first}.") }.into());
