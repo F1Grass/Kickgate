@@ -553,7 +553,7 @@ impl App {
         match ev {
             W::Loaded { host } => {
                 eprintln!("[tidal web] loaded {host}");
-                if host != "listen.tidal.com" {
+                if !matches!(host.as_str(), "listen.tidal.com" | "tidal.com" | "www.tidal.com") {
                     // Tidal's login page
                     self.tidal_show_login(true);
                     self.toast("Log in to Tidal in the small window. Kickgate remembers it next time");

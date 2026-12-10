@@ -8,7 +8,8 @@
   if (window.KGT || window.top !== window) return;
   const send = (m) => { try { window.ipc.postMessage(JSON.stringify(m)); } catch (e) {} };
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-  const onTidal = location.host === "listen.tidal.com";
+  // Tidal's web player moved from listen.tidal.com to tidal.com in 2026
+  const onTidal = location.host === "listen.tidal.com" || location.host === "tidal.com" || location.host === "www.tidal.com";
 
   let store = null;
   function findStore() {

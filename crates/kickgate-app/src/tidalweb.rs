@@ -16,7 +16,7 @@ use serde::Deserialize;
 pub enum Event {
     /// the page (Tidal or its login page) started
     Loaded { host: String },
-    /// on listen.tidal.com: logged in or not
+    /// on Tidal's player page (tidal.com, formerly listen.tidal.com): logged in or not
     Page { logged_in: bool },
     State { id: String, paused: bool, position_ms: u32, quality: String, bit_depth: u32, sample_rate: u32 },
     Error { message: String },
