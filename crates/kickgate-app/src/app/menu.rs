@@ -82,10 +82,27 @@ impl App {
             "report-share" | "report-only" => {
                 let share = what == "report-share";
                 let song = json!({ "id": t.id, "name": t.name, "artists": t.artists, "uri": t.uri });
-                serde_json::from_value(song)
+                let res = serde_json::from_value(song.clone())
                     .map_err(|e| e.to_string())
-                    .and_then(|song| filters::filter_report(song, arg.into(), String::new(), share))
-                    .map(|s| (s, if share { format!("{artist_name} is hidden. Finish the report in your browser") } else { format!("{artist_name} is hidden as AI") }))
+                    .and_then(|song| filters::filter_report(song, arg.into(), String::new(), false))
+                    .map(|s| (s, if share { format!("{artist_name} is hidden. Opening the report in your browser…") } else { format!("{artist_name} is hidden as AI") }));
+                if share && res.is_ok() {
+                    // someone reported this artist already: a 👍 on that report counts as yours
+                    let id = arg.to_string();
+                    self.ctx.spawn(async move {
+                        let found = filters::existing_report(&id).await;
+                        later(move |app| {
+                            let res = match found {
+                                Some(url) => filters::open_page(&url).map(|_| app.toast("Already reported by someone: press 👍 on that page to add your report")),
+                                None => serde_json::from_value(song).map_err(|e| e.to_string()).and_then(|song| filters::filter_report(song, id, String::new(), true)).map(|_| ()),
+                            };
+                            if let Err(e) = res {
+                                app.toast(&e);
+                            }
+                        });
+                    });
+                }
+                res
             }
             _ => return,
         };

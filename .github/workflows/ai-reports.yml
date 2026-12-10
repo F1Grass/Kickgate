@@ -1,0 +1,63 @@
+# Community AI blocklist: turns "Report as AI" issues into list entries.
+# Rules are in .github/scripts/ai_reports.py (3 different reporters + evidence ->
+# suspect; the owner's `confirmed` label -> confirmed artist; `rejected` -> never).
+name: AI reports
+
+on:
+  issues:
+    types: [opened, edited, labeled, reopened]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: ai-reports
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.event_name != 'issues' || contains(github.event.issue.labels.*.name, 'ai-report')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check the rules
+        run: python3 .github/scripts/ai_reports.py test
+
+      - name: Read the reports and update the list
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT_OUT: ${{ runner.temp }}/ai-reports.json
+        run: python3 .github/scripts/ai_reports.py
+
+      - name: Save the list and answer the reports
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORT_OUT: ${{ runner.temp }}/ai-reports.json
+        run: |
+          if [ ! -f "$REPORT_OUT" ]; then echo "nothing new"; exit 0; fi
+          git config user.name "kickgate-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add blocklist/ai-artists.toml
+          git commit -m "Community AI list: add reported artists" -m "$(cat "$REPORT_OUT")"
+          git push origin HEAD:main
+          python3 - <<'PY'
+          import json, os, subprocess
+          out = json.load(open(os.environ["REPORT_OUT"]))
+          repo = os.environ["GITHUB_REPOSITORY"]
+          def gh(*a):
+              subprocess.run(["gh", "api", *a], check=False)
+          for name, nums in out["suspects"]:
+              for n in nums:
+                  gh(f"repos/{repo}/issues/{n}/comments", "-f", f"body={name} was reported by several people with evidence, so it is now on the community list as a likely AI artist (hidden in strict mode). Kickgate picks this up the next time it starts.")
+          for name, nums in out["confirmed"]:
+              for n in nums:
+                  gh(f"repos/{repo}/issues/{n}/comments", "-f", f"{name} is now on the community list as a confirmed AI artist. Thanks for the report!")
+                  gh("-X", "PATCH", f"repos/{repo}/issues/{n}", "-f", "state=closed")
+          PY
