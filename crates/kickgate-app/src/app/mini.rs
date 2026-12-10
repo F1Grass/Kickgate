@@ -10,7 +10,25 @@ impl App {
     pub(super) fn media_start(&mut self, hotkeys: bool) {
         let mut media = Media::new(self.ui.window(), |key| later(move |app| app.media_key(key)));
         media.set_hotkeys(hotkeys);
+        let ok = media.has_controls();
         self.media = Some(media);
+        if !ok {
+            self.retry_media(0);
+        }
+    }
+
+    /// The window gets its Windows handle a moment after start (like the hidden
+    /// player), so hook the media keys again every half second for 15 seconds.
+    fn retry_media(&mut self, attempt: u32) {
+        let window = self.ui.window();
+        let Some(media) = self.media.as_mut() else { return };
+        if media.retry_controls(window) {
+            eprintln!("[keys] media keys ready (attempt {})", attempt + 2);
+        } else if attempt < 30 {
+            slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
+                super::with_app(move |app| app.retry_media(attempt + 1))
+            });
+        }
     }
 
     pub(super) fn set_hotkeys(&mut self, on: bool) {

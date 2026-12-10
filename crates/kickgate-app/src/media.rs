@@ -82,6 +82,21 @@ mod imp {
             media
         }
 
+        /// True once the media keys are hooked to the window.
+        pub fn has_controls(&self) -> bool {
+            self.controls.is_some()
+        }
+
+        /// Right after start the window may have no Windows handle yet: try again.
+        pub fn retry_controls(&mut self, window: &slint::Window) -> bool {
+            if self.controls.is_none() {
+                self.controls = media_controls(window, self.on_key.clone());
+                self.shown = None;
+                self.playing = None;
+            }
+            self.controls.is_some()
+        }
+
         /// Turns the global shortcuts on or off. A shortcut another app already
         /// uses is skipped (and noted in the log), the others still work.
         pub fn set_hotkeys(&mut self, on: bool) {
@@ -210,6 +225,12 @@ mod imp {
             Media
         }
         pub fn set_hotkeys(&mut self, _on: bool) {}
+        pub fn has_controls(&self) -> bool {
+            true
+        }
+        pub fn retry_controls(&mut self, _window: &slint::Window) -> bool {
+            true
+        }
         pub fn show(&mut self, _song: Option<Shown>, _playing: bool, _position_ms: u32) {}
     }
 }

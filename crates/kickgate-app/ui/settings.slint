@@ -3,7 +3,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GhostButton, PrimaryButton, Segment, Switch } from "widgets.slint";
+import { GhostButton, PrimaryButton, Segment, Switch, TextKeys } from "widgets.slint";
 import { SettingRow, SettingGroup, StatTile } from "types.slint";
 
 component GroupTitle inherits Text {
@@ -74,16 +74,23 @@ component Field inherits Rectangle {
     border-width: 1px;
     border-color: input.has-focus ? Theme.accent : Theme.line;
     background: Theme.bg;
-    input := TextInput {
-        x: 10px;
-        width: parent.width - 20px;
-        text <=> root.text;
-        color: Theme.text;
-        vertical-alignment: center;
-        single-line: true;
-        input-type: secret ? InputType.password : InputType.text;
-        accepted => { root.accepted(self.text); }
-        Text { x: 0; width: parent.width; height: parent.height; visible: parent.text == ""; text: root.placeholder; color: Theme.text-3; vertical-alignment: center; overflow: elide; }
+    TextKeys {
+        secret: root.secret;
+        paste => { input.paste(); }
+        copy => { input.copy(); }
+        cut => { input.cut(); }
+        select-all => { input.select-all(); }
+        input := TextInput {
+            x: 10px;
+            width: parent.width - 20px;
+            text <=> root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            input-type: secret ? InputType.password : InputType.text;
+            accepted => { root.accepted(self.text); }
+            Text { x: 0; width: parent.width; height: parent.height; visible: parent.text == ""; text: root.placeholder; color: Theme.text-3; vertical-alignment: center; overflow: elide; }
+        }
     }
 }
 

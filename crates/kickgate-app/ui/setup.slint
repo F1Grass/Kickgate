@@ -3,7 +3,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { PrimaryButton, GhostButton } from "widgets.slint";
+import { PrimaryButton, GhostButton, TextKeys } from "widgets.slint";
 
 component Step inherits HorizontalLayout {
     in property <int> n;
@@ -78,15 +78,21 @@ export component SetupPage inherits Rectangle {
                             border-width: 1px;
                             border-color: input.has-focus ? Theme.accent : Theme.line;
                             background: Theme.surface;
-                            input := TextInput {
-                                x: 10px;
-                                width: parent.width - 20px;
-                                text <=> root.client-id;
-                                color: Theme.text;
-                                vertical-alignment: center;
-                                single-line: true;
-                                accepted => { if (!root.busy) { root.connect(self.text); } }
-                                Text { x: 0; width: parent.width; height: parent.height; visible: parent.text == ""; text: "Client ID"; color: Theme.text-3; vertical-alignment: center; }
+                            TextKeys {
+                                paste => { input.paste(); }
+                                copy => { input.copy(); }
+                                cut => { input.cut(); }
+                                select-all => { input.select-all(); }
+                                input := TextInput {
+                                    x: 10px;
+                                    width: parent.width - 20px;
+                                    text <=> root.client-id;
+                                    color: Theme.text;
+                                    vertical-alignment: center;
+                                    single-line: true;
+                                    accepted => { if (!root.busy) { root.connect(self.text); } }
+                                    Text { x: 0; width: parent.width; height: parent.height; visible: parent.text == ""; text: "Client ID"; color: Theme.text-3; vertical-alignment: center; }
+                                }
                             }
                         }
                         PrimaryButton { text: busy ? "Checking…" : "Check and log in"; clicked => { if (!root.busy) { root.connect(root.client-id); } } }
