@@ -835,6 +835,11 @@ impl App {
                 if self.tidal_web_ready {
                     if let Some(w) = &self.tidal_web {
                         w.cmd(c);
+                        // let Tidal load the next songs now, so Next starts them at once
+                        let ids: Vec<String> = self.queue.upcoming.iter().take(3).filter_map(|t| kickgate_core::source::tidal_track_id(&t.uri).map(|s| s.to_string())).collect();
+                        if !ids.is_empty() {
+                            w.cmd(json!({ "type": "preload", "ids": ids }));
+                        }
                     }
                 } else {
                     self.tidal_pending = Some(c);

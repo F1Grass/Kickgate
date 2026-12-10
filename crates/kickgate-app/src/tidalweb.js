@@ -57,6 +57,36 @@
 
   const productId = () => { const st = state(); const id = st && st.playbackControls && st.playbackControls.mediaProduct && st.playbackControls.mediaProduct.productId; return id ? String(id) : ""; };
 
+  // Tidal keeps loaded songs in its state; finds one by id (path learned once)
+  const loadItem = (id) => dispatch("content/LOAD_SINGLE_MEDIA_ITEM", { id: Number(id), itemType: "track" });
+  let itemPath = null;
+  let noItemList = false;
+  function hasItem(id) {
+    const st = state();
+    if (!st) return false;
+    const key = String(id);
+    if (itemPath) {
+      let o = st;
+      for (const k of itemPath) o = o && o[k];
+      return !!(o && o[key]);
+    }
+    const look = (o, path, depth) => {
+      if (!o || typeof o !== "object" || depth > 4) return null;
+      if (Object.prototype.hasOwnProperty.call(o, key) && o[key] && typeof o[key] === "object") return path;
+      for (const k of Object.keys(o)) {
+        if (Array.isArray(o[k])) continue;
+        const r = look(o[k], path.concat(k), depth + 1);
+        if (r) return r;
+      }
+      return null;
+    };
+    for (const root of ["entities", "content"]) {
+      const r = look(st[root], [root], 0);
+      if (r) { itemPath = r; log("songs live at " + r.join(".")); return true; }
+    }
+    return false;
+  }
+
   let want = "";       // the Tidal track id Kickgate asked for
   let gen = 0;         // newest play request wins
   let lastPos = 0;
@@ -77,23 +107,35 @@
       ["playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [Number(id)], fromIndex: 0 }],
       ["playQueue/RESET", { context: { type: "UNKNOWN" }, items: [{ id: Number(id), type: "track" }], currentIndex: 0, autoplay: true }],
     ];
-    dispatch("content/LOAD_SINGLE_MEDIA_ITEM", { id: Number(id), itemType: "track" });
-    // the way that worked last time goes first (remembered by Tidal's page)
+    // Tidal ignores "play now" for a song it hasn't loaded yet (it then keeps the
+    // current one), so: ask it to load the song, wait until it has it, then play;
+    // if it still keeps the old song, ask again a little later.
+    loadItem(id);
+    const tLoad = Date.now();
+    // (if Tidal's song list can't be found, don't wait for it again)
+    for (let k = 0; k < 30 && !noItemList && !hasItem(id); k++) {
+      await delay(50);
+      if (g !== gen) return;
+    }
+    if (!itemPath) noItemList = true;
+    const loadedIn = Date.now() - tLoad;
     const good = Number(localStorage.getItem("kg-play-way2") || -1);
     const order = tries.map((_, i) => i);
     if (good >= 0 && good < tries.length) { order.splice(order.indexOf(good), 1); order.unshift(good); }
     if (good === 99) order.length = 0; // only the button works
-    // Tidal takes a moment to switch; the first shape works, it just needs time
-    // (sending a second one too soon only queued the song twice)
+    let attempts = 0;
     for (const i of order) {
       const [t, p] = tries[i];
-      try { dispatch(t, p); } catch (e) { log(t + " threw " + e); }
-      for (let k = 0; k < 40; k++) {
-        await delay(100);
-        if (g !== gen) return;
-        if (productId() === want) break;
+      for (let again = 0; again < 4 && productId() !== want; again++) {
+        attempts++;
+        try { dispatch(t, p); } catch (e) { log(t + " threw " + e); }
+        for (let k = 0; k < 10; k++) {
+          await delay(50);
+          if (g !== gen) return;
+          if (productId() === want) break;
+        }
       }
-      log(t + " -> now " + productId());
+      log(t + " -> now " + productId() + " (loaded " + hasItem(id) + " after " + loadedIn + " ms, " + attempts + " tries)");
       if (productId() === want) { localStorage.setItem("kg-play-way2", String(i)); break; }
     }
     // 2) otherwise open the song's page and press its play button
@@ -137,6 +179,8 @@
         case "volume": dispatch("playbackControls/SET_VOLUME", { volume: Math.round((c.value || 0) * 100) }); break;
         case "stop": gen++; want = ""; dispatch("playbackControls/PAUSE"); break;
         case "normalize": setNormalize(!!c.on); break;
+        // the next songs in Kickgate's queue: load them now so they start at once
+        case "preload": (c.ids || []).slice(0, 3).forEach((x) => { if (!hasItem(x)) loadItem(x); }); break;
       }
     },
   };
