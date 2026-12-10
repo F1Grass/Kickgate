@@ -104,6 +104,33 @@ pub async fn home_load(app: Ctx, storage: &Storage, allowlist: Vec<String>) -> R
             h.artists.push(HomeArtist { id: id.into(), name: name.into(), image: best_image(&images) });
         }
     }
+    Ok(finish(&app, storage, allowlist, h, medium, liked))
+}
+
+/// Home with Tidal as the source: built from your Tidal favorites (Tidal has
+/// no "top songs" or "recently played" for other apps), with the same mixes.
+pub async fn home_load_tidal(app: Ctx, storage: &Storage, allowlist: Vec<String>) -> Result<HomeData, String> {
+    let liked = uniq(crate::library::playlist_tracks(&app, "liked").await?);
+    let mut h = HomeData::default();
+    h.liked_ids = liked.iter().map(|t| t.id.clone()).collect();
+    h.liked = liked.clone();
+    // your most saved artists stand in for Spotify's top artists
+    let mut count: HashMap<(String, String), u32> = HashMap::new();
+    for t in &liked {
+        if let Some(a) = t.artists.first().filter(|a| !a.id.is_empty()) {
+            *count.entry((a.id.clone(), a.name.clone())).or_default() += 1;
+        }
+    }
+    let mut top: Vec<_> = count.into_iter().filter(|(_, n)| *n >= 2).collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1));
+    h.artists = top.into_iter().take(20).map(|((id, name), _)| HomeArtist { id, name, image: None }).collect();
+    // newest favorites play the part of "on repeat"
+    h.on_repeat = liked.iter().take(20).cloned().collect();
+    Ok(finish(&app, storage, allowlist, h, Vec::new(), liked))
+}
+
+fn finish(app: &Ctx, storage: &Storage, allowlist: Vec<String>, mut h: HomeData, medium: Vec<UiTrack>, liked: Vec<UiTrack>) -> HomeData {
+    let app = app.clone();
     let fresh: HashSet<&str> = h.recent.iter().chain(&h.on_repeat).map(|t| t.id.as_str()).collect();
     let day = storage::now() / 86_400;
     let mut forgotten: Vec<&UiTrack> = liked.iter().filter(|t| !fresh.contains(t.id.as_str())).collect();
@@ -161,5 +188,5 @@ pub async fn home_load(app: Ctx, storage: &Storage, allowlist: Vec<String>) -> R
         .collect();
     eprintln!("[home] genres known for {} artists", genres.len());
     eprintln!("[home] {} on repeat, {} recent, {} liked, {} artists, {} mixes", h.on_repeat.len(), h.recent.len(), liked.len(), h.artists.len(), h.mixes.len());
-    Ok(h)
+    h
 }

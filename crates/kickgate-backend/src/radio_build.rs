@@ -122,6 +122,8 @@ pub(crate) struct Searcher {
     /// asked for by a click (Flow, a radio you start): only Spotify's own "slow down"
     /// stops it, not Kickgate's budget for background requests
     pub(crate) foreground: bool,
+    /// Tidal is the music source: songs are looked up on Tidal instead of Spotify
+    pub(crate) tidal: Option<Ctx>,
 }
 
 /// Says once every 30 s why searches are being skipped (they used to stop silently).
@@ -143,7 +145,46 @@ impl Searcher {
 
     /// Another searcher on the same connection, with its own counters.
     pub(crate) fn clone_fresh(&self) -> Searcher {
-        Searcher { client: self.client.clone(), token: self.token.clone(), used: 0, failed: 0, foreground: self.foreground }
+        Searcher { client: self.client.clone(), token: self.token.clone(), used: 0, failed: 0, foreground: self.foreground, tidal: self.tidal.clone() }
+    }
+
+    /// Looks songs up in the music source the person picked (Spotify or Tidal).
+    pub(crate) fn on(mut self, app: &Ctx) -> Self {
+        if crate::library::source(app) == kickgate_core::source::MusicSource::Tidal {
+            self.tidal = Some(app.clone());
+        }
+        self
+    }
+
+    pub(crate) fn with_tidal(mut self, tidal: Option<Ctx>) -> Self {
+        self.tidal = tidal;
+        self
+    }
+
+    /// The same search on Tidal ("track:"x" artist:"y"" becomes "x y").
+    async fn search_tidal(&mut self, app: Ctx, q: &str) -> Vec<SpTrack> {
+        let key = format!("tidal:{q}");
+        if let Some(hit) = search_state().lock().unwrap().cache.get(&key) {
+            return hit.clone();
+        }
+        if self.used >= MAX_SEARCHES_PER_RADIO || self.failed >= 2 {
+            return vec![];
+        }
+        self.used += 1;
+        let plain = tidal_query(q);
+        if plain.is_empty() {
+            return vec![];
+        }
+        let found: Vec<SpTrack> = match crate::tidal::search(&app, &plain).await {
+            Ok(r) => r.tracks.iter().map(sp_from_ui).collect(),
+            Err(e) => {
+                self.failed += 1;
+                eprintln!("[radio] Tidal search failed: {e}");
+                return vec![];
+            }
+        };
+        search_state().lock().unwrap().cache.insert(key, found.clone());
+        found
     }
 
     /// `search` that owns its searcher, so two can run at the same time.
@@ -163,10 +204,13 @@ impl Searcher {
                     .unwrap_or_default()
             })
             .clone();
-        Searcher { client, token, used: 0, failed: 0, foreground: false }
+        Searcher { client, token, used: 0, failed: 0, foreground: false, tidal: None }
     }
 
     pub(crate) async fn search(&mut self, q: &str) -> Vec<SpTrack> {
+        if let Some(app) = self.tidal.clone() {
+            return self.search_tidal(app, q).await;
+        }
         let q: String = q.chars().take(240).collect(); // Spotify refuses queries over 250 characters
         {
             let st = search_state().lock().unwrap();
@@ -242,6 +286,61 @@ impl Searcher {
     }
 }
 
+/// Spotify search words ("track:\"x\" artist:\"y\" genre:\"z\" year:1990-1998")
+/// as plain words for Tidal's search; genre and year filters are dropped.
+pub(crate) fn tidal_query(q: &str) -> String {
+    let mut out = Vec::new();
+    let mut rest = q;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        let (word, after) = if let Some(colon) = rest.find(':').filter(|&c| !rest[..c].contains(' ')) {
+            let field = &rest[..colon];
+            let v = &rest[colon + 1..];
+            let (value, after) = if let Some(stripped) = v.strip_prefix('"') {
+                match stripped.find('"') {
+                    Some(end) => (&stripped[..end], &stripped[end + 1..]),
+                    None => (stripped, ""),
+                }
+            } else {
+                let end = v.find(' ').unwrap_or(v.len());
+                (&v[..end], &v[end..])
+            };
+            (if matches!(field, "track" | "artist" | "album") { value } else { "" }, after)
+        } else {
+            let end = rest.find(' ').unwrap_or(rest.len());
+            (&rest[..end], &rest[end..])
+        };
+        if !word.is_empty() {
+            out.push(word.trim_matches('"').to_string());
+        }
+        rest = after;
+    }
+    out.join(" ").chars().take(200).collect()
+}
+
+/// A Tidal song in the shape the radio code uses (id = Tidal's number).
+fn sp_from_ui(t: &UiTrack) -> SpTrack {
+    SpTrack {
+        id: t.id.strip_prefix("tidal-").unwrap_or(&t.id).to_string(),
+        uri: t.uri.clone(),
+        name: t.name.clone(),
+        duration_ms: t.duration_ms,
+        artists: t.artists.clone(),
+        album: Some(crate::spotify::SpAlbum {
+            name: t.album.clone(),
+            images: t.cover_url.iter().map(|u| crate::spotify::SpImage { url: u.clone(), width: None }).collect(),
+        }),
+        is_local: false,
+        external_ids: None,
+        kind: None,
+    }
+}
+
+/// Kickgate's song id for a found song: "sp-<id>" or "tidal-<id>".
+pub(crate) fn ui_id(id: &str, uri: &str) -> String {
+    if uri.starts_with("tidal:") { format!("tidal-{id}") } else { format!("sp-{id}") }
+}
+
 // ---------- ListenBrainz song -> Spotify song, remembered on this computer ----------
 
 pub(crate) fn norm(s: &str) -> String {
@@ -301,7 +400,9 @@ impl From<&SpTrack> for SpTrackLite {
 }
 
 fn matches_file(app: &Ctx) -> PathBuf {
-    app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("lb-matches.json")
+    // Tidal finds other songs than Spotify: each source remembers its own
+    let name = if crate::library::source(app) == kickgate_core::source::MusicSource::Tidal { "lb-matches-tidal.json" } else { "lb-matches.json" };
+    app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join(name)
 }
 
 pub(crate) fn load_matches(app: &Ctx) -> Matches {
@@ -454,8 +555,20 @@ pub async fn radio_build(
         }
     }
 
+    // still nothing (an artist ListenBrainz doesn't know): the top songs of
+    // the artists Deezer calls similar
+    if lb_songs.is_empty() && !here_style.related.is_empty() {
+        let mut related: Vec<&String> = here_style.related.iter().collect();
+        related.sort();
+        let tops = futures_util::future::join_all(related.into_iter().take(5).map(|name| style_lookup::artist_top_songs(name, 5))).await;
+        lb_songs = tops.into_iter().flatten().collect();
+        if !lb_songs.is_empty() {
+            lb_via = "similar artists (Deezer)".into();
+        }
+    }
+
     let token = player::web_access_token(&app).await.ok();
-    let mut searcher = Searcher::new(token);
+    let mut searcher = Searcher::new(token).on(&app);
 
     let mut matches = load_matches(&app);
     let mut lb_found = 0;
@@ -463,7 +576,7 @@ pub async fn radio_build(
         if let Some(t) = find_on_spotify(&mut searcher, &mut matches, song).await {
             lb_found += 1;
             let same = is_seed_artist(&t.artists);
-            let ui = UiTrack { id: format!("sp-{}", t.id), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
+            let ui = UiTrack { id: ui_id(&t.id, &t.uri), uri: t.uri, name: t.name, artists: t.artists, album: t.album, duration_ms: t.duration_ms, cover_url: t.cover_url, isrc: None };
             add_cand(&mut cands, ui, &|s| {
                 s.lb_rank = Some(s.lb_rank.map_or(rank as u32, |r| r.min(rank as u32)));
                 s.same_artist |= same;
@@ -476,7 +589,7 @@ pub async fn radio_build(
     for (rank, song) in spotify_songs.into_iter().enumerate() {
         let artists: Vec<Artist> = song.artists.into_iter().map(|a| Artist { id: a.id, name: a.name }).collect();
         let same = is_seed_artist(&artists);
-        let ui = UiTrack { id: format!("sp-{}", song.id), uri: song.uri, name: song.name, artists, album: song.album, duration_ms: song.duration_ms, cover_url: song.cover_url, isrc: None };
+        let ui = UiTrack { id: ui_id(&song.id, &song.uri), uri: song.uri, name: song.name, artists, album: song.album, duration_ms: song.duration_ms, cover_url: song.cover_url, isrc: None };
         add_cand(&mut cands, ui, &|s| {
             s.spotify_rank = Some(s.spotify_rank.map_or(rank as u32, |r| r.min(rank as u32)));
             s.same_artist |= same;
@@ -658,6 +771,14 @@ use crate::storage;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tidal_query_drops_spotify_fields() {
+        assert_eq!(tidal_query("track:\"Fenomeno\" artist:\"Vasilis Karras\""), "Fenomeno Vasilis Karras");
+        assert_eq!(tidal_query("Fenomeno Vasilis Karras"), "Fenomeno Vasilis Karras");
+        assert_eq!(tidal_query("genre:\"phonk\" year:1990-1998"), "");
+        assert_eq!(tidal_query("artist:\"AC/DC\""), "AC/DC");
+    }
 
     #[test]
     fn titles_and_names_compare_loosely() {

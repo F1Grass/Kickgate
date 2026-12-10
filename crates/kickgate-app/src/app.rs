@@ -15,6 +15,7 @@ use kickgate_backend::library::Playlist;
 use kickgate_backend::queue::{Action, Queue};
 use kickgate_backend::spotify::{Api, UiTrack};
 use kickgate_backend::Ctx;
+use kickgate_core::source::MusicSource;
 use serde_json::json;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -136,6 +137,18 @@ pub struct App {
     covers: Covers,
     covers_dirty: bool,
     player: Option<WebPlayer>,
+    /// Tidal's own web player, for Tidal keys that can't stream to Kickgate directly
+    tidal_web: Option<crate::tidalweb::TidalWeb>,
+    tidal_web_ready: bool,
+    /// the Tidal page is shown as a login window right now
+    tidal_login_shown: bool,
+    /// what Tidal's web player says it plays, e.g. "FLAC 24-bit/96 kHz"
+    tidal_quality: Option<String>,
+    /// a Tidal song waiting for the web player to load / for the Tidal login
+    tidal_pending: Option<serde_json::Value>,
+    /// a world radio command waiting for the hidden page to start (Tidal mode
+    /// starts the page only when a station is played)
+    pending_stream: Option<serde_json::Value>,
     device_id: Option<String>,
     transferred: bool,
     connected: bool,
@@ -181,6 +194,12 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         covers: Covers::default(),
         covers_dirty: false,
         player: None,
+        tidal_web: None,
+        tidal_web_ready: false,
+        tidal_login_shown: false,
+        tidal_quality: None,
+        tidal_pending: None,
+        pending_stream: None,
         device_id: None,
         transferred: false,
         connected: false,
@@ -215,6 +234,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     wire(&ui);
+    kickgate_backend::tidal_player::set_listener(|e| later(move |app| app.on_tidal_event(e)));
     with_app(move |app| {
         app.load_settings();
         app.load_flow_prefs();
@@ -358,6 +378,7 @@ fn wire(ui: &AppWindow) {
     ui.on_settings_action(|a| with_app(move |app| app.settings_action(&a)));
     ui.on_set_setting(|k, v| with_app(move |app| app.set_setting(&k, v)));
     ui.on_connect_spotify(|id| with_app(move |app| app.connect_spotify(id.to_string())));
+    ui.on_connect_tidal(|id, secret| with_app(move |app| app.connect_tidal(id.to_string(), secret.to_string())));
     ui.on_save_lb(|t| with_app(move |app| app.save_lb(t.to_string())));
     ui.on_open_filter(|| with_app(move |app| app.settings_open("ai")));
 }
@@ -398,6 +419,9 @@ impl App {
     // ---------- start-up ----------
 
     fn boot(&mut self) {
+        if self.source() == MusicSource::Tidal {
+            return self.boot_tidal();
+        }
         let setup = kickgate_backend::setup::setup_status(self.ctx.clone());
         if !setup.connected {
             // first start: the setup page shows on Home until Spotify is connected
@@ -431,7 +455,200 @@ impl App {
         });
         self.load_home();
         self.load_playlists();
-        self.start_player();
+        if self.player.is_none() {
+            self.start_player();
+        }
+    }
+
+    fn source(&self) -> MusicSource {
+        kickgate_backend::library::source(&self.ctx)
+    }
+
+    /// Start with Tidal as the music source: your Tidal playlists and search.
+    /// Home, Flow and Radio still need Spotify, so Home says so.
+    fn boot_tidal(&mut self) {
+        self.ui.set_setup_needed(false);
+        let st = kickgate_backend::tidal::status(&self.ctx);
+        self.connected = st.connected;
+        if !st.connected {
+            self.ui.set_home_status("Connect Tidal in Settings > Account to see your music.".into());
+            self.ui.set_library_note("Connect Tidal in Settings > Account.".into());
+            return;
+        }
+        self.ui.set_home_status("Loading your Tidal favorites…".into());
+        let first = st.username.split(|c: char| c.is_whitespace() || c == '@').next().unwrap_or("").to_string();
+        let (_, greeting) = crate::clock::date_and_greeting();
+        self.ui.set_greeting(if first.is_empty() { format!("{greeting}.") } else { format!("{greeting}, {first}.") }.into());
+        self.ui.set_avatar(model::initial(&st.username));
+        self.load_playlists();
+        self.load_home();
+        // open Tidal's hidden player now, so the first song starts at once
+        self.warm_tidal_web(0);
+        // no hidden Spotify page in Tidal mode (memory, keyboard focus); world
+        // radio starts it when a station is played
+    }
+
+    /// Settings > Account > Music source.
+    pub(super) fn switch_source(&mut self, to: MusicSource) {
+        if to == self.source() {
+            return;
+        }
+        if let Err(e) = kickgate_backend::library::set_source(&self.ctx, to) {
+            return self.toast(&e);
+        }
+        // stop what plays and forget the other source's lists
+        if self.queue.playing {
+            self.cmd(json!({ "type": "pause" }));
+            self.queue.playing = false;
+        }
+        kickgate_backend::tidal_player::stop();
+        if to == MusicSource::Spotify {
+            // closes Tidal's web player
+            self.tidal_web = None;
+            self.tidal_web_ready = false;
+            self.tidal_pending = None;
+        } else {
+            // closes the hidden Spotify page
+            self.player = None;
+            self.device_id = None;
+            self.transferred = false;
+        }
+        self.playlists.clear();
+        self.playlist_cache.clear();
+        // Home shows the other source's songs: empty it until it loads again
+        self.home = Home::default();
+        self.refresh_home();
+        self.search_songs.clear();
+        self.search_playlists.clear();
+        self.open_playlist.clear();
+        self.refresh_playlists();
+        self.refresh_search();
+        self.toast(&format!("Music source: {}", to.label()));
+        self.boot();
+    }
+
+    /// Keys that log in with a code stream to Kickgate's own player; other keys
+    /// (official developer keys get only previews) play in Tidal's web player.
+    fn tidal_uses_web(&self) -> bool {
+        kickgate_backend::tidal::status(&self.ctx).kind != "code"
+    }
+
+    fn ensure_tidal_web(&mut self) {
+        if let Err(e) = self.open_tidal_web() {
+            self.toast(&format!("Tidal's player could not start: {e}"));
+        }
+    }
+
+    fn open_tidal_web(&mut self) -> Result<(), String> {
+        if self.tidal_web.is_some() {
+            return Ok(());
+        }
+        self.tidal_web_ready = false;
+        let w = crate::tidalweb::TidalWeb::new(self.ui.window(), self.ctx.data_dir(), |ev| later(move |app| app.on_tidal_web(ev)))?;
+        self.tidal_web = Some(w);
+        self.tidal_login_shown = false;
+        Ok(())
+    }
+
+    /// At start with Tidal as the source: loads Tidal's page in the background
+    /// (the window may not be ready yet, so it tries again for a few seconds).
+    fn warm_tidal_web(&mut self, attempt: u32) {
+        if self.source() != MusicSource::Tidal || !self.tidal_uses_web() || self.tidal_web.is_some() {
+            return;
+        }
+        match self.open_tidal_web() {
+            Ok(()) => eprintln!("[tidal web] warmed up at start (attempt {})", attempt + 1),
+            Err(e) if attempt < 30 => {
+                eprintln!("[tidal web] not created yet: {e}");
+                slint::Timer::single_shot(Duration::from_millis(500), move || with_app(move |app| app.warm_tidal_web(attempt + 1)));
+            }
+            Err(e) => eprintln!("[tidal web] could not start: {e}"),
+        }
+    }
+
+    fn tidal_show_login(&mut self, show: bool) {
+        if show == self.tidal_login_shown {
+            return;
+        }
+        if let Some(w) = &self.tidal_web {
+            w.show_login(show);
+            self.tidal_login_shown = show;
+        }
+    }
+
+    fn on_tidal_web(&mut self, ev: crate::tidalweb::Event) {
+        use crate::tidalweb::Event as W;
+        match ev {
+            W::Loaded { host } => {
+                eprintln!("[tidal web] loaded {host}");
+                if !matches!(host.as_str(), "listen.tidal.com" | "tidal.com" | "www.tidal.com") {
+                    // Tidal's login page
+                    self.tidal_show_login(true);
+                    self.toast("Log in to Tidal in the small window. Kickgate remembers it next time");
+                }
+            }
+            W::Page { logged_in } => {
+                eprintln!("[tidal web] logged in: {logged_in}");
+                self.tidal_show_login(!logged_in);
+                if let Some(w) = &self.tidal_web {
+                    if logged_in {
+                        w.cmd(json!({ "type": "volume", "value": self.ui.get_volume() }));
+                        // follow Kickgate's "Normalize volume" setting (off by default)
+                        w.cmd(json!({ "type": "normalize", "on": kickgate_backend::player::get_normalize(self.ctx.clone()) }));
+                    }
+                }
+                if logged_in {
+                    self.tidal_web_ready = true;
+                    if let (Some(c), Some(w)) = (self.tidal_pending.take(), &self.tidal_web) {
+                        w.cmd(c);
+                    }
+                } else {
+                    self.tidal_web_ready = false;
+                    self.toast("Log in to Tidal in the small window. Kickgate remembers it next time");
+                }
+            }
+            W::State { id, paused, position_ms, quality, bit_depth, sample_rate } => {
+                // playing means logged in: make sure the login window is gone
+                self.tidal_show_login(false);
+                let q = quality_text(&quality, bit_depth, sample_rate);
+                if q.is_some() && q != self.tidal_quality {
+                    eprintln!("[tidal web] quality {}", q.as_deref().unwrap_or(""));
+                    self.tidal_quality = q;
+                }
+                if self.playing_tidal() {
+                    self.on_player_event(Event::State { uri: kickgate_core::source::tidal_uri(&id), paused, position: position_ms });
+                }
+            }
+            W::Log { message } => eprintln!("[tidal web js] {message}"),
+            W::Error { message } => {
+                eprintln!("[tidal web] {message}");
+                self.toast(&message);
+            }
+        }
+    }
+
+    fn playing_tidal(&self) -> bool {
+        self.queue.current.as_ref().is_some_and(|t| MusicSource::of_uri(&t.uri) == MusicSource::Tidal)
+    }
+
+    /// What the Tidal player reports, handled like Spotify's player.
+    fn on_tidal_event(&mut self, e: kickgate_backend::tidal_player::PlayerEvent) {
+        use kickgate_backend::tidal_player::PlayerEvent as T;
+        match e {
+            T::State { uri, paused, position_ms } => {
+                if self.playing_tidal() {
+                    self.on_player_event(Event::State { uri, paused, position: position_ms });
+                }
+            }
+            T::Loading { .. } => {}
+            T::Started { uri, quality } => eprintln!("[tidal] playing {uri} ({quality})"),
+            T::Error(msg) => {
+                eprintln!("[tidal] {msg}");
+                self.queue.playing = false;
+                self.toast(&msg);
+                self.refresh_player();
+            }
+        }
     }
 
     fn allowlist(&self) -> Vec<String> {
@@ -442,7 +659,11 @@ impl App {
         let ctx = self.ctx.clone();
         let allow = self.allowlist();
         self.ctx.spawn(async move {
-            let res = kickgate_backend::home_load::home_load(ctx.clone(), ctx.storage(), allow).await;
+            let res = if kickgate_backend::library::source(&ctx) == MusicSource::Tidal {
+                kickgate_backend::home_load::home_load_tidal(ctx.clone(), ctx.storage(), allow).await
+            } else {
+                kickgate_backend::home_load::home_load(ctx.clone(), ctx.storage(), allow).await
+            };
             later(move |app| match res {
                 Ok(d) => {
                     app.liked.extend(d.liked_ids.iter().cloned());
@@ -503,6 +724,37 @@ impl App {
     }
 
     fn cmd(&self, c: serde_json::Value) {
+        use kickgate_backend::tidal_player as tp;
+        let kind = c.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        if kind == "volume" {
+            tp::set_volume(c.get("value").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32);
+        }
+        if kind == "volume" {
+            if let Some(w) = &self.tidal_web {
+                w.cmd(c.clone());
+            }
+        }
+        if self.playing_tidal() && self.tidal_uses_web() {
+            match kind {
+                "pause" | "resume" | "seek" => {
+                    if let Some(w) = &self.tidal_web {
+                        w.cmd(c);
+                    }
+                    return;
+                }
+                "activate" => return,
+                _ => {}
+            }
+        }
+        if self.playing_tidal() {
+            match kind {
+                "pause" => return tp::pause(),
+                "resume" => return tp::resume(),
+                "seek" => return tp::seek(c.get("ms").and_then(|v| v.as_u64()).unwrap_or(0) as u32),
+                "activate" => return,
+                _ => {}
+            }
+        }
         if let Some(p) = &self.player {
             p.cmd(c);
         }
@@ -510,6 +762,12 @@ impl App {
 
     fn on_player_event(&mut self, ev: Event) {
         match ev {
+            // with Tidal as the source the page only plays world radio: no Spotify login
+            Event::PageReady if self.source() == MusicSource::Tidal => {
+                if let Some(c) = self.pending_stream.take() {
+                    self.cmd(c);
+                }
+            }
             Event::PageReady => self.cmd(json!({ "type": "start" })),
             Event::NeedToken => {
                 let ctx = self.ctx.clone();
@@ -577,6 +835,37 @@ impl App {
     }
 
     fn play_uri(&mut self, uri: String, position_ms: u32) {
+        if MusicSource::of_uri(&uri) == MusicSource::Tidal {
+            if let Some(p) = &self.player {
+                p.cmd(json!({ "type": "pause" }));
+            }
+            if self.tidal_uses_web() {
+                kickgate_backend::tidal_player::stop();
+                let id = kickgate_core::source::tidal_track_id(&uri).unwrap_or_default().to_string();
+                let c = json!({ "type": "play", "id": id, "position_ms": position_ms });
+                self.ensure_tidal_web();
+                if self.tidal_web_ready {
+                    if let Some(w) = &self.tidal_web {
+                        w.cmd(c);
+                        // let Tidal load the next songs now, so Next starts them at once
+                        let ids: Vec<String> = self.queue.upcoming.iter().take(3).filter_map(|t| kickgate_core::source::tidal_track_id(&t.uri).map(|s| s.to_string())).collect();
+                        if !ids.is_empty() {
+                            w.cmd(json!({ "type": "preload", "ids": ids }));
+                        }
+                    }
+                } else {
+                    self.tidal_pending = Some(c);
+                }
+                return;
+            }
+            kickgate_backend::tidal_player::set_volume(self.ui.get_volume());
+            kickgate_backend::tidal_player::play(&self.ctx, uri, position_ms);
+            return;
+        }
+        kickgate_backend::tidal_player::stop();
+        if let Some(w) = &self.tidal_web {
+            w.cmd(json!({ "type": "stop" }));
+        }
         let Some(device) = self.device_id.clone() else {
             self.toast(if self.connected { "Spotify's player is still starting, try again in a moment" } else { "Connect Spotify first" });
             self.queue.playing = false;
@@ -706,6 +995,10 @@ impl App {
                 app.home.extra.extend(styles);
                 app.refresh_home();
             });
+            // "New for you" comes from Spotify
+            if kickgate_backend::library::source(&ctx) == MusicSource::Tidal {
+                return;
+            }
             // new songs wait a little, so Home and a first Flow get Spotify's attention first
             tokio::time::sleep(Duration::from_secs(20)).await;
             if let Some(fresh) = new_releases(&ctx).await {
@@ -1477,6 +1770,23 @@ async fn play_playlist_on_device(ctx: &Ctx, device: &str, playlist_id: &str, mut
     Err("Spotify started the playlist but didn't say what is in it".into())
 }
 
+/// "FLAC 24-bit/96 kHz", "AAC 320 kbps" ... from what Tidal's web player reports.
+fn quality_text(quality: &str, bit_depth: u32, sample_rate: u32) -> Option<String> {
+    let khz = |hz: u32| {
+        let k = hz as f32 / 1000.0;
+        if (k - k.round()).abs() < 0.05 { format!("{}", k.round() as u32) } else { format!("{k:.1}") }
+    };
+    match quality {
+        "" => None,
+        "LOW" => Some("AAC 96 kbps".into()),
+        "HIGH" => Some("AAC 320 kbps".into()),
+        _ if bit_depth > 0 && sample_rate > 0 => Some(format!("FLAC {bit_depth}-bit/{} kHz", khz(sample_rate))),
+        "LOSSLESS" => Some("FLAC 16-bit/44.1 kHz".into()),
+        "HI_RES" | "HI_RES_LOSSLESS" => Some("FLAC Hi-Res".into()),
+        other => Some(other.to_string()),
+    }
+}
+
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -1526,6 +1836,14 @@ mod tests {
         assert_eq!(title_case("drum and bass"), "Drum And Bass");
         assert_eq!(title_case("r&b"), "R&B");
         assert_eq!(title_case("lo-fi hip hop"), "Lo-fi Hip Hop");
+    }
+
+    #[test]
+    fn tidal_quality_reads_as_words() {
+        assert_eq!(quality_text("HI_RES_LOSSLESS", 24, 96000).as_deref(), Some("FLAC 24-bit/96 kHz"));
+        assert_eq!(quality_text("LOSSLESS", 16, 44100).as_deref(), Some("FLAC 16-bit/44.1 kHz"));
+        assert_eq!(quality_text("HIGH", 0, 0).as_deref(), Some("AAC 320 kbps"));
+        assert_eq!(quality_text("", 0, 0), None);
     }
 
     #[test]

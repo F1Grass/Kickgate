@@ -3,6 +3,7 @@
 
 use super::*;
 use kickgate_backend::filters::{self, Snapshot};
+use kickgate_core::source::MusicSource;
 
 use crate::{SettingGroup, SettingRow, StatTile};
 
@@ -101,6 +102,9 @@ impl App {
                 if let Err(e) = kickgate_backend::player::set_normalize(self.ctx.clone(), on) {
                     self.toast(&e);
                 }
+                if let Some(w) = &self.tidal_web {
+                    w.cmd(json!({ "type": "normalize", "on": on }));
+                }
             }
             "hideAi" | "strict" => {
                 let (enabled, strict) = if key == "hideAi" { (on, self.filter.strict) } else { (self.filter.enabled, on) };
@@ -123,6 +127,30 @@ impl App {
         let name = artist_name(&self.filter, id);
         let res = match what {
             "setup-guide" => kickgate_backend::setup::open_link("guide".into()).map(|_| None),
+            "tidal-guide" => kickgate_backend::tidal::open_guide().map(|_| None),
+            "source" => {
+                self.switch_source(MusicSource::parse(id));
+                Ok(None)
+            }
+            "tidal-remove-key" => kickgate_backend::tidal::remove_key(&self.ctx).map(|_| {
+                kickgate_backend::tidal_player::stop();
+                self.ui.set_tidal_client_id("".into());
+                self.ui.set_tidal_secret("".into());
+                self.ui.set_tidal_code("".into());
+                self.toast("Tidal key removed. Paste the new one and press Connect Tidal");
+                if self.source() == MusicSource::Tidal {
+                    self.switch_source(MusicSource::Spotify);
+                }
+                None
+            }),
+            "tidal-logout" => kickgate_backend::tidal::log_out(&self.ctx).map(|_| {
+                kickgate_backend::tidal_player::stop();
+                self.toast("Logged out of Tidal");
+                if self.source() == MusicSource::Tidal {
+                    self.switch_source(MusicSource::Spotify);
+                }
+                None
+            }),
             "evidence" => filters::open_evidence(id.into()).map(|_| None),
             // forgetting is asked twice: the first click only arms the button
             "forget" => {
@@ -146,6 +174,8 @@ impl App {
         match res {
             Ok(Some(snap)) => self.apply_filter(snap),
             Ok(None) => {}
+            // an earlier press, replaced by the newest one: nothing to say
+            Err(e) if e == kickgate_backend::tidal::SUPERSEDED => {}
             Err(e) => self.toast(&e),
         }
         self.refresh_settings();
@@ -169,6 +199,54 @@ impl App {
                 Err(e) => app.toast(&e),
             });
         });
+    }
+
+    /// Settings > Account > Connect Tidal: shows a code to type on Tidal's page,
+    /// then waits until Tidal says you logged in.
+    pub(super) fn connect_tidal(&mut self, client_id: String, secret: String) {
+        self.ui.set_tidal_code("".into());
+        let ctx = self.ctx.clone();
+        self.ctx.spawn(async move {
+            let code = match kickgate_backend::tidal::login_start(ctx.clone(), client_id, secret).await {
+                Ok(c) => c,
+                // an official developer.tidal.com key: log in through the browser
+                Err(e) if e == kickgate_backend::tidal::BROWSER => {
+                    later(|app| {
+                        app.ui.set_tidal_secret("".into());
+                        app.toast("Log in to Tidal in your browser, then come back here");
+                    });
+                    let res = kickgate_backend::tidal::login_browser(ctx).await;
+                    return later(move |app| app.tidal_connected(res.map(|_| ())));
+                }
+                Err(e) => return later(move |app| app.toast(&e)),
+            };
+            let shown = code.user_code.clone();
+            later(move |app| {
+                app.ui.set_tidal_secret("".into());
+                app.ui.set_tidal_code(shown.into());
+                app.toast("Log in on Tidal's page in your browser and type the code shown in Settings");
+            });
+            let res = kickgate_backend::tidal::login_wait(ctx, code).await;
+            later(move |app| app.tidal_connected(res.map(|_| ())));
+        });
+    }
+
+    fn tidal_connected(&mut self, res: Result<(), String>) {
+        self.ui.set_tidal_code("".into());
+        match res {
+            Ok(()) => {
+                self.toast("Tidal is connected");
+                if self.source() == MusicSource::Tidal {
+                    self.boot();
+                } else {
+                    self.switch_source(MusicSource::Tidal);
+                }
+            }
+            // an earlier press, replaced by the newest one: nothing to say
+            Err(e) if e == kickgate_backend::tidal::SUPERSEDED => {}
+            Err(e) => self.toast(&e),
+        }
+        self.refresh_settings();
     }
 
     /// The setup page: check the Client ID with Spotify, then log in in the browser.
@@ -207,6 +285,8 @@ impl App {
                 self.ui.set_lb_token("".into());
                 self.toast(if token.trim().is_empty() { "ListenBrainz token removed" } else { "ListenBrainz token saved" });
             }
+            // an earlier press, replaced by the newest one: nothing to say
+            Err(e) if e == kickgate_backend::tidal::SUPERSEDED => {}
             Err(e) => self.toast(&e),
         }
         self.refresh_settings();
@@ -231,6 +311,35 @@ impl App {
             self.ui.set_client_id(setup.client_id.into());
         }
         self.ui.set_version(format!("v{} BETA", kickgate_backend::app_info().version).into());
+        // music source + Tidal
+        self.ui.set_music_source(self.source().as_str().into());
+        let td = kickgate_backend::tidal::status(&self.ctx);
+        self.ui.set_tidal_connected(td.connected);
+        self.ui.set_tidal_has_key(!td.client_id.is_empty());
+        let key = match td.kind.as_str() {
+            "official" => "Key: official developer key (browser login). Search and playlists work; songs can't play with it.",
+            "code" => "Key: code-login key. Songs play inside Kickgate (FLAC when Tidal allows it, otherwise AAC).",
+            _ if !td.client_id.is_empty() => "Key saved, not logged in yet. Its type shows after you connect.",
+            _ => "No key saved yet.",
+        };
+        let tail = |v: &str| v.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+        let saved = if td.client_id.is_empty() {
+            String::new()
+        } else {
+            format!(" Saved Client ID ends in …{}{}.", tail(&td.client_id), if td.has_secret { ", secret saved" } else { ", no secret" })
+        };
+        let key = format!("{key}{saved}");
+        if td.connected {
+            let who = if td.username.is_empty() { String::new() } else { format!(" as {}", td.username) };
+            self.ui.set_tidal_title(format!("Connected{who}").into());
+            self.ui.set_tidal_desc(format!("{key}{}", if td.country.is_empty() { String::new() } else { format!(" Country: {}.", td.country) }).into());
+        } else {
+            self.ui.set_tidal_title("Not connected".into());
+            self.ui.set_tidal_desc(format!("{key} Paste a Tidal Client ID below and press Connect Tidal.").into());
+        }
+        if self.ui.get_tidal_client_id().is_empty() {
+            self.ui.set_tidal_client_id(td.client_id.into());
+        }
         // playback
         let learned = kickgate_backend::storage::rec_summary(self.ctx.storage());
         self.ui.set_learned(

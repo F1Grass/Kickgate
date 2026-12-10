@@ -71,7 +71,7 @@ impl SpTrack {
             a.images.iter().filter(|i| i.width.unwrap_or(0) <= 320).max_by_key(|i| i.width.unwrap_or(0)).or(a.images.first()).map(|i| i.url.clone())
         });
         UiTrack {
-            id: format!("sp-{}", self.id),
+            id: crate::radio_build::ui_id(&self.id, &self.uri),
             uri: self.uri.clone(),
             name: self.name.clone(),
             artists: self.artists.clone(),

@@ -1,4 +1,4 @@
-//! Your Spotify library from Rust: who you are, your playlists, Liked Songs and
+//! Your library from Rust (Spotify, or Tidal when it is the music source): who you are, your playlists, Liked Songs and
 //! the songs in a playlist. (The web window still does this in JavaScript; the
 //! native window uses these.)
 
@@ -7,6 +7,22 @@ use serde_json::Value;
 
 use crate::spotify::{best_image, Api, SpImage, SpTrack, UiTrack};
 use crate::Ctx;
+use kickgate_core::source::MusicSource;
+
+const SOURCE_KEY: &str = "music-source";
+
+/// Where your library, search and playback come from (Settings > Account).
+pub fn source(ctx: &Ctx) -> MusicSource {
+    ctx.storage()
+        .get(SOURCE_KEY)
+        .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
+        .map(|s| MusicSource::parse(&s))
+        .unwrap_or_default()
+}
+
+pub fn set_source(ctx: &Ctx, source: MusicSource) -> Result<(), String> {
+    crate::storage::store_set(ctx.storage(), SOURCE_KEY.into(), serde_json::to_string(source.as_str()).unwrap_or_default())
+}
 
 /// Most playlists / songs read, so a giant library can't stall the app.
 const MAX_PLAYLISTS: usize = 500;
@@ -60,6 +76,9 @@ struct Count {
 
 /// Your name on Spotify ("" if Spotify doesn't say).
 pub async fn display_name(ctx: &Ctx) -> Result<String, String> {
+    if source(ctx) == MusicSource::Tidal {
+        return Ok(crate::tidal::display_name(ctx));
+    }
     let api = Api::new(ctx).await?;
     let me: Value = api.get("/me").await?;
     Ok(me.get("display_name").and_then(Value::as_str).unwrap_or_default().to_string())
@@ -67,6 +86,9 @@ pub async fn display_name(ctx: &Ctx) -> Result<String, String> {
 
 /// Liked Songs first, then your playlists in Spotify's order.
 pub async fn playlists(ctx: &Ctx) -> Result<Vec<Playlist>, String> {
+    if source(ctx) == MusicSource::Tidal {
+        return crate::tidal::playlists(ctx).await;
+    }
     let api = Api::new(ctx).await?;
     let liked: Page<Value> = api.get("/me/tracks?limit=1").await?;
     let mut out = vec![Playlist {
@@ -123,6 +145,9 @@ pub async fn playlist_tracks(ctx: &Ctx, id: &str) -> Result<Vec<UiTrack>, String
 /// Same, but hands over each page (50-100 songs) as soon as Spotify sends it,
 /// so the first songs can be shown while the rest still loads.
 pub async fn playlist_tracks_paged(ctx: &Ctx, id: &str, mut on_page: impl FnMut(Vec<UiTrack>)) -> Result<(), String> {
+    if source(ctx) == MusicSource::Tidal {
+        return crate::tidal::playlist_tracks_paged(ctx, id, on_page).await;
+    }
     let api = Api::new(ctx).await?;
     let first = if id == "liked" {
         api.get::<Page<Item>>("/me/tracks?limit=50").await
@@ -156,6 +181,9 @@ pub struct SearchResult {
 /// Songs and playlists for a search (at most 10 each: Spotify's limit for
 /// personal apps). On Spotify's "slow down" the error is "LIMIT:<seconds>".
 pub async fn search(ctx: &Ctx, q: &str) -> Result<SearchResult, String> {
+    if source(ctx) == MusicSource::Tidal {
+        return crate::tidal::search(ctx, q).await;
+    }
     let v = crate::spotify::spotify_search(ctx.clone(), q.to_string()).await?;
     let items = |kind: &str| v.get(kind).and_then(|k| k.get("items")).and_then(Value::as_array).cloned().unwrap_or_default();
     let tracks = items("tracks")

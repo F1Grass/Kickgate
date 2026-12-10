@@ -16,6 +16,12 @@ open = "5"
 # Spotify playback. Default features are off so no Spotify Connect discovery
 # (mDNS) is included; rustls avoids needing OpenSSL on Windows.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+# Tidal playback: Kickgate plays the (unprotected) audio file itself, from memory.
+# Tidal browser login (PKCE) for official developer.tidal.com keys
+sha2 = "0.10"
+getrandom = "0.2"
+base64 = "0.22"
+rodio = { version = "0.21", default-features = false, features = ["playback", "flac", "mp4"] }
 librespot = { version = "0.8.0", default-features = false, features = ["rodio-backend", "rustls-tls-webpki-roots"] }
 
 # Listens to the speakers (Windows loopback) so the visualizer follows the real sound.

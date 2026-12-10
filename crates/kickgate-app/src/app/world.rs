@@ -137,7 +137,14 @@ impl App {
             return self.world_toggle();
         }
         self.pause_spotify();
-        self.cmd(json!({ "type": "stream", "url": st.stream, "volume": self.ui.get_volume() }));
+        let c = json!({ "type": "stream", "url": st.stream, "volume": self.ui.get_volume() });
+        if self.player.is_none() {
+            // Tidal mode keeps the hidden radio page closed until a station is played
+            self.pending_stream = Some(c);
+            self.start_player();
+        } else {
+            self.cmd(c);
+        }
         let id = st.id.clone();
         self.world.station = Some(st);
         self.world.playing = true;

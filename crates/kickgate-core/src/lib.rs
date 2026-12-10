@@ -15,6 +15,8 @@
 //! - [`stats`]     your listening stats, any time
 //! - [`setup`]     first-run setup: checks the Spotify Client ID the user pastes
 //! - [`playback`]  the interface every audio backend must implement
+//! - [`source`]    where the music comes from: Spotify or Tidal
+//! - [`tidal`]     reading Tidal's song data and audio addresses (no network)
 
 pub mod account;
 pub mod ai_filter;
@@ -27,7 +29,9 @@ pub mod radio;
 pub mod recommend;
 pub mod setup;
 pub mod shuffle;
+pub mod source;
 pub mod stats;
 pub mod style;
 pub mod taste;
+pub mod tidal;
 pub mod why;
