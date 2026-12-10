@@ -142,6 +142,8 @@ pub struct App {
     tidal_web_ready: bool,
     /// the Tidal page is shown as a login window right now
     tidal_login_shown: bool,
+    /// what Tidal's web player says it plays, e.g. "FLAC 24-bit/96 kHz"
+    tidal_quality: Option<String>,
     /// a Tidal song waiting for the web player to load / for the Tidal login
     tidal_pending: Option<serde_json::Value>,
     device_id: Option<String>,
@@ -192,6 +194,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         tidal_web: None,
         tidal_web_ready: false,
         tidal_login_shown: false,
+        tidal_quality: None,
         tidal_pending: None,
         device_id: None,
         transferred: false,
@@ -580,8 +583,10 @@ impl App {
             W::State { id, paused, position_ms, quality, bit_depth, sample_rate } => {
                 // playing means logged in: make sure the login window is gone
                 self.tidal_show_login(false);
-                if !quality.is_empty() && bit_depth > 0 {
-                    eprintln!("[tidal web] {quality} {bit_depth}-bit/{sample_rate} Hz");
+                let q = quality_text(&quality, bit_depth, sample_rate);
+                if q.is_some() && q != self.tidal_quality {
+                    eprintln!("[tidal web] quality {}", q.as_deref().unwrap_or(""));
+                    self.tidal_quality = q;
                 }
                 if self.playing_tidal() {
                     self.on_player_event(Event::State { uri: kickgate_core::source::tidal_uri(&id), paused, position: position_ms });
@@ -1721,6 +1726,23 @@ async fn play_playlist_on_device(ctx: &Ctx, device: &str, playlist_id: &str, mut
     Err("Spotify started the playlist but didn't say what is in it".into())
 }
 
+/// "FLAC 24-bit/96 kHz", "AAC 320 kbps" ... from what Tidal's web player reports.
+fn quality_text(quality: &str, bit_depth: u32, sample_rate: u32) -> Option<String> {
+    let khz = |hz: u32| {
+        let k = hz as f32 / 1000.0;
+        if (k - k.round()).abs() < 0.05 { format!("{}", k.round() as u32) } else { format!("{k:.1}") }
+    };
+    match quality {
+        "" => None,
+        "LOW" => Some("AAC 96 kbps".into()),
+        "HIGH" => Some("AAC 320 kbps".into()),
+        _ if bit_depth > 0 && sample_rate > 0 => Some(format!("FLAC {bit_depth}-bit/{} kHz", khz(sample_rate))),
+        "LOSSLESS" => Some("FLAC 16-bit/44.1 kHz".into()),
+        "HI_RES" | "HI_RES_LOSSLESS" => Some("FLAC Hi-Res".into()),
+        other => Some(other.to_string()),
+    }
+}
+
 fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| match b {
@@ -1770,6 +1792,14 @@ mod tests {
         assert_eq!(title_case("drum and bass"), "Drum And Bass");
         assert_eq!(title_case("r&b"), "R&B");
         assert_eq!(title_case("lo-fi hip hop"), "Lo-fi Hip Hop");
+    }
+
+    #[test]
+    fn tidal_quality_reads_as_words() {
+        assert_eq!(quality_text("HI_RES_LOSSLESS", 24, 96000).as_deref(), Some("FLAC 24-bit/96 kHz"));
+        assert_eq!(quality_text("LOSSLESS", 16, 44100).as_deref(), Some("FLAC 16-bit/44.1 kHz"));
+        assert_eq!(quality_text("HIGH", 0, 0).as_deref(), Some("AAC 320 kbps"));
+        assert_eq!(quality_text("", 0, 0), None);
     }
 
     #[test]

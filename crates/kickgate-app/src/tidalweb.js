@@ -69,14 +69,15 @@
     ended = false;
     log("play " + want + " store=" + !!getStore() + " now=" + productId() + " at " + location.pathname);
     // 1) ask Tidal's player directly to play just this song (a few known shapes)
+    // the string-ID shape is the one Tidal's page took on 2026-12-10
     const tries = [
-      ["playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [Number(id)], fromIndex: 0 }],
       ["playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [String(id)] }],
+      ["playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [Number(id)], fromIndex: 0 }],
       ["playQueue/RESET", { context: { type: "UNKNOWN" }, items: [{ id: Number(id), type: "track" }], currentIndex: 0, autoplay: true }],
     ];
     dispatch("content/LOAD_SINGLE_MEDIA_ITEM", { id: Number(id), itemType: "track" });
     // the way that worked last time goes first (remembered by Tidal's page)
-    const good = Number(localStorage.getItem("kg-play-way") || -1);
+    const good = Number(localStorage.getItem("kg-play-way2") || -1);
     const order = tries.map((_, i) => i);
     if (good >= 0 && good < tries.length) { order.splice(order.indexOf(good), 1); order.unshift(good); }
     if (good === 99) order.length = 0; // only the button works
@@ -89,7 +90,7 @@
         if (productId() === want) break;
       }
       log(t + " -> now " + productId());
-      if (productId() === want) { localStorage.setItem("kg-play-way", String(i)); break; }
+      if (productId() === want) { localStorage.setItem("kg-play-way2", String(i)); break; }
     }
     // 2) otherwise open the song's page and press its play button
     if (productId() !== want) {
@@ -113,7 +114,7 @@
         return;
       }
       log("pressed the song's play button");
-      localStorage.setItem("kg-play-way", "99");
+      localStorage.setItem("kg-play-way2", "99");
     }
     dispatch("playbackControls/PLAY");
     if (positionMs > 0) {
