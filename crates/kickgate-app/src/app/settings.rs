@@ -310,6 +310,7 @@ impl App {
         let key = match td.kind.as_str() {
             "official" => "Key: official developer key (browser login). Search and playlists work; songs can't play with it.",
             "code" => "Key: code-login key. Songs play inside Kickgate (FLAC when Tidal allows it, otherwise AAC).",
+            _ if !td.client_id.is_empty() => "Key saved, not logged in yet. Its type shows after you connect.",
             _ => "No key saved yet.",
         };
         let tail = |v: &str| v.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>();

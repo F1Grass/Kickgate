@@ -114,7 +114,14 @@ pub fn status(ctx: &Ctx) -> Status {
         connected: !s.refresh_token.is_empty() || (!s.access_token.is_empty() && s.expires_at > now()),
         username: s.username,
         country: s.country,
-        kind: if s.kind == "official" { "official".into() } else if s.client_id.is_empty() { String::new() } else { "code".into() },
+        // known only after a successful login: "official" (browser) or "code"
+        kind: if !s.kind.is_empty() {
+            s.kind.clone()
+        } else if !s.refresh_token.is_empty() {
+            "code".into()
+        } else {
+            String::new()
+        },
         client_id: s.client_id,
     }
 }
@@ -256,6 +263,9 @@ pub async fn login_wait(ctx: Ctx, code: LoginCode) -> Result<Status, String> {
         if r.status().is_success() {
             let t: TokenAnswer = r.json().await.map_err(|e| e.to_string())?;
             store_token(&ctx, t)?;
+            let mut s = load(&ctx);
+            s.kind = "code".into();
+            save(&ctx, s)?;
             return Ok(status(&ctx));
         }
         let body: Value = r.json().await.unwrap_or_default();
@@ -336,10 +346,16 @@ fn read_redirect(request_line: &str) -> (Option<String>, Option<String>, Option<
 /// Waits (up to 5 minutes) for the browser to come back to localhost:8899
 /// with Tidal's answer. Listens on both 127.0.0.1 and ::1, because browsers
 /// may turn "localhost" into either.
-fn wait_for_redirect(listeners: Vec<std::net::TcpListener>) -> Result<String, String> {
+/// Rises with every browser login; an older one still waiting stops and frees the port.
+static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn wait_for_redirect(listeners: Vec<std::net::TcpListener>, generation: u64) -> Result<String, String> {
     use std::io::{BufRead, BufReader, Write};
     let end = std::time::Instant::now() + Duration::from_secs(300);
     while std::time::Instant::now() < end {
+        if LOGIN_GEN.load(std::sync::atomic::Ordering::SeqCst) != generation {
+            return Err("A newer Tidal login started".into());
+        }
         for l in &listeners {
             if let Ok((mut stream, _)) = l.accept() {
                 let _ = stream.set_nonblocking(false);
@@ -367,12 +383,20 @@ pub async fn login_browser(ctx: Ctx) -> Result<Status, String> {
     if s.client_id.is_empty() {
         return Err("Paste a Tidal Client ID first".into());
     }
+    // a login still waiting from an earlier press stops and frees the port
+    let generation = LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let mut listeners = Vec::new();
-    for addr in [format!("127.0.0.1:{PORT}"), format!("[::1]:{PORT}")] {
-        if let Ok(l) = std::net::TcpListener::bind(&addr) {
-            let _ = l.set_nonblocking(true);
-            listeners.push(l);
+    for _ in 0..15 {
+        for addr in [format!("127.0.0.1:{PORT}"), format!("[::1]:{PORT}")] {
+            if let Ok(l) = std::net::TcpListener::bind(&addr) {
+                let _ = l.set_nonblocking(true);
+                listeners.push(l);
+            }
         }
+        if !listeners.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     if listeners.is_empty() {
         return Err(format!("Port {PORT} is busy. Close the other program using it and try again"));
@@ -390,7 +414,7 @@ pub async fn login_browser(ctx: Ctx) -> Result<Status, String> {
     ];
     let url = reqwest::Url::parse_with_params("https://login.tidal.com/authorize", &q).map_err(|e| e.to_string())?;
     open::that_detached(url.as_str()).map_err(|e| format!("Could not open the browser: {e}"))?;
-    let line = tokio::task::spawn_blocking(move || wait_for_redirect(listeners)).await.map_err(|e| e.to_string())??;
+    let line = tokio::task::spawn_blocking(move || wait_for_redirect(listeners, generation)).await.map_err(|e| e.to_string())??;
     let (code, got_state, error) = read_redirect(&line);
     if let Some(e) = error {
         return Err(format!("Tidal login failed: {e}"));
