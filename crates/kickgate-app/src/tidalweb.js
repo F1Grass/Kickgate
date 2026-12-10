@@ -136,9 +136,68 @@
         case "seek": dispatch("playbackControls/SEEK", (c.ms || 0) / 1000); break;
         case "volume": dispatch("playbackControls/SET_VOLUME", { volume: Math.round((c.value || 0) * 100) }); break;
         case "stop": gen++; want = ""; dispatch("playbackControls/PAUSE"); break;
+        case "normalize": setNormalize(!!c.on); break;
       }
     },
   };
+
+  // Kickgate's "Normalize volume" setting (off by default) also switches Tidal's
+  // own loudness normalization. Tidal's internal names change, so this finds the
+  // setting in the page state and the matching action name in Tidal's own scripts.
+  const normPaths = () => {
+    const st = state();
+    const out = [];
+    const walk = (o, path, depth) => {
+      if (!o || typeof o !== "object" || depth > 4 || out.length > 10) return;
+      for (const k of Object.keys(o)) {
+        if (k === "entities" || k === "content" || k === "locale") continue;
+        const v = o[k];
+        if (/normali|loudness/i.test(k) && (typeof v !== "object" || v === null)) out.push([path + k, v]);
+        else walk(v, path + k + ".", depth + 1);
+      }
+    };
+    walk(st, "", 0);
+    return out;
+  };
+  const isOn = (v) => !(v === false || v === 0 || v == null || /^(none|off|disabled|false)$/i.test(String(v)));
+  let normTypes = null;
+  async function actionTypes() {
+    if (normTypes) return normTypes;
+    const found = new Set();
+    for (const sc of Array.from(document.scripts)) {
+      try {
+        const text = sc.src ? await (await fetch(sc.src)).text() : sc.textContent;
+        for (const m of text.matchAll(/["'`]([A-Za-z]+\/[A-Z_]*(?:NORMALI|LOUDNESS)[A-Z_]*)["'`]/g)) found.add(m[1]);
+      } catch (e) {}
+    }
+    normTypes = Array.from(found);
+    return normTypes;
+  }
+  async function setNormalize(on) {
+    for (let i = 0; i < 40 && !getStore(); i++) await delay(250);
+    const paths = normPaths();
+    const now = paths.map(([, v]) => v);
+    log("normalize want=" + on + " state=" + JSON.stringify(paths));
+    if (paths.length && paths.every(([, v]) => isOn(v) === on)) return;
+    const types = await actionTypes();
+    log("normalize actions: " + JSON.stringify(types));
+    const enumOn = now.find((v) => typeof v === "string" && isOn(v)) || "ALBUM";
+    const values = on ? [true, enumOn, "TRACK"] : [false, "NONE", "OFF", "DISABLED"];
+    for (const type of types.filter((t) => /SET|TOGGLE|CHANGE|UPDATE/i.test(t))) {
+      for (const v of values) {
+        for (const payload of [v, { value: v }, { enabled: v }, { mode: v }, { loudnessNormalizationMode: v }]) {
+          dispatch(type, payload);
+          await delay(50);
+          const after = normPaths();
+          if (after.length && after.every(([, x]) => isOn(x) === on)) {
+            log("normalize set by " + type + " " + JSON.stringify(payload) + " -> " + JSON.stringify(after));
+            return;
+          }
+        }
+      }
+    }
+    log("normalize: could not switch Tidal's setting");
+  }
 
   // Logged in = Tidal's app is running and shows no "Log in" button
   // (Tidal's internal session shape changes, so this looks at the page).

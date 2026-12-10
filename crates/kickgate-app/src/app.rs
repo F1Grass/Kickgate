@@ -568,6 +568,8 @@ impl App {
                 if let Some(w) = &self.tidal_web {
                     if logged_in {
                         w.cmd(json!({ "type": "volume", "value": self.ui.get_volume() }));
+                        // follow Kickgate's "Normalize volume" setting (off by default)
+                        w.cmd(json!({ "type": "normalize", "on": kickgate_backend::player::get_normalize(self.ctx.clone()) }));
                     }
                 }
                 if logged_in {

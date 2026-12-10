@@ -280,7 +280,7 @@ export component SettingsPage inherits Rectangle {
                 Group {
                     ToggleLine {
                         title: "Normalize volume";
-                        desc: "Quiet and loud songs play at a similar volume. Only Kickgate's built-in player can do this; Spotify's web player, which most accounts use, does not allow it.";
+                        desc: "Quiet and loud songs play at a similar volume. Works with Tidal and Kickgate's built-in player; Spotify's web player, which most accounts use, does not allow it.";
                         on: normalize;
                         toggled(v) => { set-setting("normalize", v); }
                     }

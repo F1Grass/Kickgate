@@ -102,6 +102,9 @@ impl App {
                 if let Err(e) = kickgate_backend::player::set_normalize(self.ctx.clone(), on) {
                     self.toast(&e);
                 }
+                if let Some(w) = &self.tidal_web {
+                    w.cmd(json!({ "type": "normalize", "on": on }));
+                }
             }
             "hideAi" | "strict" => {
                 let (enabled, strict) = if key == "hideAi" { (on, self.filter.strict) } else { (self.filter.enabled, on) };
