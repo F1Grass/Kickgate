@@ -131,6 +131,19 @@ impl Queue {
         self.start(t)
     }
 
+    /// Plays a song from History again (`index` into `history`, oldest first).
+    /// What was playing goes to History; Up next stays as it is.
+    pub fn play_from_history(&mut self, index: usize) -> Action {
+        if index >= self.history.len() {
+            return Action::Nothing;
+        }
+        let t = self.history.remove(index);
+        if let Some(cur) = self.current.take() {
+            self.history.push(cur);
+        }
+        self.start(t)
+    }
+
     pub fn remove_upcoming(&mut self, index: usize) {
         if index < self.upcoming.len() {
             let t = self.upcoming.remove(index);
@@ -260,6 +273,19 @@ mod tests {
             cover_url: None,
             isrc: None,
         }
+    }
+
+    #[test]
+    fn history_song_plays_again_and_up_next_stays() {
+        let mut q = Queue::default();
+        q.play_list((1..=4).map(song).collect(), 0, "x", 1);
+        q.next(false);
+        q.next(false); // history 1, 2; playing 3; up next 4
+        assert!(matches!(q.play_from_history(0), Action::Play { .. }));
+        assert_eq!(q.current.as_ref().unwrap().id, "sp-1");
+        assert_eq!(q.history.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["sp-2", "sp-3"]);
+        assert_eq!(q.upcoming.len(), 1);
+        assert_eq!(q.play_from_history(9), Action::Nothing);
     }
 
     #[test]

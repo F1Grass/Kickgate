@@ -95,6 +95,32 @@ component PlaylistTile inherits VerticalLayout {
     Text { text: item.count + " songs"; color: Theme.text-2; font-size: 12px; overflow: elide; }
 }
 
+// A quick pick on Home: small cover and name on a dark strip.
+component QuickTile inherits Rectangle {
+    in property <PlaylistItem> item;
+    callback clicked;
+    height: 60px;
+    border-radius: Theme.radius;
+    background: touch.has-hover ? Theme.surface-2 : Theme.surface;
+    animate background { duration: Theme.quick; }
+    clip: true;
+    accessible-role: button;
+    accessible-label: item.name;
+    HorizontalLayout {
+        spacing: 12px;
+        padding-right: 12px;
+        Cover { width: 60px; height: 60px; source: item.cover; has-source: item.has-cover; tint: item.tint; initial: item.initial; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: item.name; color: Theme.text; font-weight: 600; font-size: 13px; overflow: elide; }
+            Text { text: item.count < 0 ? "Mix by Kickgate" : item.count + " songs"; color: Theme.text-3; font-size: 11px; overflow: elide; }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component HomePage inherits Rectangle {
     in property <string> date;
     in property <string> greeting;
@@ -108,6 +134,8 @@ export component HomePage inherits Rectangle {
     in property <string> flow-note;
     in property <[MixRow]> mixes;
     in property <[PlaylistRow]> playlists;
+    // quick picks at the top (3 per row): mixes (id "mix:N") and playlists
+    in property <[PlaylistRow]> quick;
     in property <[Song]> on-repeat;
     in property <[Song]> recent;
     in property <string> status;
@@ -163,6 +191,16 @@ export component HomePage inherits Rectangle {
                 Text { text: flow-note; color: Theme.text-3; font-size: 13px; vertical-alignment: center; }
             }
             Divider { }
+            if quick.length > 0: Rectangle { height: 20px; }
+            for row in quick: HorizontalLayout {
+                spacing: 10px;
+                padding-bottom: 10px;
+                for q in row.items: QuickTile {
+                    width: (inner-w - 20px) / 3;
+                    item: q;
+                    clicked => { open-playlist(q.id); }
+                }
+            }
 
             if status != "": Text {
                 text: status;

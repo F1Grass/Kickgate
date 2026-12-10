@@ -2,6 +2,7 @@
 // and answers the callbacks; nothing here talks to Spotify.
 
 import { Theme } from "theme.slint";
+import { IconButton, SearchField } from "widgets.slint";
 import { Sidebar } from "sidebar.slint";
 import { PlayerBar, NowPanel } from "player.slint";
 import { HomePage, PlaylistPage, SearchPage, ComingPage } from "pages.slint";
@@ -138,12 +139,18 @@ export component AppWindow inherits Window {
     in property <[Song]> search-songs;
     in property <[PlaylistRow]> search-playlists;
     in property <[PlaylistRow]> home-playlists;
+    in property <[PlaylistRow]> home-quick;
     in property <string> search-status;
 
     // player
     in property <NowPlaying> now;
     in property <string> current-id;
     in property <[Song]> up-next;
+    in property <[Song]> history;
+    in property <Song> current-song;
+    in property <bool> can-back;
+    in property <string> quality;
+    in property <bool> can-forward;
     in property <string> up-next-note;
     in property <bool> shuffle;
     in property <bool> repeat;
@@ -176,6 +183,9 @@ export component AppWindow inherits Window {
     callback play-queued(int);
     callback remove-queued(int);
     callback clear-queue();
+    callback play-history(int);
+    callback nav-back();
+    callback nav-forward();
     callback fullscreen();
     callback open-mini();
     callback volume-changed(float);
@@ -249,12 +259,38 @@ export component AppWindow inherits Window {
                 library-note: root.library-note;
                 filter-note: root.filter-note;
                 avatar: root.avatar;
-                search-text <=> root.search-text;
                 go(p) => { root.go(p); }
                 open(id) => { root.open(id); }
-                search(q) => { root.search(q); }
                 open-filter => { root.open-filter(); }
             }
+            VerticalLayout {
+            horizontal-stretch: 1;
+            // top bar: back / forward on the left, search on the right (over the queue)
+            HorizontalLayout {
+                height: 60px;
+                padding-left: 24px;
+                padding-right: 12px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 6px;
+                Rectangle {
+                    width: 72px;
+                    border-radius: 18px;
+                    background: Theme.surface;
+                    HorizontalLayout {
+                        IconButton { icon: "back"; label: "Back"; enabled: root.can-back; size: 36px; icon-size: 16px; clicked => { root.nav-back(); } }
+                        IconButton { icon: "forward"; label: "Forward"; enabled: root.can-forward; size: 36px; icon-size: 16px; clicked => { root.nav-forward(); } }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                SearchField {
+                    width: Theme.stage-w - 12px;
+                    text <=> root.search-text;
+                    accepted(q) => { root.search(q); }
+                }
+            }
+            HorizontalLayout {
+            vertical-stretch: 1;
             Rectangle {
                 horizontal-stretch: 1;
                 // a new page fades in instead of popping
@@ -280,6 +316,7 @@ export component AppWindow inherits Window {
                     flow-note: root.flow-note;
                     mixes: root.mixes;
                     playlists: root.home-playlists;
+                    quick: root.home-quick;
                     open-playlist(id) => { root.open(id); }
                     on-repeat: root.on-repeat;
                     recent: root.recent;
@@ -412,6 +449,10 @@ export component AppWindow inherits Window {
             }
             if panel-open: NowPanel {
                 now: root.now;
+                current: root.current-song;
+                history: root.history;
+                play-history(i) => { root.play-history(i); }
+                close => { root.set-setting("panel", false); }
                 cover-tint: root.cover-tint;
                 viz-on: root.viz;
                 levels: root.viz-levels;
@@ -423,12 +464,17 @@ export component AppWindow inherits Window {
                 remove-queued(i) => { root.remove-queued(i); }
                 clear-queue => { root.clear-queue(); }
             }
+            }
+            }
         }
         PlayerBar {
             now: root.now;
             shuffle: root.shuffle;
             repeat: root.repeat;
             panel-open: root.panel-open;
+            cover-tint: root.cover-tint;
+            quality: root.quality;
+            menu => { root.song-menu("now", 0); }
             volume <=> root.volume;
             toggle => { root.toggle(); }
             next => { root.next(); }

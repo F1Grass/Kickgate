@@ -80,6 +80,7 @@ impl App {
     pub(super) fn settings_open(&mut self, tab: &str) {
         self.ui.set_settings_tab(tab.into());
         self.ui.set_page(Page::Settings);
+        self.note_page();
         self.ui.set_forget_armed(false);
         self.refresh_settings();
     }
