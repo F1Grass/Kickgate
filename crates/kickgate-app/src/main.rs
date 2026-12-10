@@ -14,6 +14,7 @@ mod app;
 mod clock;
 mod covers;
 mod demo;
+mod media;
 mod model;
 mod webplayer;
 

@@ -130,6 +130,7 @@ export component SettingsPage inherits Rectangle {
     in property <bool> lb-saved;
     in-out property <string> lb-token;
     in property <bool> normalize;
+    in property <bool> hotkeys;
     // AI filter
     in property <[StatTile]> ai-tiles;
     in property <bool> hide-ai;
@@ -226,6 +227,16 @@ export component SettingsPage inherits Rectangle {
                         desc: "Quiet and loud songs play at a similar volume. Only Kickgate's built-in player can do this; Spotify's web player, which most accounts use, does not allow it.";
                         on: normalize;
                         toggled(v) => { set-setting("normalize", v); }
+                    }
+                }
+                GroupTitle { text: "KEYBOARD"; }
+                Rectangle { height: 8px; }
+                Group {
+                    ToggleLine {
+                        title: "Shortcuts that work everywhere";
+                        desc: "Control the music while another app is open. Ctrl+Alt+Space play or pause, Ctrl+Alt+Right next song, Ctrl+Alt+Left previous song, Ctrl+Alt+Up and Down volume, Ctrl+Alt+M mini player. The media keys on your keyboard always work.";
+                        on: hotkeys;
+                        toggled(v) => { set-setting("hotkeys", v); }
                     }
                 }
             }

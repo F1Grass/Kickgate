@@ -12,8 +12,10 @@ import { StatsPage } from "stats.slint";
 import { SettingsPage } from "settings.slint";
 import { FullView } from "full.slint";
 import { SetupPage } from "setup.slint";
+import { MiniWindow } from "mini.slint";
 import { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup } from "types.slint";
 
+export { MiniWindow }
 export { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup }
 
 export component AppWindow inherits Window {
@@ -104,6 +106,7 @@ export component AppWindow inherits Window {
     in property <bool> lb-saved;
     in-out property <string> lb-token;
     in property <bool> normalize;
+    in property <bool> hotkeys: true;
     in property <[StatTile]> ai-tiles;
     in property <bool> hide-ai: true;
     in property <bool> strict;
@@ -174,6 +177,7 @@ export component AppWindow inherits Window {
     callback remove-queued(int);
     callback clear-queue();
     callback fullscreen();
+    callback open-mini();
     callback volume-changed(float);
     callback pick-mode(string);
     callback pick-genre(string);
@@ -378,6 +382,7 @@ export component AppWindow inherits Window {
                     lb-saved: root.lb-saved;
                     lb-token <=> root.lb-token;
                     normalize: root.normalize;
+                    hotkeys: root.hotkeys;
                     ai-tiles: root.ai-tiles;
                     hide-ai: root.hide-ai;
                     strict: root.strict;
@@ -434,6 +439,7 @@ export component AppWindow inherits Window {
             like => { root.like-current(); }
             toggle-panel => { root.set-setting("panel", !root.panel-open); }
             fullscreen => { root.fullscreen(); }
+            mini => { root.open-mini(); }
             volume-changed(v) => { root.volume-changed(v); }
         }
     }

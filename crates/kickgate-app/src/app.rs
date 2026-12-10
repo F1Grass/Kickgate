@@ -25,6 +25,7 @@ use crate::{AppWindow, Choice, MixCard, MixRow, Page, PlaylistItem, PlaylistRow,
 
 mod flow_page;
 mod menu;
+mod mini;
 mod settings;
 mod song_radio;
 mod stats;
@@ -170,6 +171,10 @@ pub struct App {
     listen: Listen,
     toast_until: Option<std::time::Instant>,
     demo: bool,
+    /// the small always-on-top player (made the first time it opens)
+    mini: Option<crate::MiniWindow>,
+    /// media keys, Windows' media overlay and global shortcuts
+    media: Option<crate::media::Media>,
     _timers: Vec<slint::Timer>,
 }
 
@@ -211,6 +216,8 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         listen: Listen::default(),
         toast_until: None,
         demo,
+        mini: None,
+        media: None,
         _timers: Vec::new(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -332,6 +339,7 @@ fn wire(ui: &AppWindow) {
         }
     }));
     ui.on_setup_connect(|id| with_app(move |app| app.setup_connect(id.to_string())));
+    ui.on_open_mini(|| with_app(move |app| app.open_mini()));
     ui.on_close_full(|| with_app(move |app| {
         app.ui.set_full_open(false);
         app.ui.window().set_fullscreen(false);
@@ -1353,6 +1361,7 @@ impl App {
     fn refresh_now(&mut self) {
         if let Some(st) = self.world.station.clone() {
             let now = model::station_now(&st, &mut self.covers, self.world.playing, self.world.buffering, self.world.is_fav(&st.id));
+            self.refresh_mini(&now);
             self.ui.set_now(now);
             return;
         }
@@ -1360,6 +1369,7 @@ impl App {
         let liked = cur.as_ref().is_some_and(|t| self.liked.contains(&t.id));
         let why = cur.as_ref().and_then(|t| self.why.get(&t.id).cloned()).unwrap_or_default();
         let now = model::now_playing(cur.as_ref(), &mut self.covers, &self.queue.source, liked, &why, self.queue.playing, self.queue.position_ms);
+        self.refresh_mini(&now);
         self.ui.set_now(now);
     }
 

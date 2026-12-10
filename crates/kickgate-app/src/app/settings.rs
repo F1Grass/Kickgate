@@ -61,6 +61,9 @@ impl App {
         let flag = |k: &str| s.get(k).and_then(|v| v.as_bool());
         self.ui.set_panel_open(s.get("playerPos").and_then(|v| v.as_str()) != Some("bottom"));
         self.ui.set_cover_tint(flag("coverTint").unwrap_or(false));
+        let hotkeys = flag("hotkeys").unwrap_or(true);
+        self.ui.set_hotkeys(hotkeys);
+        self.media_start(hotkeys && !self.demo);
         let viz = flag("viz").unwrap_or(false);
         self.ui.set_viz(viz);
         self.viz_set(viz);
@@ -96,6 +99,11 @@ impl App {
                 self.ui.set_viz(on);
                 self.viz_set(on);
                 self.save_setting("viz", json!(on));
+            }
+            "hotkeys" => {
+                self.ui.set_hotkeys(on);
+                self.set_hotkeys(on);
+                self.save_setting("hotkeys", json!(on));
             }
             "normalize" => {
                 if let Err(e) = kickgate_backend::player::set_normalize(self.ctx.clone(), on) {

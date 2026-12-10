@@ -94,6 +94,7 @@ export component PlayerBar inherits Rectangle {
     callback like();
     callback toggle-panel();
     callback fullscreen();
+    callback mini();
     callback volume-changed(float);
 
     height: Theme.bar-h;
@@ -189,6 +190,7 @@ export component PlayerBar inherits Rectangle {
             alignment: end;
             spacing: 6px;
             IconButton { y: (parent.height - self.height) / 2; icon: "panel"; label: panel-open ? "Hide the side panel" : "Show the side panel"; active: panel-open; clicked => { toggle-panel(); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: "mini"; label: "Mini player (Ctrl+Alt+M)"; clicked => { mini(); } }
             IconButton { y: (parent.height - self.height) / 2; icon: "expand"; label: "Full screen"; clicked => { fullscreen(); } }
             Icon { y: (parent.height - self.height) / 2; name: "volume"; width: 16px; height: 16px; colorize: Theme.text-2; }
             VolumeBar {

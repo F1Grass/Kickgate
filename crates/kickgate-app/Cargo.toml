@@ -29,6 +29,10 @@ wry = "0.58"
 # asks WebView2 to keep the hidden player's memory low (same versions wry uses)
 webview2-com = "0.39"
 windows-core = "0.62"
+# Windows media keys and the media overlay (title, cover, play/pause/next)
+souvlaki = "0.9"
+# Shortcuts that work while another app is focused (Ctrl+Alt+Space and others)
+global-hotkey = "0.11"
 
 [build-dependencies]
 slint-build = "1.19"
