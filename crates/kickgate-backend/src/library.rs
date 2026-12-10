@@ -177,3 +177,27 @@ pub async fn search(ctx: &Ctx, q: &str) -> Result<SearchResult, String> {
         .collect();
     Ok(SearchResult { tracks, playlists })
 }
+
+/// Saves songs as a new private playlist in your Spotify library and returns its id.
+/// (Spotify moved these endpoints in 2025; the older ones are tried if the new ones fail.)
+pub async fn create_playlist(ctx: &Ctx, name: &str, description: &str, uris: &[String]) -> Result<String, String> {
+    let api = crate::spotify::Api::new(ctx).await?;
+    let body = serde_json::json!({ "name": name, "description": description, "public": false });
+    let created = match api.send(reqwest::Method::POST, "/me/playlists", Some(body.clone())).await {
+        Ok(v) => v,
+        Err(_) => {
+            let me: serde_json::Value = api.get("/me").await?;
+            let id = me.get("id").and_then(|i| i.as_str()).ok_or("Spotify did not say who you are")?.to_string();
+            api.send(reqwest::Method::POST, &format!("/users/{id}/playlists"), Some(body)).await?
+        }
+    };
+    let id = created.get("id").and_then(|i| i.as_str()).ok_or("Spotify did not make the playlist")?.to_string();
+    // at most 100 songs per call
+    for chunk in uris.chunks(100) {
+        let add = serde_json::json!({ "uris": chunk });
+        if api.send(reqwest::Method::POST, &format!("/playlists/{id}/items"), Some(add.clone())).await.is_err() {
+            api.send(reqwest::Method::POST, &format!("/playlists/{id}/tracks"), Some(add)).await?;
+        }
+    }
+    Ok(id)
+}

@@ -27,6 +27,7 @@ mod flow_page;
 mod lastfm;
 mod lyrics;
 mod menu;
+mod mood;
 mod mini;
 mod nav;
 mod settings;
@@ -184,6 +185,7 @@ pub struct App {
     nav: nav::Nav,
     lyrics_state: lyrics::LyricsState,
     lastfm: lastfm::LastFm,
+    mood_list: mood::MoodList,
     /// media keys, Windows' media overlay and global shortcuts
     media: Option<crate::media::Media>,
     _timers: Vec<slint::Timer>,
@@ -231,6 +233,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         nav: nav::Nav::default(),
         lyrics_state: lyrics::LyricsState::default(),
         lastfm: lastfm::LastFm::default(),
+        mood_list: mood::MoodList::default(),
         media: None,
         _timers: Vec::new(),
     };
@@ -390,6 +393,8 @@ fn wire(ui: &AppWindow) {
     ui.on_song_menu(|list, i| with_app(move |app| app.open_song_menu(&list, i.max(0) as usize)));
     ui.on_menu_pick(|id| with_app(move |app| app.menu_pick(&id)));
     ui.on_menu_close(|| with_app(move |app| app.close_menu()));
+    ui.on_mood_make(|t| with_app(move |app| app.mood_make(t.to_string())));
+    ui.on_mood_save(|| with_app(move |app| app.mood_save()));
     ui.on_make_wrapped(|| with_app(move |app| app.make_wrapped()));
     ui.on_stats_pick_range(|r| with_app(move |app| app.stats_pick_range(r.to_string())));
     ui.on_settings_pick_tab(|t| with_app(move |app| app.settings_open(&t)));

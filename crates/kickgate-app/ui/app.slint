@@ -56,6 +56,9 @@ export component AppWindow inherits Window {
     in property <[Song]> on-repeat;
     in property <[Song]> recent;
     in property <string> home-status;
+    in-out property <string> mood-text;
+    in property <bool> mood-busy;
+    in property <bool> mood-ready;
 
     // Flow page
     in property <bool> flow-active;
@@ -217,6 +220,8 @@ export component AppWindow inherits Window {
     callback menu-close();
     callback stats-pick-range(string);
     callback make-wrapped();
+    callback mood-make(string);
+    callback mood-save();
     callback settings-pick-tab(string);
     callback settings-action(string);
     callback set-setting(string, bool);
@@ -332,6 +337,11 @@ export component AppWindow inherits Window {
                     mixes: root.mixes;
                     playlists: root.home-playlists;
                     quick: root.home-quick;
+                    mood-text <=> root.mood-text;
+                    mood-busy: root.mood-busy;
+                    mood-ready: root.mood-ready;
+                    mood-make(t) => { root.mood-make(t); }
+                    mood-save => { root.mood-save(); }
                     open-playlist(id) => { root.open(id); }
                     on-repeat: root.on-repeat;
                     recent: root.recent;

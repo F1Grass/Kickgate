@@ -12,6 +12,7 @@
 //! - [`flow`]      Flow: endless music for a mood and style, with "Why this?" reasons
 //! - [`why`]       "Why this?": short reasons under recommended songs
 //! - [`lyrics`]    synced lyrics (LRC) and the line sung right now
+//! - [`mood_text`] "playlist from a mood": words -> mood and style
 //! - [`shuffle`]   true shuffle (every song once, truly random)
 //! - [`stats`]     your listening stats, any time
 //! - [`setup`]     first-run setup: checks the Spotify Client ID the user pastes
@@ -24,6 +25,7 @@ pub mod flow;
 pub mod home;
 pub mod lyrics;
 pub mod model;
+pub mod mood_text;
 pub mod playback;
 pub mod radio;
 pub mod recommend;

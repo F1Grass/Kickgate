@@ -2,7 +2,7 @@
 
 import { ScrollView, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icon, IconButton, Cover, PrimaryButton, SectionHead, Dropdown, Divider } from "widgets.slint";
+import { Icon, IconButton, Cover, PrimaryButton, GhostButton, SectionHead, Dropdown, Divider, SearchField } from "widgets.slint";
 import { Song, MixCard, MixRow, Choice, PlaylistItem, PlaylistRow } from "types.slint";
 
 // One song in a compact list (On repeat, search results).
@@ -136,6 +136,12 @@ export component HomePage inherits Rectangle {
     in property <[PlaylistRow]> playlists;
     // quick picks at the top (3 per row): mixes (id "mix:N") and playlists
     in property <[PlaylistRow]> quick;
+    // "playlist from a mood"
+    in-out property <string> mood-text;
+    in property <bool> mood-busy;
+    in property <bool> mood-ready;
+    callback mood-make(string);
+    callback mood-save();
     in property <[Song]> on-repeat;
     in property <[Song]> recent;
     in property <string> status;
@@ -189,6 +195,20 @@ export component HomePage inherits Rectangle {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 Text { text: flow-note; color: Theme.text-3; font-size: 13px; vertical-alignment: center; }
+            }
+            // describe a mood, get a playlist
+            HorizontalLayout {
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 10px;
+                SearchField {
+                    horizontal-stretch: 1;
+                    placeholder: "Describe a mood for a playlist: rainy evening, gym, lofi…";
+                    text <=> root.mood-text;
+                    accepted(t) => { root.mood-make(t); }
+                }
+                GhostButton { text: mood-busy ? "Finding songs…" : "Make playlist"; clicked => { if (!mood-busy) { root.mood-make(root.mood-text); } } }
+                if mood-ready: GhostButton { text: "Save to Spotify"; clicked => { root.mood-save(); } }
             }
             Divider { }
             if quick.length > 0: Rectangle { height: 20px; }
