@@ -2,6 +2,7 @@
 // and answers the callbacks; nothing here talks to Spotify.
 
 import { Theme } from "theme.slint";
+import { IconButton, SearchField } from "widgets.slint";
 import { Sidebar } from "sidebar.slint";
 import { PlayerBar, NowPanel } from "player.slint";
 import { HomePage, PlaylistPage, SearchPage, ComingPage } from "pages.slint";
@@ -12,8 +13,10 @@ import { StatsPage } from "stats.slint";
 import { SettingsPage } from "settings.slint";
 import { FullView } from "full.slint";
 import { SetupPage } from "setup.slint";
+import { MiniWindow } from "mini.slint";
 import { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup } from "types.slint";
 
+export { MiniWindow }
 export { Song, PlaylistItem, PlaylistRow, MixCard, MixRow, Choice, Page, NowPlaying, StationItem, MenuItem, StatTile, TopItem, SettingRow, SettingGroup }
 
 export component AppWindow inherits Window {
@@ -53,6 +56,9 @@ export component AppWindow inherits Window {
     in property <[Song]> on-repeat;
     in property <[Song]> recent;
     in property <string> home-status;
+    in-out property <string> mood-text;
+    in property <bool> mood-busy;
+    in property <bool> mood-ready;
 
     // Flow page
     in property <bool> flow-active;
@@ -92,6 +98,7 @@ export component AppWindow inherits Window {
     in property <[TopItem]> stats-sp-songs;
     in property <[TopItem]> stats-sp-artists;
     in property <string> stats-status;
+    in property <bool> wrapped-busy;
 
     // settings
     in-out property <string> settings-tab: "account";
@@ -104,6 +111,14 @@ export component AppWindow inherits Window {
     in property <bool> lb-saved;
     in-out property <string> lb-token;
     in property <bool> normalize;
+    in property <bool> hotkeys: true;
+    in property <bool> lastfm-connected;
+    in property <bool> lastfm-enabled: true;
+    in property <bool> lastfm-needs-key;
+    in property <bool> lastfm-own-key;
+    in property <string> lastfm-status;
+    in-out property <string> lastfm-key;
+    in-out property <string> lastfm-secret;
     in property <[StatTile]> ai-tiles;
     in property <bool> hide-ai: true;
     in property <bool> strict;
@@ -113,6 +128,10 @@ export component AppWindow inherits Window {
     in property <bool> viz;
     in property <[float]> viz-levels;
     in property <bool> full-open;
+    in property <bool> lyrics-on: true;
+    in property <[string]> lyrics;
+    in property <int> lyrics-at: -1;
+    in property <string> lyrics-note;
     in property <bool> setup-needed;
     in-out property <string> setup-client-id;
     in property <string> setup-status;
@@ -135,12 +154,18 @@ export component AppWindow inherits Window {
     in property <[Song]> search-songs;
     in property <[PlaylistRow]> search-playlists;
     in property <[PlaylistRow]> home-playlists;
+    in property <[PlaylistRow]> home-quick;
     in property <string> search-status;
 
     // player
     in property <NowPlaying> now;
     in property <string> current-id;
     in property <[Song]> up-next;
+    in property <[Song]> history;
+    in property <Song> current-song;
+    in property <bool> can-back;
+    in property <string> quality;
+    in property <bool> can-forward;
     in property <string> up-next-note;
     in property <bool> shuffle;
     in property <bool> repeat;
@@ -173,7 +198,11 @@ export component AppWindow inherits Window {
     callback play-queued(int);
     callback remove-queued(int);
     callback clear-queue();
+    callback play-history(int);
+    callback nav-back();
+    callback nav-forward();
     callback fullscreen();
+    callback open-mini();
     callback volume-changed(float);
     callback pick-mode(string);
     callback pick-genre(string);
@@ -190,13 +219,18 @@ export component AppWindow inherits Window {
     callback menu-pick(string);
     callback menu-close();
     callback stats-pick-range(string);
+    callback make-wrapped();
+    callback mood-make(string);
+    callback mood-save();
     callback settings-pick-tab(string);
     callback settings-action(string);
     callback set-setting(string, bool);
     callback connect-spotify(string);
     callback save-lb(string);
+    callback save-lastfm-keys(string, string);
     callback open-filter();
     callback close-full();
+    callback toggle-lyrics();
     callback setup-link(string);
     callback setup-connect(string);
 
@@ -245,12 +279,38 @@ export component AppWindow inherits Window {
                 library-note: root.library-note;
                 filter-note: root.filter-note;
                 avatar: root.avatar;
-                search-text <=> root.search-text;
                 go(p) => { root.go(p); }
                 open(id) => { root.open(id); }
-                search(q) => { root.search(q); }
                 open-filter => { root.open-filter(); }
             }
+            VerticalLayout {
+            horizontal-stretch: 1;
+            // top bar: back / forward on the left, search on the right (over the queue)
+            HorizontalLayout {
+                height: 60px;
+                padding-left: 24px;
+                padding-right: 12px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 6px;
+                Rectangle {
+                    width: 72px;
+                    border-radius: 18px;
+                    background: Theme.surface;
+                    HorizontalLayout {
+                        IconButton { icon: "back"; label: "Back"; enabled: root.can-back; size: 36px; icon-size: 16px; clicked => { root.nav-back(); } }
+                        IconButton { icon: "forward"; label: "Forward"; enabled: root.can-forward; size: 36px; icon-size: 16px; clicked => { root.nav-forward(); } }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                SearchField {
+                    width: Theme.stage-w - 12px;
+                    text <=> root.search-text;
+                    accepted(q) => { root.search(q); }
+                }
+            }
+            HorizontalLayout {
+            vertical-stretch: 1;
             Rectangle {
                 horizontal-stretch: 1;
                 // a new page fades in instead of popping
@@ -276,6 +336,12 @@ export component AppWindow inherits Window {
                     flow-note: root.flow-note;
                     mixes: root.mixes;
                     playlists: root.home-playlists;
+                    quick: root.home-quick;
+                    mood-text <=> root.mood-text;
+                    mood-busy: root.mood-busy;
+                    mood-ready: root.mood-ready;
+                    mood-make(t) => { root.mood-make(t); }
+                    mood-save => { root.mood-save(); }
                     open-playlist(id) => { root.open(id); }
                     on-repeat: root.on-repeat;
                     recent: root.recent;
@@ -365,6 +431,8 @@ export component AppWindow inherits Window {
                     spotify-artists: root.stats-sp-artists;
                     status: root.stats-status;
                     pick-range(r) => { root.stats-pick-range(r); }
+                    wrapped-busy: root.wrapped-busy;
+                    make-wrapped => { root.make-wrapped(); }
                 }
                 if page == Page.dj: ComingPage { title: "DJ Mix"; note: "Coming soon."; }
                 if page == Page.settings: SettingsPage {
@@ -378,6 +446,15 @@ export component AppWindow inherits Window {
                     lb-saved: root.lb-saved;
                     lb-token <=> root.lb-token;
                     normalize: root.normalize;
+                    hotkeys: root.hotkeys;
+                    lastfm-connected: root.lastfm-connected;
+                    lastfm-enabled: root.lastfm-enabled;
+                    lastfm-needs-key: root.lastfm-needs-key;
+                    lastfm-own-key: root.lastfm-own-key;
+                    lastfm-status: root.lastfm-status;
+                    lastfm-key <=> root.lastfm-key;
+                    lastfm-secret <=> root.lastfm-secret;
+                    save-lastfm-keys(k, s) => { root.save-lastfm-keys(k, s); }
                     ai-tiles: root.ai-tiles;
                     hide-ai: root.hide-ai;
                     strict: root.strict;
@@ -407,6 +484,10 @@ export component AppWindow inherits Window {
             }
             if panel-open: NowPanel {
                 now: root.now;
+                current: root.current-song;
+                history: root.history;
+                play-history(i) => { root.play-history(i); }
+                close => { root.set-setting("panel", false); }
                 cover-tint: root.cover-tint;
                 viz-on: root.viz;
                 levels: root.viz-levels;
@@ -418,12 +499,17 @@ export component AppWindow inherits Window {
                 remove-queued(i) => { root.remove-queued(i); }
                 clear-queue => { root.clear-queue(); }
             }
+            }
+            }
         }
         PlayerBar {
             now: root.now;
             shuffle: root.shuffle;
             repeat: root.repeat;
             panel-open: root.panel-open;
+            cover-tint: root.cover-tint;
+            quality: root.quality;
+            menu => { root.song-menu("now", 0); }
             volume <=> root.volume;
             toggle => { root.toggle(); }
             next => { root.next(); }
@@ -434,6 +520,7 @@ export component AppWindow inherits Window {
             like => { root.like-current(); }
             toggle-panel => { root.set-setting("panel", !root.panel-open); }
             fullscreen => { root.fullscreen(); }
+            mini => { root.open-mini(); }
             volume-changed(v) => { root.volume-changed(v); }
         }
     }
@@ -444,6 +531,11 @@ export component AppWindow inherits Window {
         cover-tint: root.cover-tint;
         viz-on: root.viz;
         levels: root.viz-levels;
+        lyrics-on: root.lyrics-on;
+        lyrics: root.lyrics;
+        lyrics-at: root.lyrics-at;
+        lyrics-note: root.lyrics-note;
+        toggle-lyrics => { root.toggle-lyrics(); }
         close => { root.close-full(); }
         toggle => { root.toggle(); }
         next => { root.next(); }

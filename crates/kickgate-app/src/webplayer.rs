@@ -38,7 +38,7 @@ mod imp {
     /// - one page process, no extensions
     /// Component updates must stay on: Widevine arrives that way.
     /// KICKGATE_PLAYER_ARGS replaces them all (for testing).
-    const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IsolateOrigins,site-per-process \
+    const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IsolateOrigins,site-per-process,HardwareMediaKeyHandling,MediaSessionService \
         --autoplay-policy=no-user-gesture-required \
         --disable-gpu --disable-gpu-compositing \
         --disable-site-isolation-trials --renderer-process-limit=1 --disable-extensions";

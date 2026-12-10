@@ -20,6 +20,7 @@ serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico", "gif"] }
 dirs = "6"
+ab_glyph = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 # Spotify only plays inside its official web player, so a tiny hidden WebView2
@@ -29,6 +30,10 @@ wry = "0.58"
 # asks WebView2 to keep the hidden player's memory low (same versions wry uses)
 webview2-com = "0.39"
 windows-core = "0.62"
+# Windows media keys and the media overlay (title, cover, play/pause/next)
+souvlaki = "0.9"
+# Shortcuts that work while another app is focused (Ctrl+Alt+Space and others)
+global-hotkey = "0.11"
 
 [build-dependencies]
 slint-build = "1.19"

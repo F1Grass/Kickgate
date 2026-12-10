@@ -1,6 +1,6 @@
 // The player bar at the bottom and the "now playing" panel on the right.
 
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon, IconButton, Cover, VizBars } from "widgets.slint";
 import { NowPlaying, Song } from "types.slint";
@@ -84,6 +84,9 @@ export component PlayerBar inherits Rectangle {
     in property <bool> shuffle;
     in property <bool> repeat;
     in property <bool> panel-open;
+    in property <bool> cover-tint;
+    // e.g. "AAC 256 kbps" (what Spotify's web player sends), "LIVE" for radio
+    in property <string> quality;
     in-out property <float> volume: 0.8;
     callback toggle();
     callback next();
@@ -92,12 +95,18 @@ export component PlayerBar inherits Rectangle {
     callback set-shuffle(bool);
     callback set-repeat(bool);
     callback like();
+    callback menu();
     callback toggle-panel();
     callback fullscreen();
+    callback mini();
     callback volume-changed(float);
 
     height: Theme.bar-h;
-    background: Theme.side;
+    background: Theme.bar;
+    // "Light tint from the cover": the bar takes a faint wash of the cover's colour
+    if cover-tint && now.has-song: Rectangle {
+        background: @linear-gradient(90deg, now.glow.with-alpha(0.28) 0%, now.glow.with-alpha(0.10) 50%, now.glow.with-alpha(0.22) 100%);
+    }
     Rectangle { y: 0; height: 1px; background: Theme.line; }
 
     HorizontalLayout {
@@ -112,8 +121,8 @@ export component PlayerBar inherits Rectangle {
             alignment: start;
             if now.has-song: Cover {
                 y: (parent.height - self.height) / 2;
-                width: 48px;
-                height: 48px;
+                width: 56px;
+                height: 56px;
                 source: now.cover;
                 has-source: now.has-cover;
                 tint: now.tint;
@@ -122,8 +131,15 @@ export component PlayerBar inherits Rectangle {
             if now.has-song: VerticalLayout {
                 alignment: center;
                 spacing: 2px;
-                Text { text: now.title; color: Theme.text; font-size: 14px; overflow: elide; max-width: 220px; }
+                Text { text: now.title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; max-width: 220px; }
                 Text { text: now.artists; color: Theme.text-2; font-size: 12px; overflow: elide; max-width: 220px; }
+                // sound quality under the song (e.g. AAC 256 kbps, LIVE), then where it plays from
+                if now.source != "" || quality != "": HorizontalLayout {
+                    spacing: 6px;
+                    if quality != "": Text { text: quality; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                    if quality != "" && now.source != "": Text { text: "·"; color: Theme.text-3; font-size: 11px; vertical-alignment: center; }
+                    if now.source != "": Text { text: now.source; color: Theme.text-3; font-size: 11px; overflow: elide; max-width: 170px; vertical-alignment: center; }
+                }
             }
             if now.has-song: IconButton {
                 y: (parent.height - self.height) / 2;
@@ -133,6 +149,7 @@ export component PlayerBar inherits Rectangle {
                     : now.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
                 clicked => { like(); }
             }
+            if now.has-song && !now.live: IconButton { y: (parent.height - self.height) / 2; icon: "more"; label: "Start radio, hide or report as AI"; clicked => { menu(); } }
             if !now.has-song: Text { text: "Nothing playing"; color: Theme.text-3; vertical-alignment: center; }
         }
 
@@ -188,7 +205,8 @@ export component PlayerBar inherits Rectangle {
             width: 30%;
             alignment: end;
             spacing: 6px;
-            IconButton { y: (parent.height - self.height) / 2; icon: "panel"; label: panel-open ? "Hide the side panel" : "Show the side panel"; active: panel-open; clicked => { toggle-panel(); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: "queue"; label: panel-open ? "Hide the play queue" : "Show the play queue"; active: panel-open; clicked => { toggle-panel(); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: "mini"; label: "Mini player (Ctrl+Alt+M)"; clicked => { mini(); } }
             IconButton { y: (parent.height - self.height) / 2; icon: "expand"; label: "Full screen"; clicked => { fullscreen(); } }
             Icon { y: (parent.height - self.height) / 2; name: "volume"; width: 16px; height: 16px; colorize: Theme.text-2; }
             VolumeBar {
@@ -201,143 +219,151 @@ export component PlayerBar inherits Rectangle {
     }
 }
 
+// One song in the play queue. History rows are dimmed; the song that plays
+// is shown in the accent colour; Up next rows have a × to take them out.
 component QueueRow inherits Rectangle {
     in property <Song> song;
+    in property <string> kind: "next"; // "history", "current" or "next"
     callback play();
     callback remove();
-    height: 64px;
+    callback menu();
+    height: song.why != "" && kind == "current" ? 64px : 54px;
     border-radius: Theme.radius;
     background: touch.has-hover ? Theme.surface-2 : transparent;
     animate background { duration: Theme.quick; }
-    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    opacity: kind == "history" && !touch.has-hover ? 0.5 : 1;
     touch := TouchArea {
         mouse-cursor: pointer;
-        double-clicked => { play(); }
+        double-clicked => { if (kind != "current") { play(); } }
     }
     HorizontalLayout {
-        padding-left: 4px;
+        padding-left: 6px;
         padding-right: 4px;
         spacing: 12px;
-        Cover { y: (parent.height - self.height) / 2; width: 32px; height: 32px; source: song.cover; has-source: song.has-cover; tint: song.tint; initial: song.initial; }
+        Cover { y: (parent.height - self.height) / 2; width: 40px; height: 40px; source: song.cover; has-source: song.has-cover; tint: song.tint; initial: song.initial; }
         VerticalLayout {
             alignment: center;
             spacing: 1px;
             horizontal-stretch: 1;
-            Text { text: song.title; color: Theme.text; overflow: elide; }
+            Text { text: song.title; color: kind == "current" ? Theme.accent : Theme.text; font-weight: 600; font-size: 13px; overflow: elide; }
             Text { text: song.artists; color: Theme.text-2; font-size: 12px; overflow: elide; }
-            if song.why != "": Text { text: song.why; color: Theme.text-3; font-size: 11px; font-italic: true; overflow: elide; }
+            if song.why != "" && kind == "current": Text { text: song.why; color: Theme.text-3; font-size: 11px; font-italic: true; overflow: elide; }
         }
-        if touch.has-hover: IconButton { y: (parent.height - self.height) / 2; icon: "play"; label: "Play now"; size: 26px; icon-size: 14px; clicked => { play(); } }
-        if touch.has-hover: IconButton { y: (parent.height - self.height) / 2; icon: "x"; label: "Remove from Up next"; size: 26px; icon-size: 14px; clicked => { remove(); } }
+        if kind == "next": IconButton { y: (parent.height - self.height) / 2; icon: "x"; label: "Remove from the queue"; size: 26px; icon-size: 14px; clicked => { remove(); } }
+        if kind != "next" && (touch.has-hover || kind == "current"): IconButton { y: (parent.height - self.height) / 2; icon: "more"; label: "More"; size: 26px; icon-size: 14px; clicked => { kind == "current" ? menu() : play(); } }
     }
 }
 
+component QueueHead inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> source;
+    in property <string> action;
+    callback act();
+    height: 32px;
+    spacing: 4px;
+    padding-left: 6px;
+    padding-right: 12px;
+    Text { text: label; color: Theme.text; font-weight: 700; font-size: 13px; vertical-alignment: center; }
+    if source != "": Rectangle {
+        horizontal-stretch: 1;
+        src := Text { x: 0; width: min(self.preferred-width, parent.width); text: source; color: Theme.text; font-weight: 700; font-size: 13px; vertical-alignment: center; overflow: elide; }
+        Rectangle { x: 0; y: parent.height - 8px; width: src.width; height: 1px; background: Theme.text-2; }
+    }
+    if source == "": Rectangle { horizontal-stretch: 1; }
+    if action != "": Rectangle {
+        width: act-text.preferred-width + 12px;
+        border-radius: Theme.radius;
+        background: act-touch.has-hover ? Theme.surface-2 : transparent;
+        act-text := Text { text: action; color: act-touch.has-hover ? Theme.text : Theme.text-2; font-size: 12px; font-weight: 600; }
+        act-touch := TouchArea { mouse-cursor: pointer; clicked => { act(); } }
+    }
+}
+
+// The play queue on the right: History, the song that plays, and what comes next.
 export component NowPanel inherits Rectangle {
     in property <NowPlaying> now;
+    in property <Song> current;
     in property <bool> cover-tint;
     in property <bool> viz-on;
     in property <[float]> levels;
+    in property <[Song]> history;
     in property <[Song]> up-next;
     in property <string> up-next-note;
     callback like();
     callback menu();
     callback play-queued(int);
     callback remove-queued(int);
+    callback play-history(int);
     callback clear-queue();
+    callback close();
 
     width: Theme.stage-w;
-    background: Theme.side;
-    // "Light tint from the cover" (off by default): a faint wash of its colour at the top
-    if cover-tint && now.has-song: Rectangle {
-        background: @linear-gradient(180deg, now.glow.with-alpha(0.30) 0%, now.glow.with-alpha(0.08) 45%, transparent 75%);
-    }
-    Rectangle { x: 0; width: 1px; background: Theme.line; }
+    background: Theme.bg;
 
-    VerticalLayout {
-        padding: 20px;
-        spacing: 0px;
-
-        if !now.live: Cover {
-            width: parent.width - 40px;
-            height: self.width;
-            source: now.cover;
-            has-source: now.has-cover;
-            tint: now.has-song ? now.tint : Theme.surface-2;
-            initial: now.initial;
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width - 12px;
+        height: parent.height - 12px;
+        border-radius: Theme.radius-lg;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.line;
+        clip: true;
+        // "Light tint from the cover" (off by default): a faint wash of its colour at the top
+        if cover-tint && now.has-song: Rectangle {
+            background: @linear-gradient(180deg, now.glow.with-alpha(0.22) 0%, now.glow.with-alpha(0.05) 40%, transparent 70%);
         }
-        // radio logos are tiny: shown small and sharp in the middle of a plain tile, not stretched
-        if now.live: Rectangle {
-            width: parent.width - 40px;
-            height: self.width;
-            border-radius: Theme.radius;
-            background: Theme.surface-2;
-            if now.has-cover: Rectangle {
-                width: 45%;
-                height: 45%;
-                border-radius: Theme.radius;
-                background: #ffffff;
-                clip: true;
-                Image { width: parent.width - 16px; height: parent.height - 16px; source: now.cover; image-fit: contain; }
-            }
-            if !now.has-cover: Text { text: now.initial; font-family: Theme.serif; font-weight: 700; font-size: 96px; color: Theme.text-2; }
-        }
-        // visualizer in its own strip under the cover (on top of a light cover the bars were hard to see)
-        if viz-on && now.has-song: VizBars {
-            height: 34px;
-            levels: root.levels;
-            low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
-            high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
-            top: Theme.viz-3;
-        }
-        Rectangle { height: 14px; }
-        if now.has-song: VerticalLayout {
-            spacing: 4px;
-            Text { text: now.source; color: Theme.accent; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; overflow: elide; }
-            Text { text: now.title; font-family: Theme.serif; font-weight: 700; font-size: 25px; color: Theme.text; wrap: word-wrap; max-height: 70px; overflow: elide; }
-            Text { text: now.artists + (now.album != "" ? " · " + now.album : ""); color: Theme.text-2; overflow: elide; }
+        VerticalLayout {
+            padding: 14px;
+            padding-top: 16px;
+            spacing: 0px;
             HorizontalLayout {
-                spacing: 4px;
-                alignment: start;
-                IconButton {
-                    icon: now.live ? (now.liked ? "starFill" : "star") : now.liked ? "heartFill" : "heart";
-                    active: now.liked;
-                    label: now.live ? "Save to your stations" : "Like";
-                    size: 30px;
-                    icon-size: 16px;
-                    clicked => { like(); }
+                height: 34px;
+                padding-left: 6px;
+                Text { text: "Play queue"; color: Theme.text; font-weight: 700; font-size: 18px; vertical-alignment: center; horizontal-stretch: 1; }
+                IconButton { y: (parent.height - self.height) / 2; icon: "x"; label: "Close the queue"; size: 28px; icon-size: 15px; clicked => { close(); } }
+            }
+            Rectangle { height: 8px; }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 0px;
+                    if history.length > 0: QueueHead { label: "History"; }
+                    for s[i] in history: QueueRow { song: s; kind: "history"; play => { play-history(i); } }
+                    if history.length > 0: Rectangle { height: 14px; }
+                    if now.has-song: QueueHead { label: now.live ? "Playing:" : "Playing from:"; source: now.live ? "Radio" : now.source; action: up-next.length > 0 ? "Clear" : ""; act => { clear-queue(); } }
+                    if now.has-song && !now.live: QueueRow { song: current; kind: "current"; menu => { menu(); } }
+                    if now.live: HorizontalLayout {
+                        padding-left: 6px;
+                        height: 54px;
+                        spacing: 12px;
+                        Cover { y: (parent.height - self.height) / 2; width: 40px; height: 40px; source: now.cover; has-source: now.has-cover; tint: now.tint; initial: now.initial; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: now.title; color: Theme.accent; font-weight: 600; font-size: 13px; overflow: elide; }
+                            Text { text: now.artists; color: Theme.text-2; font-size: 12px; overflow: elide; }
+                        }
+                    }
+                    if viz-on && now.has-song: VizBars {
+                        height: 30px;
+                        levels: root.levels;
+                        low: cover-tint ? now.glow.brighter(0.6) : Theme.viz-1;
+                        high: cover-tint ? now.glow.brighter(1.2) : Theme.viz-2;
+                        top: Theme.viz-3;
+                    }
+                    if !now.has-song: Text { text: "Nothing is playing. Pick a song or press Play Flow."; color: Theme.text-3; wrap: word-wrap; }
+                    if up-next.length > 0 || up-next-note != "": Rectangle { height: 14px; }
+                    if up-next.length > 0 || up-next-note != "": QueueHead { label: "Next up from:"; source: now.source; }
+                    if up-next-note != "": HorizontalLayout { padding-left: 6px; Text { text: up-next-note; color: Theme.text-3; font-size: 11px; } }
+                    for s[i] in up-next: QueueRow {
+                        song: s;
+                        kind: "next";
+                        play => { play-queued(i); }
+                        remove => { remove-queued(i); }
+                    }
                 }
-                if !now.live: IconButton { icon: "more"; label: "Start radio, hide or report as AI"; size: 30px; icon-size: 16px; clicked => { menu(); } }
-            }
-            if now.why != "": HorizontalLayout {
-                spacing: 10px;
-                Rectangle { width: 2px; background: Theme.accent; }
-                Text { text: now.why; color: Theme.text-2; wrap: word-wrap; horizontal-stretch: 1; }
-            }
-        }
-        if !now.has-song: Text { text: "Pick a song or press Play Flow."; color: Theme.text-3; wrap: word-wrap; }
-
-        Rectangle { height: 18px; }
-        HorizontalLayout {
-            height: 28px;
-            spacing: 8px;
-            Text { text: "UP NEXT"; font-size: 11px; font-weight: 600; letter-spacing: 0.8px; color: Theme.text-2; vertical-alignment: center; horizontal-stretch: 1; }
-            Text { text: up-next.length; color: Theme.text-3; font-size: 12px; vertical-alignment: center; }
-            if up-next.length > 0: Rectangle {
-                width: clear-text.preferred-width + 12px;
-                border-radius: Theme.radius;
-                background: clear-touch.has-hover ? Theme.surface-2 : transparent;
-                animate background { duration: Theme.quick; }
-                clear-text := Text { text: "Clear"; color: Theme.text-2; font-size: 12px; }
-                clear-touch := TouchArea { mouse-cursor: pointer; clicked => { clear-queue(); } }
-            }
-        }
-        if up-next-note != "": Text { text: up-next-note; color: Theme.text-3; font-size: 11px; }
-        ListView {
-            vertical-stretch: 1;
-            for s[i] in up-next: QueueRow {
-                song: s;
-                play => { play-queued(i); }
-                remove => { remove-queued(i); }
             }
         }
     }

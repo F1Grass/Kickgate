@@ -10,6 +10,9 @@ body:
         Please be fair: real artists can be wrongly accused. A report is added to the list only with **public evidence**
         (the artist's own bio or posts saying it's AI, a label statement, a credible article, Spotify's AI badge...).
         Human artists who only use AI as a tool (e.g. to clean up their own voice) don't belong on the list.
+        **How an artist gets on the list:** when 3 different people report the same artist with evidence (a 👍 on an
+        existing report counts), a robot adds it as "likely AI" (hidden in strict mode). When the maintainer marks a
+        report `confirmed`, it is added as confirmed AI. Every Kickgate picks up the new list when it starts.
   - type: input
     id: artist-name
     attributes:

@@ -61,6 +61,10 @@ impl App {
         let flag = |k: &str| s.get(k).and_then(|v| v.as_bool());
         self.ui.set_panel_open(s.get("playerPos").and_then(|v| v.as_str()) != Some("bottom"));
         self.ui.set_cover_tint(flag("coverTint").unwrap_or(false));
+        self.ui.set_lyrics_on(flag("lyrics").unwrap_or(true));
+        let hotkeys = flag("hotkeys").unwrap_or(true);
+        self.ui.set_hotkeys(hotkeys);
+        self.media_start(hotkeys && !self.demo);
         let viz = flag("viz").unwrap_or(false);
         self.ui.set_viz(viz);
         self.viz_set(viz);
@@ -70,6 +74,10 @@ impl App {
         }
     }
 
+    pub(super) fn save_lyrics_setting(&self, on: bool) {
+        self.save_setting("lyrics", json!(on));
+    }
+
     pub(super) fn save_volume(&self) {
         self.save_setting("volume", json!((self.ui.get_volume() * 100.0).round() as i32));
     }
@@ -77,6 +85,7 @@ impl App {
     pub(super) fn settings_open(&mut self, tab: &str) {
         self.ui.set_settings_tab(tab.into());
         self.ui.set_page(Page::Settings);
+        self.note_page();
         self.ui.set_forget_armed(false);
         self.refresh_settings();
     }
@@ -96,6 +105,12 @@ impl App {
                 self.ui.set_viz(on);
                 self.viz_set(on);
                 self.save_setting("viz", json!(on));
+            }
+            "lastfm" => self.lastfm_set_enabled(on),
+            "hotkeys" => {
+                self.ui.set_hotkeys(on);
+                self.set_hotkeys(on);
+                self.save_setting("hotkeys", json!(on));
             }
             "normalize" => {
                 if let Err(e) = kickgate_backend::player::set_normalize(self.ctx.clone(), on) {
@@ -122,6 +137,15 @@ impl App {
         }
         let name = artist_name(&self.filter, id);
         let res = match what {
+            "lastfm-connect" => {
+                self.lastfm_connect();
+                Ok(None)
+            }
+            "lastfm-disconnect" => {
+                self.lastfm_disconnect();
+                Ok(None)
+            }
+            "lastfm-create-key" => kickgate_backend::lastfm::open_page("https://www.last.fm/api/account/create").map(|_| None),
             "setup-guide" => kickgate_backend::setup::open_link("guide".into()).map(|_| None),
             "evidence" => filters::open_evidence(id.into()).map(|_| None),
             // forgetting is asked twice: the first click only arms the button
@@ -216,6 +240,7 @@ impl App {
         if self.ui.get_page() != Page::Settings {
             return;
         }
+        self.refresh_lastfm_settings();
         // account
         let setup = kickgate_backend::setup::setup_status(self.ctx.clone());
         let name = self.ui.get_greeting().to_string();

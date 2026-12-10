@@ -1,0 +1,91 @@
+// Mini player: a small window that stays on top of other windows.
+// The Rust side (src/app/mini.rs) fills `now` and answers the callbacks.
+
+import { Theme } from "theme.slint";
+import { Icon, IconButton, Cover } from "widgets.slint";
+import { NowPlaying } from "types.slint";
+
+export component MiniWindow inherits Window {
+    title: "Kickgate";
+    icon: @image-url("../assets/icon.png");
+    width: 380px;
+    height: 104px;
+    always-on-top: true;
+    background: Theme.side;
+    default-font-size: 14px;
+    default-font-family: "Segoe UI";
+
+    in property <NowPlaying> now;
+    callback toggle();
+    callback next();
+    callback prev();
+    callback like();
+    callback seek(int);
+    callback back();
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        Cover {
+            width: 80px;
+            height: 80px;
+            source: now.cover;
+            has-source: now.has-cover;
+            tint: now.tint;
+            initial: now.initial;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+                    Text { text: now.has-song ? now.title : "Nothing playing"; color: now.has-song ? Theme.text : Theme.text-3; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text { text: now.artists; color: Theme.text-2; font-size: 12px; overflow: elide; }
+                }
+                IconButton { icon: "expand"; label: "Back to the full window"; size: 26px; icon-size: 14px; clicked => { back(); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                padding-top: 4px;
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: now.live ? (now.liked ? "starFill" : "star") : now.liked ? "heartFill" : "heart";
+                    active: now.liked;
+                    enabled: now.has-song;
+                    label: now.liked ? "Remove from Liked Songs" : "Save to Liked Songs";
+                    size: 28px;
+                    icon-size: 15px;
+                    clicked => { like(); }
+                }
+                IconButton { y: (parent.height - self.height) / 2; icon: "prev"; label: "Previous"; enabled: now.has-song; size: 28px; icon-size: 15px; clicked => { prev(); } }
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: playtouch.has-hover ? #ffffff : Theme.text;
+                    animate background { duration: Theme.quick; }
+                    accessible-role: button;
+                    accessible-label: now.playing ? "Pause" : "Play";
+                    Icon { name: now.playing ? "pause" : "play"; width: 14px; height: 14px; colorize: Theme.bg; }
+                    playtouch := TouchArea { mouse-cursor: pointer; clicked => { toggle(); } }
+                }
+                IconButton { y: (parent.height - self.height) / 2; icon: "next"; label: "Next"; enabled: now.has-song; size: 28px; icon-size: 15px; clicked => { next(); } }
+            }
+            // thin progress line (click to jump)
+            if !now.live && now.duration-ms > 0: Rectangle {
+                height: 10px;
+                Rectangle { y: 4px; height: 2px; border-radius: 1px; background: Theme.surface-3; }
+                Rectangle { x: 0; y: 4px; height: 2px; border-radius: 1px; width: parent.width * clamp(now.position-ms / max(1, now.duration-ms), 0, 1); background: Theme.accent; }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { seek(self.mouse-x / self.width * now.duration-ms); }
+                }
+            }
+        }
+    }
+}

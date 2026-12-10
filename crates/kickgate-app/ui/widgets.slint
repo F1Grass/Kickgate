@@ -42,6 +42,11 @@ export component Icon inherits Image {
         : name == "flag" ? @image-url("icons/flag.svg")
         : name == "eyeOff" ? @image-url("icons/eyeOff.svg")
         : name == "ban" ? @image-url("icons/ban.svg")
+        : name == "mini" ? @image-url("icons/mini.svg")
+        : name == "back" ? @image-url("icons/back.svg")
+        : name == "forward" ? @image-url("icons/forward.svg")
+        : name == "wave" ? @image-url("icons/wave.svg")
+        : name == "lyrics" ? @image-url("icons/lyrics.svg")
         : @image-url("icons/disc.svg");
 }
 
@@ -148,7 +153,7 @@ export component Cover inherits Rectangle {
         font-weight: 700;
         font-size: max(10px, parent.height * 0.42);
         // dark letter on light tiles, light letter on dark ones
-        color: (tint.red * 0.3 + tint.green * 0.59 + tint.blue * 0.11) > 150 ? #16130f : #ece5d8;
+        color: (tint.red * 0.3 + tint.green * 0.59 + tint.blue * 0.11) > 150 ? #111111 : #f2f2f2;
     }
     if has-source: Image {
         width: parent.width;

@@ -2,34 +2,30 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Icon, IconButton } from "widgets.slint";
+import { Icon, IconButton, Cover } from "widgets.slint";
 import { Page, PlaylistItem } from "types.slint";
 
 component NavItem inherits Rectangle {
     in property <string> text;
+    in property <string> icon;
     in property <bool> active;
     in property <string> tag;
-    in property <string> count;
     callback clicked;
-    height: 32px;
-    border-radius: Theme.radius;
+    height: 38px;
+    border-radius: Theme.radius-lg;
     background: active ? Theme.surface-3 : touch.has-hover ? Theme.surface-2 : transparent;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: text;
-    if active: Rectangle {
-        x: 0;
-        width: 2px;
-        height: parent.height;
-        background: Theme.accent;
-    }
     HorizontalLayout {
-        padding-left: 10px;
+        padding-left: 12px;
         padding-right: 10px;
-        spacing: 8px;
+        spacing: 12px;
+        Icon { y: (parent.height - self.height) / 2; name: icon; width: 17px; height: 17px; colorize: active || touch.has-hover ? Theme.text : Theme.nav-text; }
         Text {
             text: root.text;
             color: active || touch.has-hover ? Theme.text : Theme.nav-text;
+            font-weight: active ? 700 : 600;
             animate color { duration: Theme.quick; }
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -42,11 +38,35 @@ component NavItem inherits Rectangle {
             color: Theme.text-3;
             vertical-alignment: center;
         }
-        if count != "": Text {
-            text: count;
-            font-size: 11px;
-            color: Theme.text-3;
-            vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A playlist in the sidebar: cover, name and how many songs.
+component PlaylistLine inherits Rectangle {
+    in property <PlaylistItem> item;
+    in property <bool> active;
+    callback clicked;
+    height: 52px;
+    border-radius: Theme.radius;
+    background: touch.has-hover ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: item.name;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 10px;
+        Cover { y: (parent.height - self.height) / 2; width: 40px; height: 40px; source: item.cover; has-source: item.has-cover; tint: item.tint; initial: item.initial; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text { text: item.name; color: active ? Theme.accent : Theme.text; font-weight: 600; font-size: 13px; overflow: elide; }
+            Text { text: item.count > 0 ? item.count + " songs" : "Playlist"; color: Theme.text-3; font-size: 11px; overflow: elide; }
         }
     }
     touch := TouchArea {
@@ -62,10 +82,8 @@ export component Sidebar inherits Rectangle {
     in property <string> library-note;
     in property <string> filter-note;
     in property <string> avatar;
-    in-out property <string> search-text;
     callback go(Page);
     callback open(string);
-    callback search(string);
     callback open-filter();
 
     width: Theme.side-w;
@@ -78,69 +96,37 @@ export component Sidebar inherits Rectangle {
     }
 
     VerticalLayout {
-        padding-top: 20px;
+        padding-top: 18px;
         padding-left: 12px;
         padding-right: 12px;
         padding-bottom: 12px;
-        spacing: 0px;
+        spacing: 2px;
 
-        HorizontalLayout { padding-left: 10px; Text {
+        HorizontalLayout { padding-left: 12px; height: 36px; Text {
             text: "Kickgate";
             font-family: Theme.serif;
             font-weight: 700;
             font-size: 22px;
             color: Theme.text;
+            vertical-alignment: center;
         } }
-        Rectangle { height: 16px; }
-
-        // search box
-        Rectangle {
-            height: 34px;
-            border-radius: Theme.radius;
-            border-width: 1px;
-            border-color: field.has-focus ? Theme.accent : Theme.line;
-            background: Theme.surface;
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                spacing: 8px;
-                Icon { y: (parent.height - self.height) / 2; name: "search"; width: 15px; height: 15px; colorize: Theme.text-3; }
-                field := TextInput {
-                    text <=> root.search-text;
-                    color: Theme.text;
-                    vertical-alignment: center;
-                    single-line: true;
-                    accepted => { root.search(self.text); }
-                    Text {
-                        x: 0;
-                        width: parent.width;
-                        visible: parent.text == "";
-                        text: "Search";
-                        color: Theme.text-3;
-                        vertical-alignment: center;
-                        height: parent.height;
-                    }
-                }
-            }
-        }
         Rectangle { height: 14px; }
 
-        NavItem { text: "Home"; active: page == Page.home; clicked => { go(Page.home); } }
-        NavItem { text: "Flow"; active: page == Page.flow; clicked => { go(Page.flow); } }
-        NavItem { text: "Search"; active: page == Page.search; clicked => { go(Page.search); } }
-        NavItem { text: "Radio"; active: page == Page.radio; clicked => { go(Page.radio); } }
-        NavItem { text: "Stats"; active: page == Page.stats; clicked => { go(Page.stats); } }
-        NavItem { text: "DJ Mix"; tag: "SOON"; active: page == Page.dj; clicked => { go(Page.dj); } }
+        NavItem { text: "Home"; icon: "home"; active: page == Page.home; clicked => { go(Page.home); } }
+        NavItem { text: "Flow"; icon: "wave"; active: page == Page.flow; clicked => { go(Page.flow); } }
+        NavItem { text: "Search"; icon: "search"; active: page == Page.search; clicked => { go(Page.search); } }
+        NavItem { text: "Radio"; icon: "radio"; active: page == Page.radio; clicked => { go(Page.radio); } }
+        NavItem { text: "Stats"; icon: "chart"; active: page == Page.stats; clicked => { go(Page.stats); } }
+        NavItem { text: "DJ Mix"; icon: "disc"; tag: "SOON"; active: page == Page.dj; clicked => { go(Page.dj); } }
 
         Rectangle { height: 18px; }
         HorizontalLayout {
-            height: 26px;
-            padding-left: 10px;
+            height: 28px;
+            padding-left: 12px;
             Text {
-                text: "LIBRARY";
-                font-size: 11px;
+                text: "All playlists";
+                font-size: 12px;
                 font-weight: 600;
-                letter-spacing: 0.8px;
                 color: Theme.text-3;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
@@ -151,14 +137,13 @@ export component Sidebar inherits Rectangle {
             color: Theme.text-3;
             font-size: 12px;
             wrap: word-wrap;
-            x: 10px;
-            width: parent.width - 20px;
+            x: 12px;
+            width: parent.width - 24px;
         }
         ListView {
             vertical-stretch: 1;
-            for p in playlists: NavItem {
-                text: p.name;
-                count: p.count > 0 ? p.count : "";
+            for p in playlists: PlaylistLine {
+                item: p;
                 active: page == Page.playlist && open-playlist == p.id;
                 clicked => { open(p.id); }
             }

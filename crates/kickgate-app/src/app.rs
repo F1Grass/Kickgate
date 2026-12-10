@@ -24,7 +24,12 @@ use crate::webplayer::{Event, WebPlayer};
 use crate::{AppWindow, Choice, MixCard, MixRow, Page, PlaylistItem, PlaylistRow, Song};
 
 mod flow_page;
+mod lastfm;
+mod lyrics;
 mod menu;
+mod mood;
+mod mini;
+mod nav;
 mod settings;
 mod song_radio;
 mod stats;
@@ -53,6 +58,9 @@ pub fn with_app(f: impl FnOnce(&mut App) + 'static) {
 pub fn later(f: impl FnOnce(&mut App) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with_app(f));
 }
+
+/// How many songs of History the play queue shows.
+const HISTORY_SHOWN: usize = 3;
 
 const MOODS: &[(&str, &str)] = &[("any", "Any mood"), ("chill", "Chill"), ("energy", "Energy"), ("focus", "Focus"), ("party", "Party"), ("discover", "Discover")];
 const STYLES: &[&str] = &[
@@ -127,6 +135,8 @@ struct Listen {
     played_ms: u32,
     ended: &'static str,
     source: String,
+    /// when the song started (Unix seconds, for Last.fm)
+    started: u64,
 }
 
 pub struct App {
@@ -170,6 +180,14 @@ pub struct App {
     listen: Listen,
     toast_until: Option<std::time::Instant>,
     demo: bool,
+    /// the small always-on-top player (made the first time it opens)
+    mini: Option<crate::MiniWindow>,
+    nav: nav::Nav,
+    lyrics_state: lyrics::LyricsState,
+    lastfm: lastfm::LastFm,
+    mood_list: mood::MoodList,
+    /// media keys, Windows' media overlay and global shortcuts
+    media: Option<crate::media::Media>,
     _timers: Vec<slint::Timer>,
 }
 
@@ -211,6 +229,12 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         listen: Listen::default(),
         toast_until: None,
         demo,
+        mini: None,
+        nav: nav::Nav::default(),
+        lyrics_state: lyrics::LyricsState::default(),
+        lastfm: lastfm::LastFm::default(),
+        mood_list: mood::MoodList::default(),
+        media: None,
         _timers: Vec::new(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -220,6 +244,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         app.load_flow_prefs();
         app.world_load_favs();
         app.static_texts();
+        app.note_page();
         app.start_timers();
         if demo {
             crate::demo::fill(app);
@@ -232,7 +257,11 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
 /// Connects every button of the window to the app.
 fn wire(ui: &AppWindow) {
     ui.on_go(|p| with_app(move |app| app.go(p)));
-    ui.on_open(|id| with_app(move |app| app.open_playlist(id.to_string())));
+    ui.on_open(|id| with_app(move |app| match id.strip_prefix("mix:").and_then(|i| i.parse::<usize>().ok()) {
+        // a mix from the quick picks on Home
+        Some(i) => app.play_mix(i),
+        None => app.open_playlist(id.to_string()),
+    }));
     ui.on_search(|q| with_app(move |app| app.search(q.to_string())));
     ui.on_play_search(|i| with_app(move |app| {
         if let Some(t) = app.search_songs.get(i as usize).cloned() {
@@ -320,8 +349,18 @@ fn wire(ui: &AppWindow) {
     }));
     ui.on_play_queued(|i| with_app(move |app| { app.listen.ended = "next"; let a = app.queue.jump_to(i as usize); app.act(a) }));
     ui.on_remove_queued(|i| with_app(move |app| { app.queue.remove_upcoming(i as usize); app.refresh_player() }));
+    ui.on_play_history(|i| with_app(move |app| {
+        // the panel shows the last few songs of History, oldest first
+        let skip = app.queue.history.len().saturating_sub(HISTORY_SHOWN);
+        app.listen.ended = "next";
+        let a = app.queue.play_from_history(skip + i.max(0) as usize);
+        app.act(a)
+    }));
+    ui.on_nav_back(|| with_app(move |app| app.nav_step(true)));
+    ui.on_nav_forward(|| with_app(move |app| app.nav_step(false)));
     ui.on_clear_queue(|| with_app(move |app| { app.queue.clear_upcoming(); app.refresh_player() }));
     // full screen "now playing" view, in a full screen window
+    ui.on_toggle_lyrics(|| with_app(move |app| app.lyrics_toggle()));
     ui.on_fullscreen(|| with_app(move |app| {
         app.ui.set_full_open(true);
         app.ui.window().set_fullscreen(true);
@@ -332,6 +371,7 @@ fn wire(ui: &AppWindow) {
         }
     }));
     ui.on_setup_connect(|id| with_app(move |app| app.setup_connect(id.to_string())));
+    ui.on_open_mini(|| with_app(move |app| app.open_mini()));
     ui.on_close_full(|| with_app(move |app| {
         app.ui.set_full_open(false);
         app.ui.window().set_fullscreen(false);
@@ -353,12 +393,16 @@ fn wire(ui: &AppWindow) {
     ui.on_song_menu(|list, i| with_app(move |app| app.open_song_menu(&list, i.max(0) as usize)));
     ui.on_menu_pick(|id| with_app(move |app| app.menu_pick(&id)));
     ui.on_menu_close(|| with_app(move |app| app.close_menu()));
+    ui.on_mood_make(|t| with_app(move |app| app.mood_make(t.to_string())));
+    ui.on_mood_save(|| with_app(move |app| app.mood_save()));
+    ui.on_make_wrapped(|| with_app(move |app| app.make_wrapped()));
     ui.on_stats_pick_range(|r| with_app(move |app| app.stats_pick_range(r.to_string())));
     ui.on_settings_pick_tab(|t| with_app(move |app| app.settings_open(&t)));
     ui.on_settings_action(|a| with_app(move |app| app.settings_action(&a)));
     ui.on_set_setting(|k, v| with_app(move |app| app.set_setting(&k, v)));
     ui.on_connect_spotify(|id| with_app(move |app| app.connect_spotify(id.to_string())));
     ui.on_save_lb(|t| with_app(move |app| app.save_lb(t.to_string())));
+    ui.on_save_lastfm_keys(|k, s| with_app(move |app| app.lastfm_save_keys(k.to_string(), s.to_string())));
     ui.on_open_filter(|| with_app(move |app| app.settings_open("ai")));
 }
 
@@ -392,7 +436,10 @@ impl App {
                 app.new_covers.clear();
             }
         }));
-        self._timers = vec![t, c];
+        // lyrics follow the song more closely than once a second
+        let l = slint::Timer::default();
+        l.start(slint::TimerMode::Repeated, Duration::from_millis(250), || with_app(move |app| app.lyrics_tick()));
+        self._timers = vec![t, c, l];
     }
 
     // ---------- start-up ----------
@@ -618,6 +665,7 @@ impl App {
             Page::Settings => self.settings_open("account"),
             _ => {}
         }
+        self.note_page();
     }
 
     pub fn play_list(&mut self, list: Vec<UiTrack>, start: usize, source: &str, keep_flow: bool) {
@@ -753,6 +801,7 @@ impl App {
         self.open_playlist = id.clone();
         self.ui.set_open_playlist(id.clone().into());
         self.ui.set_page(Page::Playlist);
+        self.note_page();
         self.ui.set_playlist_title(p.name.clone().into());
         self.ui.set_playlist_subtitle(format!("{} · {} songs", p.owner, p.total).into());
         if self.demo {
@@ -820,6 +869,7 @@ impl App {
     fn search(&mut self, q: String) {
         let q = q.trim().to_string();
         self.ui.set_page(Page::Search);
+        self.note_page();
         if q.is_empty() {
             return;
         }
@@ -1142,7 +1192,14 @@ impl App {
         }
         if self.listen.track.is_none() {
             if let Some(c) = cur {
-                self.listen = Listen { track: Some(c), played_ms: 0, ended: "other", source: if self.flow.active { "radio".into() } else { "playlist".into() } };
+                self.lastfm_now_playing(&c);
+                self.listen = Listen {
+                    track: Some(c),
+                    played_ms: 0,
+                    ended: "other",
+                    source: if self.flow.active { "radio".into() } else { "playlist".into() },
+                    started: kickgate_backend::storage::now(),
+                };
             }
         } else if self.queue.playing {
             self.listen.played_ms += 1000;
@@ -1154,6 +1211,7 @@ impl App {
         if t.uri.is_empty() || self.listen.played_ms < 1000 {
             return;
         }
+        self.lastfm_finished(&t, self.listen.played_ms, self.listen.started);
         let event = json!({
             "track_id": t.id,
             "artists": t.artists.iter().map(|a| a.id.clone()).filter(|a| !a.is_empty()).collect::<Vec<_>>(),
@@ -1256,26 +1314,57 @@ impl App {
         // your own playlists (Liked Songs first), as tiles: the first 12
         let mine: Vec<Playlist> = self.playlists.iter().take(12).cloned().collect();
         let rows: Vec<PlaylistItem> = mine.iter().map(|p| self.playlist_item(p)).collect();
-        self.ui.set_home_playlists(tile_rows(rows, 6));
+        self.ui.set_home_playlists(tile_rows(rows.clone(), 6));
+        // quick picks at the top: three of Kickgate's mixes and three of your playlists
+        let mut quick: Vec<PlaylistItem> = cards
+            .iter()
+            .enumerate()
+            .take(3)
+            .map(|(i, c)| {
+                let first = c.tracks.first();
+                let (cover, has_cover) = match first.and_then(|t| t.cover_url.as_deref()).and_then(|u| self.covers.get(u)) {
+                    Some(img) => (img, true),
+                    None => (slint::Image::default(), false),
+                };
+                PlaylistItem {
+                    id: format!("mix:{i}").into(),
+                    name: c.title.clone().into(),
+                    count: -1,
+                    cover,
+                    has_cover,
+                    tint: model::tint(&c.title),
+                    initial: model::initial(&c.title),
+                }
+            })
+            .collect();
+        quick.extend(rows.into_iter().take(6 - quick.len()));
+        self.ui.set_home_quick(tile_rows(quick, 3));
         self.fetch_covers();
     }
 
-    /// The sidebar list (names and counts only: it shows no covers, so none are downloaded).
+    /// The sidebar list: small cover, name and song count.
     pub fn refresh_playlists(&mut self) {
-        let rows: Vec<PlaylistItem> = self
-            .playlists
+        let list = self.playlists.clone();
+        let rows: Vec<PlaylistItem> = list
             .iter()
-            .map(|p| PlaylistItem {
-                id: p.id.clone().into(),
-                name: p.name.clone().into(),
-                count: p.total as i32,
-                cover: Default::default(),
-                has_cover: false,
-                tint: model::tint(&p.id),
-                initial: model::initial(&p.name),
+            .map(|p| {
+                let (cover, has_cover) = match p.cover_url.as_deref().and_then(|u| self.covers.get(u)) {
+                    Some(img) => (img, true),
+                    None => (slint::Image::default(), false),
+                };
+                PlaylistItem {
+                    id: p.id.clone().into(),
+                    name: p.name.clone().into(),
+                    count: p.total as i32,
+                    cover,
+                    has_cover,
+                    tint: model::tint(&p.id),
+                    initial: model::initial(&p.name),
+                }
             })
             .collect();
         self.ui.set_playlists(ModelRc::new(VecModel::from(rows)));
+        self.fetch_covers();
     }
 
     /// One row of the playlist table. The first rows ask for their covers right
@@ -1333,6 +1422,10 @@ impl App {
         let up: Vec<UiTrack> = self.queue.upcoming.iter().take(100).cloned().collect();
         let m = self.songs(&up);
         self.ui.set_up_next(m);
+        let skip = self.queue.history.len().saturating_sub(HISTORY_SHOWN);
+        let hist: Vec<UiTrack> = self.queue.history[skip..].to_vec();
+        let h = self.songs(&hist);
+        self.ui.set_history(h);
         self.ui.set_up_next_note(
             if self.flow.active {
                 "Flow keeps adding songs".into()
@@ -1351,8 +1444,17 @@ impl App {
     }
 
     fn refresh_now(&mut self) {
+        // Spotify's web player streams AAC at 256 kbit/s for Premium
+        self.ui.set_quality(if self.world.station.is_some() { "LIVE".into() } else if self.queue.current.is_some() { "AAC 256 kbps".into() } else { "".into() });
+        if let Some(cur) = self.queue.current.clone() {
+            let liked = self.liked.contains(&cur.id);
+            let why = self.why.get(&cur.id).cloned().unwrap_or_default();
+            let row = model::song(&cur, &mut self.covers, liked, &why);
+            self.ui.set_current_song(row);
+        }
         if let Some(st) = self.world.station.clone() {
             let now = model::station_now(&st, &mut self.covers, self.world.playing, self.world.buffering, self.world.is_fav(&st.id));
+            self.refresh_mini(&now);
             self.ui.set_now(now);
             return;
         }
@@ -1360,6 +1462,7 @@ impl App {
         let liked = cur.as_ref().is_some_and(|t| self.liked.contains(&t.id));
         let why = cur.as_ref().and_then(|t| self.why.get(&t.id).cloned()).unwrap_or_default();
         let now = model::now_playing(cur.as_ref(), &mut self.covers, &self.queue.source, liked, &why, self.queue.playing, self.queue.position_ms);
+        self.refresh_mini(&now);
         self.ui.set_now(now);
     }
 

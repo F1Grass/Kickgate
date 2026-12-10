@@ -1,34 +1,37 @@
-// Kickgate's look: warm dark paper, one teal accent, serif headings.
-// Same values as ui/style.css of the web window (PR #23 design).
+// Kickgate's look (0.3.0): black like a desktop music app, one teal accent,
+// serif only for the logo and big page titles.
 
 import "fonts/SourceSerif4-Bold.ttf";
 
 export global Theme {
-    out property <color> bg: #16130f;
-    out property <color> side: #1c1814;
-    out property <color> surface: #1f1b16;
-    out property <color> surface-2: #26211b;
-    out property <color> surface-3: #312a22;
-    out property <color> line: #2c2620;
-    out property <color> line-strong: #3d352c;
-    out property <color> text: #ece5d8;
-    out property <color> text-2: #a89d8f;
-    out property <color> text-3: #756c60;
-    out property <color> nav-text: #cfc6b8;
-    out property <color> accent: #3fae9a;
-    out property <color> accent-ink: #16130f;
-    out property <color> accent-soft: #3fae9a24;
+    out property <color> bg: #000000;
+    out property <color> side: #000000;
+    out property <color> surface: #111111;
+    out property <color> surface-2: #1b1b1b;
+    out property <color> surface-3: #282828;
+    out property <color> line: #1e1e1e;
+    out property <color> line-strong: #333333;
+    out property <color> text: #ffffff;
+    out property <color> text-2: #a6a6a6;
+    out property <color> text-3: #6b6b6b;
+    out property <color> nav-text: #d6d6d6;
+    out property <color> accent: #34c2a5;
+    out property <color> accent-ink: #000000;
+    out property <color> accent-soft: #34c2a524;
+    // the queue card on the right and the player bar sit a step above the black
+    out property <color> card: #0d0d0d;
+    out property <color> bar: #0b0b0b;
     out property <color> coral: #d8574a;
     out property <color> good: #8fbf7a;
-    out property <color> viz-1: #3fae9a;
+    out property <color> viz-1: #34c2a5;
     out property <color> viz-2: #8fd3c3;
-    out property <color> viz-3: #ece5d8;
+    out property <color> viz-3: #ffffff;
 
-    out property <length> radius: 4px;
-    out property <length> radius-lg: 6px;
-    out property <length> side-w: 228px;
-    out property <length> stage-w: 320px;
-    out property <length> bar-h: 76px;
+    out property <length> radius: 6px;
+    out property <length> radius-lg: 8px;
+    out property <length> side-w: 240px;
+    out property <length> stage-w: 340px;
+    out property <length> bar-h: 84px;
 
     out property <string> serif: "Source Serif 4";
     out property <duration> quick: 120ms;

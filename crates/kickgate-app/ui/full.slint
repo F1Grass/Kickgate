@@ -2,6 +2,7 @@
 // visualizer. Esc or the button closes it.
 
 import { Theme } from "theme.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Icon, IconButton, Cover, VizBars } from "widgets.slint";
 import { NowPlaying } from "types.slint";
 
@@ -10,6 +11,12 @@ export component FullView inherits Rectangle {
     in property <bool> cover-tint;
     in property <bool> viz-on;
     in property <[float]> levels;
+    // synced lyrics: a few lines around the one sung now (`lyrics-at`, -1 = none highlighted)
+    in property <bool> lyrics-on;
+    in property <[string]> lyrics;
+    in property <int> lyrics-at: -1;
+    in property <string> lyrics-note;
+    callback toggle-lyrics();
     callback close();
     callback toggle();
     callback next();
@@ -20,7 +27,7 @@ export component FullView inherits Rectangle {
         background: @radial-gradient(circle, now.glow.with-alpha(0.28) 0%, transparent 70%);
     }
     TouchArea { }
-    property <length> art: min(root.height - 260px, root.width * 0.42);
+    property <length> art: lyrics-on && !now.live ? min(root.height - 300px, root.width * 0.34) : min(root.height - 260px, root.width * 0.42);
     HorizontalLayout {
         padding: 56px;
         spacing: 56px;
@@ -53,11 +60,11 @@ export component FullView inherits Rectangle {
             if !now.has-cover: Text { text: now.initial; font-family: Theme.serif; font-weight: 700; font-size: 140px; color: Theme.text-2; }
         }
         VerticalLayout {
-            width: min(520px, root.width - root.art - 170px);
+            width: min(lyrics-on ? 640px : 520px, root.width - root.art - 170px);
             alignment: center;
             spacing: 10px;
             Text { text: now.source; color: Theme.accent; font-size: 12px; font-weight: 600; letter-spacing: 1px; overflow: elide; }
-            Text { text: now.has-song ? now.title : "Nothing playing"; font-family: Theme.serif; font-weight: 700; font-size: 44px; color: Theme.text; wrap: word-wrap; }
+            Text { text: now.has-song ? now.title : "Nothing playing"; font-family: Theme.serif; font-weight: 700; font-size: lyrics-on ? 34px : 44px; color: Theme.text; wrap: word-wrap; }
             Text { text: now.artists + (now.album != "" ? " · " + now.album : ""); color: Theme.text-2; font-size: 17px; wrap: word-wrap; }
             if now.why != "": Text { text: now.why; color: Theme.text-3; font-size: 13px; font-italic: true; wrap: word-wrap; }
             Rectangle { height: 12px; }
@@ -78,6 +85,27 @@ export component FullView inherits Rectangle {
                     t := TouchArea { mouse-cursor: pointer; clicked => { toggle(); } }
                 }
                 IconButton { y: (parent.height - self.height) / 2; icon: "next"; label: "Next"; size: 40px; icon-size: 20px; clicked => { next(); } }
+                if !now.live: IconButton { y: (parent.height - self.height) / 2; icon: "lyrics"; label: lyrics-on ? "Hide lyrics" : "Show lyrics"; active: lyrics-on; size: 40px; icon-size: 20px; clicked => { toggle-lyrics(); } }
+            }
+            if lyrics-on && !now.live: Rectangle { height: 18px; }
+            if lyrics-on && !now.live && lyrics-note != "": Text { text: lyrics-note; color: Theme.text-3; font-size: 14px; wrap: word-wrap; }
+            if lyrics-on && !now.live && lyrics-at < 0 && lyrics.length > 8: ScrollView {
+                height: min(320px, root.height - 520px);
+                VerticalLayout {
+                    spacing: 4px;
+                    for l in lyrics: Text { text: l; color: Theme.text-2; font-size: 16px; wrap: word-wrap; }
+                }
+            }
+            if lyrics-on && !now.live && (lyrics-at >= 0 || lyrics.length <= 8): VerticalLayout {
+                spacing: 8px;
+                for l[i] in lyrics: Text {
+                    text: l;
+                    wrap: word-wrap;
+                    font-size: i == lyrics-at ? 26px : 19px;
+                    font-weight: i == lyrics-at ? 700 : 400;
+                    color: i == lyrics-at ? Theme.text : i < lyrics-at ? Theme.text-3 : Theme.text-2;
+                    animate color { duration: 200ms; }
+                }
             }
         }
     }

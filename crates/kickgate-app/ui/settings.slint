@@ -130,6 +130,14 @@ export component SettingsPage inherits Rectangle {
     in property <bool> lb-saved;
     in-out property <string> lb-token;
     in property <bool> normalize;
+    in property <bool> hotkeys;
+    in property <bool> lastfm-connected;
+    in property <bool> lastfm-enabled: true;
+    in property <bool> lastfm-needs-key;
+    in property <bool> lastfm-own-key;
+    in property <string> lastfm-status;
+    in-out property <string> lastfm-key;
+    in-out property <string> lastfm-secret;
     // AI filter
     in property <[StatTile]> ai-tiles;
     in property <bool> hide-ai;
@@ -146,6 +154,7 @@ export component SettingsPage inherits Rectangle {
     callback set-setting(string, bool);
     callback connect(string);
     callback save-lb(string);
+    callback save-lastfm-keys(string, string);
 
     ScrollView {
         VerticalLayout {
@@ -226,6 +235,49 @@ export component SettingsPage inherits Rectangle {
                         desc: "Quiet and loud songs play at a similar volume. Only Kickgate's built-in player can do this; Spotify's web player, which most accounts use, does not allow it.";
                         on: normalize;
                         toggled(v) => { set-setting("normalize", v); }
+                    }
+                }
+                GroupTitle { text: "LAST.FM"; }
+                Rectangle { height: 8px; }
+                Group {
+                    Line {
+                        title: "Scrobble to Last.fm";
+                        desc: lastfm-status + ". Kickgate tells Last.fm which songs you listened to (half of a song or 4 minutes counts). Your Last.fm password never goes through Kickgate: you allow it on Last.fm's own page.";
+                        if !lastfm-connected && !lastfm-needs-key: PrimaryButton { y: (parent.height - self.height) / 2; text: "Connect"; clicked => { action("lastfm-connect"); } }
+                        if lastfm-connected: GhostButton { y: (parent.height - self.height) / 2; text: "Disconnect"; clicked => { action("lastfm-disconnect"); } }
+                    }
+                    if lastfm-connected: ToggleLine {
+                        title: "Send what I listen to";
+                        desc: "Turn this off to pause scrobbling without logging out.";
+                        on: lastfm-enabled;
+                        toggled(v) => { set-setting("lastfm", v); }
+                    }
+                    if lastfm-needs-key || lastfm-own-key: VerticalLayout {
+                        padding-top: 4px;
+                        padding-bottom: 14px;
+                        spacing: 8px;
+                        Text { text: lastfm-own-key ? "Your Last.fm API key · saved" : "Your Last.fm API key"; color: Theme.text; font-weight: 600; }
+                        Text { text: "This version of Kickgate has no Last.fm key of its own. Make a free one in a minute: open the Last.fm page below, fill in any app name (for example Kickgate), and copy the API key and Shared secret here."; color: Theme.text-2; font-size: 12px; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Field { horizontal-stretch: 1; placeholder: "API key"; text <=> root.lastfm-key; }
+                            Field { horizontal-stretch: 1; secret: true; placeholder: "Shared secret"; text <=> root.lastfm-secret; }
+                            PrimaryButton { text: "Save"; clicked => { save-lastfm-keys(root.lastfm-key, root.lastfm-secret); } }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            LinkButton { text: "Open last.fm/api/account/create"; clicked => { action("lastfm-create-key"); } }
+                        }
+                    }
+                }
+                GroupTitle { text: "KEYBOARD"; }
+                Rectangle { height: 8px; }
+                Group {
+                    ToggleLine {
+                        title: "Shortcuts that work everywhere";
+                        desc: "Control the music while another app is open. Ctrl+Alt+Space play or pause, Ctrl+Alt+Right next song, Ctrl+Alt+Left previous song, Ctrl+Alt+Up and Down volume, Ctrl+Alt+M mini player. The media keys on your keyboard always work.";
+                        on: hotkeys;
+                        toggled(v) => { set-setting("hotkeys", v); }
                     }
                 }
             }

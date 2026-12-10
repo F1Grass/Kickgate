@@ -16,5 +16,22 @@ not signed yet. Users can click **More info → Run anyway**.
 
 Even with a certificate, SmartScreen may still warn for the first downloads until the file builds reputation.
 
-Nothing has been bought. The release workflow (`.github/workflows/release.yml`) can get a signing step once a
-certificate or SignPath is set up.
+Nothing has been bought.
+
+## Turning on SignPath (the release workflow is ready)
+
+`.github/workflows/release.yml` already has the signing steps. They stay off until these are set, so
+releases keep working unsigned in the meantime:
+
+1. Apply at [signpath.org](https://signpath.org) for the free open-source plan with the repository
+   `F1Grass/Kickgate` (license GPL-3.0). They review the project; this can take a while.
+2. When accepted, in SignPath: add the predefined **GitHub.com** trusted build system to the organization,
+   link it to the Kickgate project, and install the SignPath GitHub App on the repository.
+3. In SignPath, make an artifact configuration whose root is a `<zip-file>` holding the `.exe` (GitHub
+   uploads artifacts as a zip), and note the project slug and signing policy slug (for example
+   `release-signing`).
+4. In GitHub → repository Settings → Secrets and variables → Actions:
+   - secret `SIGNPATH_API_TOKEN` (a CI user's API token from SignPath)
+   - variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_POLICY_SLUG`
+5. Run the Release workflow as usual. The installer is uploaded, signed by SignPath and then attached to
+   the draft release.

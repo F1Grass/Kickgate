@@ -42,6 +42,11 @@ jobs:
 
       - name: Build Kickgate
         run: cargo build --release -p kickgate-app --locked
+        env:
+          # optional: Kickgate's own Last.fm API key (repository secrets); without
+          # them people paste their own key in Settings > Playback
+          KICKGATE_LASTFM_KEY: ${{ secrets.LASTFM_KEY }}
+          KICKGATE_LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
       # GitHub's newer Windows machines no longer come with NSIS, so install it when it's missing
       - name: Install NSIS
@@ -58,6 +63,38 @@ jobs:
           mk="/c/Program Files (x86)/NSIS/makensis.exe"
           [ -f "$mk" ] || mk="/c/Program Files/NSIS/makensis.exe"
           "$mk" -DVERSION="$v" installer/kickgate.nsi
+
+      # Signing through SignPath Foundation (free for open source), only once it is set up:
+      # repository variables SIGNPATH_ORGANIZATION_ID / SIGNPATH_PROJECT_SLUG / SIGNPATH_POLICY_SLUG
+      # and the secret SIGNPATH_API_TOKEN (see docs/CODE-SIGNING.md). Without them the
+      # installer is published unsigned, as before.
+      - name: Upload the unsigned installer for signing
+        id: unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: kickgate-unsigned
+          path: target/release/Kickgate_*_x64-setup.exe
+
+      - name: Sign the installer (SignPath)
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: target/signed
+
+      - name: Use the signed installer
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: bash
+        run: |
+          signed=$(ls target/signed/Kickgate_*_x64-setup.exe | head -1)
+          cp "$signed" target/release/
+          echo "signed: $signed"
 
       - name: Create draft pre-release with the installer
         shell: bash

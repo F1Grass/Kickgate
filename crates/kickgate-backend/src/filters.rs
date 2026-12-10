@@ -474,6 +474,23 @@ pub fn filter_report(
     Ok(snap)
 }
 
+/// An open "Report as AI" issue for this artist, if someone filed one already
+/// (then a 👍 on it adds your report, see .github/scripts/ai_reports.py).
+pub async fn existing_report(artist_id: &str) -> Option<String> {
+    if artist_id.len() != 22 || !artist_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).user_agent(USER_AGENT).build().ok()?;
+    let q = format!("repo:F1Grass/Kickgate is:issue is:open label:ai-report {artist_id}");
+    let v: serde_json::Value = client.get("https://api.github.com/search/issues").query(&[("q", q.as_str())]).send().await.ok()?.json().await.ok()?;
+    v.get("items")?.as_array()?.first()?.get("html_url")?.as_str().map(|s| s.to_string())
+}
+
+/// Opens a page in the browser.
+pub fn open_page(url: &str) -> Result<(), String> {
+    open::that_detached(url).map_err(|e| format!("Could not open the browser: {e}"))
+}
+
 /// Opens the evidence for a blocklisted artist in the browser. Only links that
 /// are in the blocklist can be opened.
 pub fn open_evidence(artist_id: String) -> Result<(), String> {
