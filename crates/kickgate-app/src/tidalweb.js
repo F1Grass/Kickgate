@@ -1,0 +1,127 @@
+// Runs inside Tidal's own web player (listen.tidal.com) in Kickgate's hidden
+// WebView2. It only presses Tidal's own buttons, the way you would: play a song,
+// pause, seek, volume. Tidal's player and the browser's licensed Widevine module
+// make the sound; nothing is decrypted, copied or saved.
+//
+// Ideas and Tidal's internal names follow tidal-hifi (github.com/Mastermindzh/tidal-hifi).
+(() => {
+  if (window.KGT || window.top !== window) return;
+  const send = (m) => { try { window.ipc.postMessage(JSON.stringify(m)); } catch (e) {} };
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const onTidal = location.host === "listen.tidal.com";
+
+  let store = null;
+  function findStore() {
+    for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+      const key = Object.keys(el).find((k) => k.startsWith("__reactFiber"));
+      if (!key) continue;
+      let f = el[key];
+      while (f) {
+        const s = f.memoizedProps && f.memoizedProps.store;
+        if (s && s.dispatch) return s;
+        f = f.return;
+      }
+    }
+    return null;
+  }
+  const getStore = () => store || (store = findStore());
+  const state = () => { const s = getStore(); try { return s ? s.getState() : null; } catch (e) { return null; } };
+  const dispatch = (type, payload) => { const s = getStore(); if (s) s.dispatch({ type, payload }); return !!s; };
+
+  // Tidal switches between several <video> elements; use the one that plays
+  function player() {
+    const all = Array.from(document.querySelectorAll("video, audio"));
+    return all.find((p) => !p.paused && p.duration > 0) || all.find((p) => p.duration > 0) || null;
+  }
+
+  const productId = () => { const st = state(); const id = st && st.playbackControls && st.playbackControls.mediaProduct && st.playbackControls.mediaProduct.productId; return id ? String(id) : ""; };
+
+  let want = "";       // the Tidal track id Kickgate asked for
+  let gen = 0;         // newest play request wins
+  let lastPos = 0;
+  let lastDur = 0;
+  let ended = false;
+
+  async function play(id, positionMs) {
+    const g = ++gen;
+    want = String(id);
+    ended = false;
+    // 1) ask Tidal's player directly to play just this song
+    dispatch("playQueue/ADD_NOW", { context: { type: "UNKNOWN" }, mediaItemIds: [Number(id)], fromIndex: 0 });
+    for (let i = 0; i < 12; i++) {
+      await delay(250);
+      if (g !== gen) return;
+      if (productId() === want) break;
+    }
+    // 2) otherwise open the song's page and press its play button
+    if (productId() !== want) {
+      const path = "/track/" + encodeURIComponent(want);
+      history.pushState({}, "", path);
+      dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+      const end = Date.now() + 10000;
+      let pressed = false;
+      while (Date.now() < end) {
+        if (g !== gen) return;
+        const b = document.querySelector('[data-test="tracklist-row"][data-track-id="' + CSS.escape(want) + '"] [data-test="play-button"]');
+        if (b) { b.click(); pressed = true; break; }
+        await delay(250);
+      }
+      if (!pressed) { send({ type: "error", message: "Tidal's player didn't start this song" }); return; }
+    }
+    dispatch("playbackControls/PLAY");
+    if (positionMs > 0) {
+      await delay(800);
+      if (g === gen) dispatch("playbackControls/SEEK", positionMs / 1000);
+    }
+  }
+
+  window.KGT = {
+    cmd(c) {
+      switch (c.type) {
+        case "play": play(c.id, c.position_ms || 0); break;
+        case "pause": dispatch("playbackControls/PAUSE"); break;
+        case "resume": dispatch("playbackControls/PLAY"); break;
+        case "seek": dispatch("playbackControls/SEEK", (c.ms || 0) / 1000); break;
+        case "volume": dispatch("playbackControls/SET_VOLUME", { volume: Math.round((c.value || 0) * 100) }); break;
+        case "stop": gen++; want = ""; dispatch("playbackControls/PAUSE"); break;
+      }
+    },
+  };
+
+  function loggedIn() {
+    const st = state();
+    if (st && st.session && (st.session.userId || st.session.isLoggedIn)) return true;
+    return !!document.querySelector('[data-test^="header-profile-menu-button"], [data-test^="profile-image-button"]');
+  }
+
+  let reportedLogin = null;
+  function tick() {
+    if (!onTidal) return;
+    const li = loggedIn();
+    if (li !== reportedLogin && (li || document.readyState === "complete")) {
+      reportedLogin = li;
+      send({ type: "page", logged_in: li });
+    }
+    if (!want) return;
+    const st = state();
+    const pc = st && st.playbackControls;
+    if (!pc) return;
+    const id = productId();
+    const p = player();
+    const pos = p && isFinite(p.currentTime) ? Math.round(p.currentTime * 1000) : 0;
+    const dur = Math.round(((pc.playbackContext && pc.playbackContext.actualDuration) || 0) * 1000);
+    if (id === want) {
+      lastPos = pos; lastDur = dur;
+      const paused = pc.playbackState !== "PLAYING";
+      const ctx = pc.playbackContext || {};
+      send({ type: "state", id: want, paused, position_ms: pos, quality: ctx.actualAudioQuality || "", bit_depth: ctx.bitDepth || 0, sample_rate: ctx.sampleRate || 0 });
+    } else if (id && !ended && lastDur > 0 && lastPos + 5000 >= lastDur) {
+      // Tidal moved on by itself after our song: stop it, Kickgate picks the next one
+      ended = true;
+      dispatch("playbackControls/PAUSE");
+      send({ type: "state", id: want, paused: true, position_ms: 0, quality: "", bit_depth: 0, sample_rate: 0 });
+    }
+  }
+  setInterval(tick, 500);
+  send({ type: "loaded", host: location.host });
+})();

@@ -15,6 +15,7 @@ mod clock;
 mod covers;
 mod demo;
 mod model;
+mod tidalweb;
 mod webplayer;
 
 use kickgate_backend::Ctx;

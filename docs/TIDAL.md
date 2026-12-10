@@ -52,9 +52,14 @@ removes the login.
 
 A key from your own app on developer.tidal.com logs in through the browser: add
 `http://localhost:8899/tidal` as **Redirect URI** in that app, then press **Connect Tidal**.
-Reports (November 2026) say Tidal gives such keys full songs **only protected (DRM)**.
-Kickgate plays natively and never decrypts, so it can't play those; it tells you so
-when you press play. Search and playlists may still work.
+Search, playlists and favorites then use Tidal's official API.
+
+Tidal gives such keys only 30-second previews, so songs play in **Tidal's own web player**,
+hidden inside Kickgate (like Spotify's). The first time, log in to Tidal in the small window
+that appears; Kickgate remembers it. The browser's licensed Widevine module unlocks the songs,
+Kickgate never touches the audio. That also means **no DJ Mix** with songs played this way.
+
+Keys that log in with a code play in Kickgate's own player instead (and can do DJ Mix later).
 
 ## If something goes wrong
 
