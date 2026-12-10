@@ -64,6 +64,38 @@ jobs:
           [ -f "$mk" ] || mk="/c/Program Files/NSIS/makensis.exe"
           "$mk" -DVERSION="$v" installer/kickgate.nsi
 
+      # Signing through SignPath Foundation (free for open source), only once it is set up:
+      # repository variables SIGNPATH_ORGANIZATION_ID / SIGNPATH_PROJECT_SLUG / SIGNPATH_POLICY_SLUG
+      # and the secret SIGNPATH_API_TOKEN (see docs/CODE-SIGNING.md). Without them the
+      # installer is published unsigned, as before.
+      - name: Upload the unsigned installer for signing
+        id: unsigned
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: kickgate-unsigned
+          path: target/release/Kickgate_*_x64-setup.exe
+
+      - name: Sign the installer (SignPath)
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: target/signed
+
+      - name: Use the signed installer
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: bash
+        run: |
+          signed=$(ls target/signed/Kickgate_*_x64-setup.exe | head -1)
+          cp "$signed" target/release/
+          echo "signed: $signed"
+
       - name: Create draft pre-release with the installer
         shell: bash
         env:
