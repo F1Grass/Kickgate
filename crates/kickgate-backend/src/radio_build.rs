@@ -555,6 +555,18 @@ pub async fn radio_build(
         }
     }
 
+    // still nothing (an artist ListenBrainz doesn't know): the top songs of
+    // the artists Deezer calls similar
+    if lb_songs.is_empty() && !here_style.related.is_empty() {
+        let mut related: Vec<&String> = here_style.related.iter().collect();
+        related.sort();
+        let tops = futures_util::future::join_all(related.into_iter().take(5).map(|name| style_lookup::artist_top_songs(name, 5))).await;
+        lb_songs = tops.into_iter().flatten().collect();
+        if !lb_songs.is_empty() {
+            lb_via = "similar artists (Deezer)".into();
+        }
+    }
+
     let token = player::web_access_token(&app).await.ok();
     let mut searcher = Searcher::new(token).on(&app);
 
