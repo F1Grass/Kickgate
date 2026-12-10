@@ -63,10 +63,12 @@
   let lastDur = 0;
   let ended = false;
 
+  let t0 = 0, tSwitched = 0, tPlaying = 0, tSound = 0;
   async function play(id, positionMs) {
     const g = ++gen;
     want = String(id);
     ended = false;
+    t0 = Date.now(); tSwitched = tPlaying = tSound = 0;
     log("play " + want + " store=" + !!getStore() + " now=" + productId() + " at " + location.pathname);
     // 1) ask Tidal's player directly to play just this song (a few known shapes)
     // the string-ID shape is the one Tidal's page took on 2026-12-10
@@ -173,9 +175,19 @@
     const p = player();
     const pos = p && isFinite(p.currentTime) ? Math.round(p.currentTime * 1000) : 0;
     const dur = Math.round(((pc.playbackContext && pc.playbackContext.actualDuration) || 0) * 1000);
+    if (id === want && t0) {
+      const now = Date.now();
+      if (!tSwitched) tSwitched = now;
+      if (!tPlaying && pc.playbackState === "PLAYING") tPlaying = now;
+      if (!tSound && p && !p.paused && p.currentTime > 0.05) {
+        tSound = now;
+        log("timing " + want + ": switched " + (tSwitched - t0) + " ms, playing " + ((tPlaying || now) - t0) + " ms, sound " + (tSound - t0) + " ms, state=" + pc.playbackState);
+      }
+    }
     if (id === want) {
       lastPos = pos; lastDur = dur;
-      const paused = pc.playbackState !== "PLAYING";
+      // until sound really comes out, Kickgate shows the song as not playing yet
+      const paused = pc.playbackState !== "PLAYING" || (t0 && !tSound);
       const ctx = pc.playbackContext || {};
       send({ type: "state", id: want, paused, position_ms: pos, quality: ctx.actualAudioQuality || "", bit_depth: ctx.bitDepth || 0, sample_rate: ctx.sampleRate || 0 });
     } else if (id && !ended && lastDur > 0 && lastPos + 5000 >= lastDur) {
@@ -185,7 +197,7 @@
       send({ type: "state", id: want, paused: true, position_ms: 0, quality: "", bit_depth: 0, sample_rate: 0 });
     }
   }
-  setInterval(tick, 500);
+  setInterval(tick, 250);
 
   // once: where Tidal keeps its quality settings (for Kickgate's quality picker)
   let dumped = false;
