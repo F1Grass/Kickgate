@@ -27,6 +27,11 @@ pub mod style_lookup;
 pub mod viz;
 pub mod world_radio;
 
+/// Opens a file or web page with what the system uses for it (a picture viewer, the browser).
+pub fn open_in_system(target: &str) -> Result<(), String> {
+    open::that(target).map_err(|e| format!("Could not open {target}: {e}"))
+}
+
 /// An error with its causes ("error sending request" alone does not say if it was a timeout,
 /// a refused connection or a TLS problem).
 pub fn why(e: &dyn std::error::Error) -> String {

@@ -390,6 +390,7 @@ fn wire(ui: &AppWindow) {
     ui.on_song_menu(|list, i| with_app(move |app| app.open_song_menu(&list, i.max(0) as usize)));
     ui.on_menu_pick(|id| with_app(move |app| app.menu_pick(&id)));
     ui.on_menu_close(|| with_app(move |app| app.close_menu()));
+    ui.on_make_wrapped(|| with_app(move |app| app.make_wrapped()));
     ui.on_stats_pick_range(|r| with_app(move |app| app.stats_pick_range(r.to_string())));
     ui.on_settings_pick_tab(|t| with_app(move |app| app.settings_open(&t)));
     ui.on_settings_action(|a| with_app(move |app| app.settings_action(&a)));

@@ -3,7 +3,7 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Cover, SectionHead, Segment } from "widgets.slint";
+import { Cover, SectionHead, Segment, PrimaryButton } from "widgets.slint";
 import { StatTile, TopItem } from "types.slint";
 
 component Tile inherits Rectangle {
@@ -88,6 +88,8 @@ export component StatsPage inherits Rectangle {
     in property <[TopItem]> spotify-artists;
     in property <string> status;
     callback pick-range(string);
+    callback make-wrapped();
+    in property <bool> wrapped-busy;
     property <length> inner-w: max(600px, root.width - 72px - 14px);
 
     ScrollView {
@@ -109,6 +111,8 @@ export component StatsPage inherits Rectangle {
                 Segment { text: "6 months"; on: range == "182"; clicked => { pick-range("182"); } }
                 Segment { text: "Year"; on: range == "365"; clicked => { pick-range("365"); } }
                 Segment { text: "All time"; on: range == "all"; clicked => { pick-range("all"); } }
+                Rectangle { width: 16px; }
+                if tiles.length > 0: PrimaryButton { text: wrapped-busy ? "Making it…" : "Make my Wrapped"; icon: "star"; clicked => { if (!wrapped-busy) { make-wrapped(); } } }
             }
             Rectangle { height: 20px; }
             if status != "": Text { text: status; color: Theme.text-2; wrap: word-wrap; }

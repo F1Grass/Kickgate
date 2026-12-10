@@ -95,6 +95,7 @@ export component AppWindow inherits Window {
     in property <[TopItem]> stats-sp-songs;
     in property <[TopItem]> stats-sp-artists;
     in property <string> stats-status;
+    in property <bool> wrapped-busy;
 
     // settings
     in-out property <string> settings-tab: "account";
@@ -215,6 +216,7 @@ export component AppWindow inherits Window {
     callback menu-pick(string);
     callback menu-close();
     callback stats-pick-range(string);
+    callback make-wrapped();
     callback settings-pick-tab(string);
     callback settings-action(string);
     callback set-setting(string, bool);
@@ -419,6 +421,8 @@ export component AppWindow inherits Window {
                     spotify-artists: root.stats-sp-artists;
                     status: root.stats-status;
                     pick-range(r) => { root.stats-pick-range(r); }
+                    wrapped-busy: root.wrapped-busy;
+                    make-wrapped => { root.make-wrapped(); }
                 }
                 if page == Page.dj: ComingPage { title: "DJ Mix"; note: "Coming soon."; }
                 if page == Page.settings: SettingsPage {

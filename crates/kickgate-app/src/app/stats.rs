@@ -124,4 +124,65 @@ impl App {
         self.ui.set_stats_sp_artists(ModelRc::new(VecModel::from(artists)));
         self.fetch_covers();
     }
+
+    /// Draws the Wrapped picture from the Stats shown, saves it in your Pictures
+    /// folder (Pictures/Kickgate) and opens it.
+    pub(super) fn make_wrapped(&mut self) {
+        let Some(v) = self.stats_view.as_ref() else { return };
+        if v.stats.plays == 0 {
+            return self.toast("Listen to a few songs first");
+        }
+        let period = match self.ui.get_stats_range().as_str() {
+            "28" => "Last 4 weeks",
+            "182" => "Last 6 months",
+            "365" => "This year",
+            _ => "All time",
+        }
+        .to_string();
+        let songs: Vec<(String, String, Option<String>)> = v.tracks.iter().take(5).map(|r| (r.name.clone(), r.artist.clone(), r.cover.clone())).collect();
+        let artists: Vec<String> = v.artist_rows.iter().take(5).map(|r| r.name.clone()).collect();
+        let (minutes, n_songs, n_artists, streak) = (v.stats.minutes, v.stats.songs, v.stats.artists, v.stats.streak_days);
+        self.ui.set_wrapped_busy(true);
+        let http = self.http.clone();
+        self.ctx.spawn(async move {
+            // covers for the top songs (a song without one gets a plain square)
+            let mut rows = Vec::new();
+            for (title, sub, cover) in songs {
+                let mut img = None;
+                if let Some(url) = cover {
+                    if let Ok(r) = http.get(covers::source_for(&url, covers::BIG)).send().await {
+                        if let Ok(b) = r.bytes().await {
+                            img = image::load_from_memory(&b).ok();
+                        }
+                    }
+                }
+                rows.push(crate::wrapped::Row { title, sub, cover: img });
+            }
+            let summary = crate::wrapped::Summary { period, minutes, songs: n_songs, artists: n_artists, streak, top_songs: rows, top_artists: artists };
+            let res = tokio::task::spawn_blocking(move || -> Result<std::path::PathBuf, String> {
+                let img = crate::wrapped::render(&summary);
+                let dir = dirs::picture_dir().or_else(dirs::home_dir).unwrap_or_else(std::env::temp_dir).join("Kickgate");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let path = dir.join(format!("kickgate-wrapped-{}.png", chrono::Local::now().format("%Y-%m-%d")));
+                img.save(&path).map_err(|e| e.to_string())?;
+                Ok(path)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            later(move |app| {
+                app.ui.set_wrapped_busy(false);
+                match res {
+                    Ok(path) => {
+                        let p = path.display().to_string();
+                        app.toast(&format!("Saved to {p}"));
+                        if let Err(e) = kickgate_backend::open_in_system(&p) {
+                            eprintln!("[wrapped] {e}");
+                        }
+                    }
+                    Err(e) => app.toast(&format!("Could not make the picture: {e}")),
+                }
+            });
+        });
+    }
 }

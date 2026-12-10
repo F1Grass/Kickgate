@@ -15,6 +15,7 @@ mod clock;
 mod covers;
 mod demo;
 mod media;
+mod wrapped;
 mod model;
 mod webplayer;
 
