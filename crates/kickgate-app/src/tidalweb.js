@@ -186,6 +186,28 @@
     }
   }
   setInterval(tick, 500);
+
+  // once: where Tidal keeps its quality settings (for Kickgate's quality picker)
+  let dumped = false;
+  setInterval(() => {
+    if (dumped || !onTidal) return;
+    const st = state();
+    if (!st) return;
+    dumped = true;
+    const found = [];
+    const walk = (o, path, depth) => {
+      if (!o || typeof o !== "object" || depth > 4 || found.length > 30) return;
+      for (const k of Object.keys(o)) {
+        if (k === "entities" || k === "content") continue;
+        const v = o[k];
+        if (/quality/i.test(k) && (typeof v !== "object" || v === null)) found.push(path + k + "=" + JSON.stringify(v));
+        else walk(v, path + k + ".", depth + 1);
+      }
+    };
+    walk(st, "", 0);
+    const ls = Object.keys(localStorage).filter((k) => /quality|stream/i.test(k)).map((k) => k + "=" + String(localStorage.getItem(k)).slice(0, 80));
+    log("quality settings: " + JSON.stringify(found) + " localStorage: " + JSON.stringify(ls));
+  }, 3000);
   window.KGT.debug = () => log("debug now=" + productId() + " recent=" + JSON.stringify(seen));
   send({ type: "loaded", host: location.host });
 })();
