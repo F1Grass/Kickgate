@@ -133,10 +133,12 @@ export component PlayerBar inherits Rectangle {
                 spacing: 2px;
                 Text { text: now.title; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; max-width: 220px; }
                 Text { text: now.artists; color: Theme.text-2; font-size: 12px; overflow: elide; max-width: 220px; }
-                if now.source != "": HorizontalLayout {
-                    spacing: 4px;
-                    Icon { y: (parent.height - self.height) / 2; name: "queue"; width: 11px; height: 11px; colorize: Theme.text-3; }
-                    Text { text: now.source; color: Theme.text-3; font-size: 11px; overflow: elide; max-width: 200px; }
+                // sound quality under the song (e.g. AAC 256 kbps, LIVE), then where it plays from
+                if now.source != "" || quality != "": HorizontalLayout {
+                    spacing: 6px;
+                    if quality != "": Text { text: quality; color: Theme.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+                    if quality != "" && now.source != "": Text { text: "·"; color: Theme.text-3; font-size: 11px; vertical-alignment: center; }
+                    if now.source != "": Text { text: now.source; color: Theme.text-3; font-size: 11px; overflow: elide; max-width: 170px; vertical-alignment: center; }
                 }
             }
             if now.has-song: IconButton {
@@ -212,16 +214,6 @@ export component PlayerBar inherits Rectangle {
                 width: 104px;
                 volume <=> root.volume;
                 changed(v) => { root.volume-changed(v); }
-            }
-            if quality != "" && now.has-song: Rectangle {
-                y: (parent.height - self.height) / 2;
-                width: q-text.preferred-width + 20px;
-                height: 28px;
-                border-radius: 14px;
-                background: Theme.accent-soft;
-                border-width: 1px;
-                border-color: Theme.accent.with-alpha(0.5);
-                q-text := Text { text: quality; color: Theme.accent; font-size: 11px; font-weight: 700; }
             }
         }
     }
