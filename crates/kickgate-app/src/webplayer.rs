@@ -91,6 +91,8 @@ mod imp {
                         .unwrap()
                 })
                 .with_url("https://kickgate.localhost/player.html")
+                // the hidden player must never take the keyboard from the app
+                .with_focused(false)
                 .with_bounds(Rect { position: LogicalPosition::new(0, 0).into(), size: LogicalSize::new(1, 1).into() })
                 .with_ipc_handler(move |req: http::Request<String>| match serde_json::from_str::<Event>(req.body()) {
                     Ok(ev) => on_event(ev),
