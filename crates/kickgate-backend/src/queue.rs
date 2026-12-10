@@ -32,6 +32,10 @@ pub struct Queue {
     last_reported: u32,
     /// Seconds past the song's end without word from Spotify.
     overrun: u8,
+    /// When the player last reported a position: the clock counts on from that
+    /// report instead of adding whole seconds (Tidal's page reports 4 times a
+    /// second, and adding a second on top made the time jump ahead and back)
+    reported_at: Option<std::time::Instant>,
     /// Upcoming songs in their original order (to undo shuffle).
     unshuffled: Option<Vec<UiTrack>>,
 }
@@ -186,7 +190,11 @@ impl Queue {
             return Action::Nothing;
         }
         let dur = cur.duration_ms;
-        self.position_ms = (self.position_ms + ms).min(dur.max(1));
+        let next = match self.reported_at {
+            Some(at) => self.last_reported.saturating_add(at.elapsed().as_millis().min(u32::MAX as u128) as u32),
+            None => self.position_ms + ms,
+        };
+        self.position_ms = next.max(self.position_ms.min(next + ms)).min(dur.max(1));
         if dur > 0 && self.position_ms >= dur {
             self.overrun += 1;
             if self.overrun >= 3 {
@@ -231,6 +239,7 @@ impl Queue {
         self.overrun = 0;
         self.playing = !paused;
         self.position_ms = position_ms;
+        self.reported_at = Some(std::time::Instant::now());
         Action::Nothing
     }
 }

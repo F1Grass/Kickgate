@@ -146,6 +146,9 @@ pub struct App {
     tidal_quality: Option<String>,
     /// a Tidal song waiting for the web player to load / for the Tidal login
     tidal_pending: Option<serde_json::Value>,
+    /// a world radio command waiting for the hidden page to start (Tidal mode
+    /// starts the page only when a station is played)
+    pending_stream: Option<serde_json::Value>,
     device_id: Option<String>,
     transferred: bool,
     connected: bool,
@@ -196,6 +199,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         tidal_login_shown: false,
         tidal_quality: None,
         tidal_pending: None,
+        pending_stream: None,
         device_id: None,
         transferred: false,
         connected: false,
@@ -479,10 +483,8 @@ impl App {
         self.load_playlists();
         // open Tidal's hidden player now, so the first song starts at once
         self.warm_tidal_web(0);
-        // the hidden page still plays world radio
-        if self.player.is_none() {
-            self.start_player();
-        }
+        // no hidden Spotify page in Tidal mode (memory, keyboard focus); world
+        // radio starts it when a station is played
     }
 
     /// Settings > Account > Music source.
@@ -504,6 +506,11 @@ impl App {
             self.tidal_web = None;
             self.tidal_web_ready = false;
             self.tidal_pending = None;
+        } else {
+            // closes the hidden Spotify page
+            self.player = None;
+            self.device_id = None;
+            self.transferred = false;
         }
         self.playlists.clear();
         self.playlist_cache.clear();
@@ -517,10 +524,6 @@ impl App {
         self.refresh_search();
         self.toast(&format!("Music source: {}", to.label()));
         self.boot();
-        // the page skipped Spotify's login while Tidal was the source
-        if to == MusicSource::Spotify && self.device_id.is_none() && self.player.is_some() {
-            self.cmd(json!({ "type": "start" }));
-        }
     }
 
     /// Keys that log in with a code stream to Kickgate's own player; other keys
@@ -755,7 +758,11 @@ impl App {
     fn on_player_event(&mut self, ev: Event) {
         match ev {
             // with Tidal as the source the page only plays world radio: no Spotify login
-            Event::PageReady if self.source() == MusicSource::Tidal => {}
+            Event::PageReady if self.source() == MusicSource::Tidal => {
+                if let Some(c) = self.pending_stream.take() {
+                    self.cmd(c);
+                }
+            }
             Event::PageReady => self.cmd(json!({ "type": "start" })),
             Event::NeedToken => {
                 let ctx = self.ctx.clone();
