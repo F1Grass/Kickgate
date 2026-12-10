@@ -75,15 +75,21 @@
       ["playQueue/RESET", { context: { type: "UNKNOWN" }, items: [{ id: Number(id), type: "track" }], currentIndex: 0, autoplay: true }],
     ];
     dispatch("content/LOAD_SINGLE_MEDIA_ITEM", { id: Number(id), itemType: "track" });
-    for (const [t, p] of tries) {
+    // the way that worked last time goes first (remembered by Tidal's page)
+    const good = Number(localStorage.getItem("kg-play-way") || -1);
+    const order = tries.map((_, i) => i);
+    if (good >= 0 && good < tries.length) { order.splice(order.indexOf(good), 1); order.unshift(good); }
+    if (good === 99) order.length = 0; // only the button works
+    for (const i of order) {
+      const [t, p] = tries[i];
       try { dispatch(t, p); } catch (e) { log(t + " threw " + e); }
-      for (let i = 0; i < 8; i++) {
-        await delay(250);
+      for (let k = 0; k < 6; k++) {
+        await delay(200);
         if (g !== gen) return;
         if (productId() === want) break;
       }
       log(t + " -> now " + productId());
-      if (productId() === want) break;
+      if (productId() === want) { localStorage.setItem("kg-play-way", String(i)); break; }
     }
     // 2) otherwise open the song's page and press its play button
     if (productId() !== want) {
@@ -107,6 +113,7 @@
         return;
       }
       log("pressed the song's play button");
+      localStorage.setItem("kg-play-way", "99");
     }
     dispatch("playbackControls/PLAY");
     if (positionMs > 0) {
@@ -142,14 +149,18 @@
     const st = state();
     if (st && st.session && (st.session.userId || st.session.isLoggedIn)) return true;
     if (document.querySelector('[data-test^="header-profile-menu-button"], [data-test^="profile-image-button"]')) return true;
-    return !!st && document.readyState === "complete" && !loginButton();
+    return !!st && st.playbackControls !== undefined && document.readyState === "complete" && !loginButton();
   }
 
   let reportedLogin = null;
+  const started = Date.now();
   function tick() {
     if (!onTidal) return;
     const li = loggedIn();
-    if (li !== reportedLogin && (li || document.readyState === "complete")) {
+    // "logged in" is said at once; "not logged in" only when a Log in button
+    // shows, or nothing loaded after 15 s (so no login window flashes at start)
+    const sure = li || loginButton() || Date.now() - started > 15000;
+    if (li !== reportedLogin && sure) {
       reportedLogin = li;
       send({ type: "page", logged_in: li });
     }
