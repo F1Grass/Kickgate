@@ -171,6 +171,8 @@ impl App {
         match res {
             Ok(Some(snap)) => self.apply_filter(snap),
             Ok(None) => {}
+            // an earlier press, replaced by the newest one: nothing to say
+            Err(e) if e == kickgate_backend::tidal::SUPERSEDED => {}
             Err(e) => self.toast(&e),
         }
         self.refresh_settings();
@@ -237,6 +239,8 @@ impl App {
                     self.switch_source(MusicSource::Tidal);
                 }
             }
+            // an earlier press, replaced by the newest one: nothing to say
+            Err(e) if e == kickgate_backend::tidal::SUPERSEDED => {}
             Err(e) => self.toast(&e),
         }
         self.refresh_settings();
@@ -278,6 +282,8 @@ impl App {
                 self.ui.set_lb_token("".into());
                 self.toast(if token.trim().is_empty() { "ListenBrainz token removed" } else { "ListenBrainz token saved" });
             }
+            // an earlier press, replaced by the newest one: nothing to say
+            Err(e) if e == kickgate_backend::tidal::SUPERSEDED => {}
             Err(e) => self.toast(&e),
         }
         self.refresh_settings();

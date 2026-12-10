@@ -346,6 +346,9 @@ fn read_redirect(request_line: &str) -> (Option<String>, Option<String>, Option<
 /// Waits (up to 5 minutes) for the browser to come back to localhost:8899
 /// with Tidal's answer. Listens on both 127.0.0.1 and ::1, because browsers
 /// may turn "localhost" into either.
+/// Error of a browser login replaced by a newer press of Connect Tidal.
+pub const SUPERSEDED: &str = "A newer Tidal login started";
+
 /// Rises with every browser login; an older one still waiting stops and frees the port.
 static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -354,7 +357,7 @@ fn wait_for_redirect(listeners: Vec<std::net::TcpListener>, generation: u64) -> 
     let end = std::time::Instant::now() + Duration::from_secs(300);
     while std::time::Instant::now() < end {
         if LOGIN_GEN.load(std::sync::atomic::Ordering::SeqCst) != generation {
-            return Err("A newer Tidal login started".into());
+            return Err(SUPERSEDED.into());
         }
         for l in &listeners {
             if let Ok((mut stream, _)) = l.accept() {
