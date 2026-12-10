@@ -475,12 +475,13 @@ impl App {
             self.ui.set_library_note("Connect Tidal in Settings > Account.".into());
             return;
         }
-        self.ui.set_home_status("Tidal is your music source. Your playlists, Search, Flow and Radio use Tidal; the Home mixes still come from Spotify for now.".into());
+        self.ui.set_home_status("Loading your Tidal favorites…".into());
         let first = st.username.split(|c: char| c.is_whitespace() || c == '@').next().unwrap_or("").to_string();
         let (_, greeting) = crate::clock::date_and_greeting();
         self.ui.set_greeting(if first.is_empty() { format!("{greeting}.") } else { format!("{greeting}, {first}.") }.into());
         self.ui.set_avatar(model::initial(&st.username));
         self.load_playlists();
+        self.load_home();
         // open Tidal's hidden player now, so the first song starts at once
         self.warm_tidal_web(0);
         // no hidden Spotify page in Tidal mode (memory, keyboard focus); world
@@ -658,7 +659,11 @@ impl App {
         let ctx = self.ctx.clone();
         let allow = self.allowlist();
         self.ctx.spawn(async move {
-            let res = kickgate_backend::home_load::home_load(ctx.clone(), ctx.storage(), allow).await;
+            let res = if kickgate_backend::library::source(&ctx) == MusicSource::Tidal {
+                kickgate_backend::home_load::home_load_tidal(ctx.clone(), ctx.storage(), allow).await
+            } else {
+                kickgate_backend::home_load::home_load(ctx.clone(), ctx.storage(), allow).await
+            };
             later(move |app| match res {
                 Ok(d) => {
                     app.liked.extend(d.liked_ids.iter().cloned());
@@ -990,6 +995,10 @@ impl App {
                 app.home.extra.extend(styles);
                 app.refresh_home();
             });
+            // "New for you" comes from Spotify
+            if kickgate_backend::library::source(&ctx) == MusicSource::Tidal {
+                return;
+            }
             // new songs wait a little, so Home and a first Flow get Spotify's attention first
             tokio::time::sleep(Duration::from_secs(20)).await;
             if let Some(fresh) = new_releases(&ctx).await {
