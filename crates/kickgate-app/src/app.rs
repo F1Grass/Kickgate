@@ -24,6 +24,7 @@ use crate::webplayer::{Event, WebPlayer};
 use crate::{AppWindow, Choice, MixCard, MixRow, Page, PlaylistItem, PlaylistRow, Song};
 
 mod flow_page;
+mod lastfm;
 mod lyrics;
 mod menu;
 mod mini;
@@ -133,6 +134,8 @@ struct Listen {
     played_ms: u32,
     ended: &'static str,
     source: String,
+    /// when the song started (Unix seconds, for Last.fm)
+    started: u64,
 }
 
 pub struct App {
@@ -180,6 +183,7 @@ pub struct App {
     mini: Option<crate::MiniWindow>,
     nav: nav::Nav,
     lyrics_state: lyrics::LyricsState,
+    lastfm: lastfm::LastFm,
     /// media keys, Windows' media overlay and global shortcuts
     media: Option<crate::media::Media>,
     _timers: Vec<slint::Timer>,
@@ -226,6 +230,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         mini: None,
         nav: nav::Nav::default(),
         lyrics_state: lyrics::LyricsState::default(),
+        lastfm: lastfm::LastFm::default(),
         media: None,
         _timers: Vec::new(),
     };
@@ -391,6 +396,7 @@ fn wire(ui: &AppWindow) {
     ui.on_set_setting(|k, v| with_app(move |app| app.set_setting(&k, v)));
     ui.on_connect_spotify(|id| with_app(move |app| app.connect_spotify(id.to_string())));
     ui.on_save_lb(|t| with_app(move |app| app.save_lb(t.to_string())));
+    ui.on_save_lastfm_keys(|k, s| with_app(move |app| app.lastfm_save_keys(k.to_string(), s.to_string())));
     ui.on_open_filter(|| with_app(move |app| app.settings_open("ai")));
 }
 
@@ -1180,7 +1186,14 @@ impl App {
         }
         if self.listen.track.is_none() {
             if let Some(c) = cur {
-                self.listen = Listen { track: Some(c), played_ms: 0, ended: "other", source: if self.flow.active { "radio".into() } else { "playlist".into() } };
+                self.lastfm_now_playing(&c);
+                self.listen = Listen {
+                    track: Some(c),
+                    played_ms: 0,
+                    ended: "other",
+                    source: if self.flow.active { "radio".into() } else { "playlist".into() },
+                    started: kickgate_backend::storage::now(),
+                };
             }
         } else if self.queue.playing {
             self.listen.played_ms += 1000;
@@ -1192,6 +1205,7 @@ impl App {
         if t.uri.is_empty() || self.listen.played_ms < 1000 {
             return;
         }
+        self.lastfm_finished(&t, self.listen.played_ms, self.listen.started);
         let event = json!({
             "track_id": t.id,
             "artists": t.artists.iter().map(|a| a.id.clone()).filter(|a| !a.is_empty()).collect::<Vec<_>>(),

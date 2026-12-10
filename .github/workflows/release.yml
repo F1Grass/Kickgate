@@ -42,6 +42,11 @@ jobs:
 
       - name: Build Kickgate
         run: cargo build --release -p kickgate-app --locked
+        env:
+          # optional: Kickgate's own Last.fm API key (repository secrets); without
+          # them people paste their own key in Settings > Playback
+          KICKGATE_LASTFM_KEY: ${{ secrets.LASTFM_KEY }}
+          KICKGATE_LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
 
       # GitHub's newer Windows machines no longer come with NSIS, so install it when it's missing
       - name: Install NSIS

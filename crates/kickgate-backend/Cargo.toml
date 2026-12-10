@@ -11,6 +11,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "time", "rt"] }
 futures-util = "0.3"
+# Last.fm signs every call with an MD5 hash (their API asks for it)
+md5 = "0.7"
 # opens links (Spotify dashboard, evidence pages) in the browser
 open = "5"
 # Spotify playback. Default features are off so no Spotify Connect discovery

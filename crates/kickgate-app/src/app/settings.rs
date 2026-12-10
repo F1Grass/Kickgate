@@ -106,6 +106,7 @@ impl App {
                 self.viz_set(on);
                 self.save_setting("viz", json!(on));
             }
+            "lastfm" => self.lastfm_set_enabled(on),
             "hotkeys" => {
                 self.ui.set_hotkeys(on);
                 self.set_hotkeys(on);
@@ -136,6 +137,15 @@ impl App {
         }
         let name = artist_name(&self.filter, id);
         let res = match what {
+            "lastfm-connect" => {
+                self.lastfm_connect();
+                Ok(None)
+            }
+            "lastfm-disconnect" => {
+                self.lastfm_disconnect();
+                Ok(None)
+            }
+            "lastfm-create-key" => kickgate_backend::lastfm::open_page("https://www.last.fm/api/account/create").map(|_| None),
             "setup-guide" => kickgate_backend::setup::open_link("guide".into()).map(|_| None),
             "evidence" => filters::open_evidence(id.into()).map(|_| None),
             // forgetting is asked twice: the first click only arms the button
@@ -230,6 +240,7 @@ impl App {
         if self.ui.get_page() != Page::Settings {
             return;
         }
+        self.refresh_lastfm_settings();
         // account
         let setup = kickgate_backend::setup::setup_status(self.ctx.clone());
         let name = self.ui.get_greeting().to_string();

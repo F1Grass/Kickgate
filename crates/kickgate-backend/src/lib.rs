@@ -12,6 +12,7 @@ pub mod flow_build;
 pub mod genres;
 pub mod home_load;
 pub mod library;
+pub mod lastfm;
 pub mod listenbrainz;
 pub mod lyrics;
 pub mod made_for_you;

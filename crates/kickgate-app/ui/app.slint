@@ -108,6 +108,13 @@ export component AppWindow inherits Window {
     in-out property <string> lb-token;
     in property <bool> normalize;
     in property <bool> hotkeys: true;
+    in property <bool> lastfm-connected;
+    in property <bool> lastfm-enabled: true;
+    in property <bool> lastfm-needs-key;
+    in property <bool> lastfm-own-key;
+    in property <string> lastfm-status;
+    in-out property <string> lastfm-key;
+    in-out property <string> lastfm-secret;
     in property <[StatTile]> ai-tiles;
     in property <bool> hide-ai: true;
     in property <bool> strict;
@@ -213,6 +220,7 @@ export component AppWindow inherits Window {
     callback set-setting(string, bool);
     callback connect-spotify(string);
     callback save-lb(string);
+    callback save-lastfm-keys(string, string);
     callback open-filter();
     callback close-full();
     callback toggle-lyrics();
@@ -425,6 +433,14 @@ export component AppWindow inherits Window {
                     lb-token <=> root.lb-token;
                     normalize: root.normalize;
                     hotkeys: root.hotkeys;
+                    lastfm-connected: root.lastfm-connected;
+                    lastfm-enabled: root.lastfm-enabled;
+                    lastfm-needs-key: root.lastfm-needs-key;
+                    lastfm-own-key: root.lastfm-own-key;
+                    lastfm-status: root.lastfm-status;
+                    lastfm-key <=> root.lastfm-key;
+                    lastfm-secret <=> root.lastfm-secret;
+                    save-lastfm-keys(k, s) => { root.save-lastfm-keys(k, s); }
                     ai-tiles: root.ai-tiles;
                     hide-ai: root.hide-ai;
                     strict: root.strict;
