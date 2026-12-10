@@ -532,6 +532,7 @@ async fn get<T: DeserializeOwned>(ctx: &Ctx, path: &str, query: &[(&str, String)
     }
     if !r.status().is_success() {
         let body = r.text().await.unwrap_or_default();
+        eprintln!("[tidal] GET {path} -> {code}: {}", short(&body));
         return Err(format!("{code} Tidal: {}", short(&body)));
     }
     r.json().await.map_err(|e| format!("Tidal's answer could not be read: {e}"))

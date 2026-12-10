@@ -485,6 +485,9 @@ impl App {
         kickgate_backend::tidal_player::stop();
         self.playlists.clear();
         self.playlist_cache.clear();
+        // Home shows the other source's songs: empty it until it loads again
+        self.home = Home::default();
+        self.refresh_home();
         self.search_songs.clear();
         self.search_playlists.clear();
         self.open_playlist.clear();
