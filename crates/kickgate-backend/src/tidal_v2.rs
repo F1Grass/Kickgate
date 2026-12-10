@@ -30,19 +30,43 @@ fn country(ctx: &Ctx) -> String {
     }
 }
 
-/// GET a path (or a `links.next` value) of the official API.
+/// At most 2 calls to Tidal at a time: more in parallel gets "429 Too Many Requests".
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// GET a path (or a `links.next` value) of the official API. On "slow down"
+/// (429) it waits as long as Tidal asks (or 1, 2, 4 s) and tries again.
 async fn get(ctx: &Ctx, path: &str, query: &[(&str, String)]) -> Result<Value, String> {
     let s = token(ctx).await?;
     let url = if path.starts_with("http") { path.to_string() } else { format!("{V2}{path}") };
-    let mut req = client().get(&url).bearer_auth(&s.access_token).header("Accept", "application/vnd.api+json");
     let mut q: Vec<(&str, String)> = query.to_vec();
     if !url.contains("countryCode=") {
         q.push(("countryCode", country(ctx)));
     }
-    req = req.query(&q);
-    let r = req.send().await.map_err(|e| format!("Tidal couldn't be reached: {}", crate::why(&e)))?;
-    let code = r.status().as_u16();
-    let body = r.text().await.unwrap_or_default();
+    let mut attempt = 0;
+    let (code, body) = loop {
+        let slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
+        let r = client()
+            .get(&url)
+            .bearer_auth(&s.access_token)
+            .header("Accept", "application/vnd.api+json")
+            .query(&q)
+            .send()
+            .await
+            .map_err(|e| format!("Tidal couldn't be reached: {}", crate::why(&e)))?;
+        let code = r.status().as_u16();
+        let wait = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+        let body = r.text().await.unwrap_or_default();
+        if code == 429 && attempt < 3 {
+            let secs = wait.unwrap_or(1 << attempt).clamp(1, 10);
+            // keep the slot while waiting, so the others slow down too
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+            drop(slot);
+            attempt += 1;
+            continue;
+        }
+        drop(slot);
+        break (code, body);
+    };
     if !(200..300).contains(&code) {
         eprintln!("[tidal] GET {url} -> {code}: {}", short(&body));
         let detail = serde_json::from_str::<Value>(&body)

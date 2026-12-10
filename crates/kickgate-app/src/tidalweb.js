@@ -83,11 +83,13 @@
     const order = tries.map((_, i) => i);
     if (good >= 0 && good < tries.length) { order.splice(order.indexOf(good), 1); order.unshift(good); }
     if (good === 99) order.length = 0; // only the button works
+    // Tidal takes a moment to switch; the first shape works, it just needs time
+    // (sending a second one too soon only queued the song twice)
     for (const i of order) {
       const [t, p] = tries[i];
       try { dispatch(t, p); } catch (e) { log(t + " threw " + e); }
-      for (let k = 0; k < 6; k++) {
-        await delay(200);
+      for (let k = 0; k < 40; k++) {
+        await delay(100);
         if (g !== gen) return;
         if (productId() === want) break;
       }
@@ -210,7 +212,7 @@
     const walk = (o, path, depth) => {
       if (!o || typeof o !== "object" || depth > 4 || found.length > 30) return;
       for (const k of Object.keys(o)) {
-        if (k === "entities" || k === "content") continue;
+        if (k === "entities" || k === "content" || k === "locale") continue;
         const v = o[k];
         if (/quality/i.test(k) && (typeof v !== "object" || v === null)) found.push(path + k + "=" + JSON.stringify(v));
         else walk(v, path + k + ".", depth + 1);
