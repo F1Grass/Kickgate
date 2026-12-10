@@ -13,6 +13,7 @@ pub mod genres;
 pub mod home_load;
 pub mod library;
 pub mod listenbrainz;
+pub mod lyrics;
 pub mod made_for_you;
 pub mod player;
 pub mod queue;

@@ -24,6 +24,7 @@ use crate::webplayer::{Event, WebPlayer};
 use crate::{AppWindow, Choice, MixCard, MixRow, Page, PlaylistItem, PlaylistRow, Song};
 
 mod flow_page;
+mod lyrics;
 mod menu;
 mod mini;
 mod nav;
@@ -178,6 +179,7 @@ pub struct App {
     /// the small always-on-top player (made the first time it opens)
     mini: Option<crate::MiniWindow>,
     nav: nav::Nav,
+    lyrics_state: lyrics::LyricsState,
     /// media keys, Windows' media overlay and global shortcuts
     media: Option<crate::media::Media>,
     _timers: Vec<slint::Timer>,
@@ -223,6 +225,7 @@ pub fn start(ui: AppWindow, ctx: Ctx, demo: bool) {
         demo,
         mini: None,
         nav: nav::Nav::default(),
+        lyrics_state: lyrics::LyricsState::default(),
         media: None,
         _timers: Vec::new(),
     };
@@ -349,6 +352,7 @@ fn wire(ui: &AppWindow) {
     ui.on_nav_forward(|| with_app(move |app| app.nav_step(false)));
     ui.on_clear_queue(|| with_app(move |app| { app.queue.clear_upcoming(); app.refresh_player() }));
     // full screen "now playing" view, in a full screen window
+    ui.on_toggle_lyrics(|| with_app(move |app| app.lyrics_toggle()));
     ui.on_fullscreen(|| with_app(move |app| {
         app.ui.set_full_open(true);
         app.ui.window().set_fullscreen(true);
@@ -420,7 +424,10 @@ impl App {
                 app.new_covers.clear();
             }
         }));
-        self._timers = vec![t, c];
+        // lyrics follow the song more closely than once a second
+        let l = slint::Timer::default();
+        l.start(slint::TimerMode::Repeated, Duration::from_millis(250), || with_app(move |app| app.lyrics_tick()));
+        self._timers = vec![t, c, l];
     }
 
     // ---------- start-up ----------

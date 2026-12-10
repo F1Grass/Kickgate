@@ -61,6 +61,7 @@ impl App {
         let flag = |k: &str| s.get(k).and_then(|v| v.as_bool());
         self.ui.set_panel_open(s.get("playerPos").and_then(|v| v.as_str()) != Some("bottom"));
         self.ui.set_cover_tint(flag("coverTint").unwrap_or(false));
+        self.ui.set_lyrics_on(flag("lyrics").unwrap_or(true));
         let hotkeys = flag("hotkeys").unwrap_or(true);
         self.ui.set_hotkeys(hotkeys);
         self.media_start(hotkeys && !self.demo);
@@ -71,6 +72,10 @@ impl App {
             // the web window saves 0..100
             self.ui.set_volume((v as f32 / 100.0).clamp(0.0, 1.0));
         }
+    }
+
+    pub(super) fn save_lyrics_setting(&self, on: bool) {
+        self.save_setting("lyrics", json!(on));
     }
 
     pub(super) fn save_volume(&self) {

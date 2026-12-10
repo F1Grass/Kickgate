@@ -117,6 +117,10 @@ export component AppWindow inherits Window {
     in property <bool> viz;
     in property <[float]> viz-levels;
     in property <bool> full-open;
+    in property <bool> lyrics-on: true;
+    in property <[string]> lyrics;
+    in property <int> lyrics-at: -1;
+    in property <string> lyrics-note;
     in property <bool> setup-needed;
     in-out property <string> setup-client-id;
     in property <string> setup-status;
@@ -211,6 +215,7 @@ export component AppWindow inherits Window {
     callback save-lb(string);
     callback open-filter();
     callback close-full();
+    callback toggle-lyrics();
     callback setup-link(string);
     callback setup-connect(string);
 
@@ -496,6 +501,11 @@ export component AppWindow inherits Window {
         cover-tint: root.cover-tint;
         viz-on: root.viz;
         levels: root.viz-levels;
+        lyrics-on: root.lyrics-on;
+        lyrics: root.lyrics;
+        lyrics-at: root.lyrics-at;
+        lyrics-note: root.lyrics-note;
+        toggle-lyrics => { root.toggle-lyrics(); }
         close => { root.close-full(); }
         toggle => { root.toggle(); }
         next => { root.next(); }
